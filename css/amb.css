@@ -1017,3 +1017,17 @@ body { background: var(--amb-bg); }
 .amb-as-acct { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 .amb-as-acct label { flex: 1; display: flex; flex-direction: row; align-items: center; gap: 6px; }
 .amb-as-acct input[type=number] { width: 90px; }
+.amb-as-ex { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--amb-border-strong); font-size: 12.5px; }
+.amb-as-ex-h { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; margin-bottom: 8px; }
+.amb-as-ex-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.amb-as-ex-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(239,68,68,.45); background: rgba(239,68,68,.1); }
+.amb-as-ex-chip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: 800; padding: 0 2px; }
+.amb-as-ex-sim { margin-bottom: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.amb-as-ex-search { max-width: 460px; }
+.amb-as-ex-q { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--amb-border-strong); border-radius: 8px; background: var(--amb-surface); color: inherit; font: inherit; }
+.amb-as-ex-hits:not(:empty) { margin-top: 6px; max-height: 280px; overflow-y: auto; border: 1px solid var(--amb-border-strong); border-radius: 8px; background: var(--amb-surface); padding: 4px; }
+.amb-as-ex-hit { display: flex; justify-content: space-between; gap: 10px; align-items: center; width: 100%; text-align: start; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.amb-as-ex-hit:hover, .amb-as-ex-hit:focus-visible { background: var(--amb-surface-2); }
+.amb-as-ex-hit small { opacity: .65; }
+.amb-as-ex-none { padding: 8px 10px; opacity: .7; }
+.amb-scale-stopped { display: inline-block; margin-top: 4px; padding: 2px 10px; border-radius: 999px; background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.4); font-size: 11.5px; font-weight: 800; }

@@ -450,6 +450,10 @@ router.get('/winners', asyncRoute(async (req, res) => {
 router.get('/scale/winners', asyncRoute(async (req, res) => {
   const { listScaleWinners } = await import('../services/amb/scaleWinners.js');
   const out = await listScaleWinners({ windowName: String(req.query.window || 'today'), includeResolved: req.query.includeResolved === '1', adAccountId: await viewAccountFrom(req) });
+  // mark the campaigns of products stopped for the auto scale, so the page shows it on the hand-made list too (it never blocks a manual scale)
+  const [{ familyOf }, { getAutoScaleStatus, isExcludedCampaign }] = await Promise.all([import('../services/amb/productCampaignSet.js'), import('../services/amb/autoScale.js')]);
+  const stopped = (await getAutoScaleStatus().catch(() => null))?.config?.excludedNames || [];
+  for (const c of out.cards || []) { c.nameKey = familyOf(c.sourceCampaignName).key; c.excludedFromScale = isExcludedCampaign(c.sourceCampaignName, stopped); }
   const { checkGlobalMetaWrite } = await import('../services/amb/writeGate.js'); const gate = await checkGlobalMetaWrite({ source: 'scale:status', deps: { audit: false } }).catch(() => null);
   res.json({ ...out, writeGate: gate ? { ok: !!gate.ok, code: gate.code || null, message: gate.message || null } : null }); // the page warns UP FRONT when the Emergency Stop / write lock would refuse the scale
 }));

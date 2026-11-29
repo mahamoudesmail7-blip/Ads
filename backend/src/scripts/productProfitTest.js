@@ -148,6 +148,9 @@ try {
   ok('the selector shows one row for the duplicated name, carrying both ids', radios.length === 1 && radios[0].ids.length === 2, JSON.stringify(radios));
   const famList = await PP.listProfitFamilies({ deps: { freshDirectory: true } });
   ok('campaign names no product covers are offered on their own; covered names are not repeated', famList.some((f) => f.key === 'zzother' && f.campaigns === 1) && !famList.some((f) => f.key === 'zzradio' || f.key === 'fire zzradio'), JSON.stringify(famList.filter((f) => /zz/.test(f.key))));
+  const nameList = await PP.listCampaignNames({ deps: { freshDirectory: true } });
+  const zz = nameList.find((n) => n.key === 'zzradio');
+  ok('the names list the owner stops products from: each name with its products, counts and look-alikes', zz && zz.campaigns === 5 && zz.accounts === 3 && zz.products.some((x) => /PP Zz/.test(x)) && zz.similar.includes('fire zzradio') && nameList.some((n) => n.key === 'zzother' && n.products.length === 0), JSON.stringify(zz));
   const fam = await q({ family: 'zzother' });
   ok('picking a campaign name works without a product: its numbers, no invented profit', fam.name === 'Zzother' && fam.productId === null && fam.totals.spend === 70 && fam.totals.orders === 2 && fam.profit.estimated === null && fam.economics.available === false, JSON.stringify([fam.name, fam.totals, fam.economics]));
   e = null; try { await q({ family: 'zz nothing at all' }); } catch (x) { e = x; }

@@ -16,13 +16,14 @@ import { getConnectionUnscoped, accountScope } from '../metaAuth.js';
 import { getAmbSettings } from './settings.js';
 import { getViewAccountIds } from './snapshotSync.js';
 import { checkGlobalMetaWrite } from './writeGate.js';
+import { familyOf } from './productCampaignSet.js';
 import { cairoLocalToUtc } from './cloneEngine.js';
 import { startBulk, getBatch, cancelBatch, MAX_ITEMS, MIN_GAP_S, MAX_GAP_S, META_THROTTLE_RE } from './scaleBulk.js';
 
 const CFG_ID = 'amb:autoscale';
 const TZ = 'Africa/Cairo';
 export const DEFAULTS = Object.freeze({
-  enabled: false, runAtCairo: '12:00', runUntilCairo: '23:00', startAtCairo: '00:00', budgetEgp: 300, accountBudgets: {}, window: 'today', gapSeconds: 60, maxPerAccount: MAX_ITEMS, accountIds: null, enabledBy: null, enabledAt: null,
+  enabled: false, runAtCairo: '12:00', runUntilCairo: '23:00', startAtCairo: '00:00', budgetEgp: 300, accountBudgets: {}, window: 'today', gapSeconds: 60, maxPerAccount: MAX_ITEMS, accountIds: null, excludedNames: [], enabledBy: null, enabledAt: null,
 });
 /** The daily window is [runAtCairo, runUntilCairo] (default 12:00 → 23:00): the system works inside it (switching it on at 8 pm scales at once), stops starting new accounts at the end, and — because the scale is scheduled for the coming midnight — waits after 00:00 until noon, when the day has winners again. */
 const MAX_RESUMES = 2;
@@ -89,8 +90,27 @@ export function validateConfigPatch(patch = {}) {
     if (patch.accountIds === null) out.accountIds = null;
     else { const ids = Array.isArray(patch.accountIds) ? patch.accountIds.map(String) : []; if (!ids.length || ids.some((x) => !/^act_\d+$/.test(x))) throw bad('الحسابات لازم تكون act_… أو الكل.'); out.accountIds = [...new Set(ids)]; }
   }
+  if ('excludedNames' in patch) {
+    if (!Array.isArray(patch.excludedNames)) throw bad('قايمة المنتجات المتوقفة لازم تكون قايمة.');
+    const clean = [...new Set(patch.excludedNames.map(cleanNameKey).filter(Boolean))];
+    if (clean.length > MAX_EXCLUDED || clean.some((x) => x.length > 120)) throw bad('قايمة المنتجات المتوقفة طويلة زيادة.');
+    out.excludedNames = clean;
+  }
   return out;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// Stopped products («خلصت»): kept as campaign NAME FAMILIES ("radio", "hair cap"), so every campaign of the product in every account is covered, the ones made later included.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+const MAX_EXCLUDED = 200;
+const cleanNameKey = (v) => String(v ?? '').replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '').replace(/[\s|]+/g, ' ').trim().toLowerCase();
+/** Pure: is this campaign one of a stopped product? */
+export function isExcludedCampaign(campaignName, excludedNames) {
+  if (!excludedNames?.length) return false;
+  const key = familyOf(campaignName).key;
+  return !!key && excludedNames.includes(key);
+}
+const excludedReason = 'المنتج متوقف عن الاسكيل';
 
 async function loadAll() {
   let row = null; try { row = await prisma.settings.findUnique({ where: { id: CFG_ID } }); } catch { /* empty */ }
@@ -152,10 +172,13 @@ export async function defaultAccounts(cfg, { all = false } = {}) {
 export const budgetFor = (cfg, accountId) => Number(cfg.accountBudgets?.[accountId]) > 0 ? Number(cfg.accountBudgets[accountId]) : cfg.budgetEgp;
 export function buildItems(cards, cfg, accountId = null) {
   const budget = budgetFor(cfg, accountId);
-  const ready = (cards || []).filter((c) => c && c.decisionStatus === 'PENDING' && !c.adsUnavailable && Array.isArray(c.winningAdIds) && c.winningAdIds.length);
+  const eligible = (cards || []).filter((c) => c && c.decisionStatus === 'PENDING' && !c.adsUnavailable && Array.isArray(c.winningAdIds) && c.winningAdIds.length);
+  const nameOf = (c) => c.sourceCampaignName || c.displayName;
+  const stopped = eligible.filter((c) => isExcludedCampaign(nameOf(c), cfg.excludedNames));
+  const ready = eligible.filter((c) => !stopped.includes(c));
   ready.sort((a, b) => ((b.orders || 0) - (a.orders || 0)) || ((a.cpa ?? 1e9) - (b.cpa ?? 1e9)));
   const picked = ready.slice(0, cfg.maxPerAccount);
-  return { items: picked.map((c) => ({ sourceCampaignId: c.sourceCampaignId, label: c.displayName || c.sourceCampaignName || c.sourceCampaignId, budgetMode: 'CBO', selectedAdIds: c.winningAdIds, campaignBudgetEgp: budget })), budgetEgp: budget, ready: ready.length, leftOver: Math.max(0, ready.length - picked.length) };
+  return { items: picked.map((c) => ({ sourceCampaignId: c.sourceCampaignId, label: c.displayName || c.sourceCampaignName || c.sourceCampaignId, budgetMode: 'CBO', selectedAdIds: c.winningAdIds, campaignBudgetEgp: budget })), budgetEgp: budget, ready: ready.length, leftOver: Math.max(0, ready.length - picked.length), excluded: stopped.length, excludedCampaigns: stopped.map(nameOf) };
 }
 
 async function listWinnersFor(account, cfg, deps) {
@@ -177,7 +200,7 @@ export async function previewAutoScale({ now = Date.now(), deps = {} } = {}) {
   const startAt = nextStartAt(now, config.startAtCairo, 0);
   const out = [];
   for (const a of accounts) {
-    try { const cards = (await listWinnersFor(a, config, deps)).cards || []; const b = buildItems(cards, config, a.id); out.push({ accountId: a.id, name: a.name, isPrimary: a.isPrimary, ready: b.ready, willScale: b.items.length, leftOver: b.leftOver, budgetEgp: b.budgetEgp, dailyTotalEgp: Math.round(b.items.length * b.budgetEgp), campaigns: b.items.map((i) => i.label) }); }
+    try { const cards = (await listWinnersFor(a, config, deps)).cards || []; const b = buildItems(cards, config, a.id); out.push({ accountId: a.id, name: a.name, isPrimary: a.isPrimary, ready: b.ready, willScale: b.items.length, leftOver: b.leftOver, budgetEgp: b.budgetEgp, dailyTotalEgp: Math.round(b.items.length * b.budgetEgp), campaigns: b.items.map((i) => i.label), excluded: b.excluded, excludedCampaigns: b.excludedCampaigns }); }
     catch (e) { out.push({ accountId: a.id, name: a.name, isPrimary: a.isPrimary, error: String(e.message || e).slice(0, 200) }); }
   }
   return { startAt, budgetEgp: config.budgetEgp, window: config.window, accounts: out, totalDailyEgp: out.reduce((t, a) => t + (a.dailyTotalEgp || 0), 0), reportOnlySkipped };
@@ -267,13 +290,16 @@ export async function runAutoScale({ now = Date.now(), force = false, trigger = 
         const left = cfg.maxPerAccount - q.used;
         if (left <= 0) { close(q, rec.failed ? 'PARTIAL' : 'DONE', null); continue; }
         const cards = (await listWinnersFor(a, cfg, deps)).cards || [];
-        const b = buildItems(cards, { ...cfg, maxPerAccount: left }, a.id); rec.ready = Math.max(rec.ready, b.ready + q.used); rec.leftOver = b.leftOver; rec.budgetEgp = b.budgetEgp;
-        if (!b.items.length) { close(q, q.used ? (rec.failed ? 'PARTIAL' : 'DONE') : 'NOTHING', q.used ? null : 'مفيش كامبينات جاهزة للاسكيل.'); continue; }
+        const stoppedNow = async () => (await loadAll()).config.excludedNames; // read again every time: a product stopped DURING a run is respected at once
+        const b = buildItems(cards, { ...cfg, excludedNames: await stoppedNow(), maxPerAccount: left }, a.id); rec.ready = Math.max(rec.ready, b.ready + q.used); rec.leftOver = b.leftOver; rec.budgetEgp = b.budgetEgp; rec.excluded = b.excluded;
+        if (!b.items.length) { close(q, q.used ? (rec.failed ? 'PARTIAL' : 'DONE') : 'NOTHING', q.used ? null : (b.excluded ? 'الجاهز كله لمنتجات متوقفة عن الاسكيل (' + b.excluded + ').' : 'مفيش كامبينات جاهزة للاسكيل.')); continue; }
+        const nameById = new Map(cards.map((c) => [c.sourceCampaignId, c.sourceCampaignName || c.displayName]));
+        const skip = async (item) => (isExcludedCampaign(nameById.get(item.sourceCampaignId), await stoppedNow()) ? excludedReason : null);
         if (startMs - clock() < needMs(Math.min(b.items.length, 1))) { close(q, q.used ? 'PARTIAL' : 'TOO_LATE', 'الوقت مش كفاية قبل موعد البدء (' + cfg.startAtCairo + ') — هيتسكيّل بكرة.'); continue; }
         const fits = Math.max(1, Math.floor((startMs - clock() - needMs(0)) / (cfg.gapSeconds * 1000))); const items = b.items.slice(0, fits);
         run.startAt = startAt;
         const exec = deps.exec || (await import('./scaleWinners.js')).executeScale;
-        const start = () => (deps.startBulk || startBulk)({ items, startMode: 'SCHEDULE', startAt, gapSeconds: cfg.gapSeconds, windowName: cfg.window, userId: actor, adAccountId: a.isPrimary ? null : a.id }, { exec, toUtc: cairoLocalToUtc });
+        const start = () => (deps.startBulk || startBulk)({ items, startMode: 'SCHEDULE', startAt, gapSeconds: cfg.gapSeconds, windowName: cfg.window, userId: actor, adAccountId: a.isPrimary ? null : a.id }, { exec, skip, toUtc: cairoLocalToUtc });
         const sinceMs = Date.now();
         const batch0 = a.isPrimary ? start() : (deps.runInScope ? await deps.runInScope(a.id, async () => start()) : await accountScope.run({ adAccountId: a.id }, async () => start()));
         slot.batchId = batch0.id;

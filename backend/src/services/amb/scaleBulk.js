@@ -129,7 +129,7 @@ export function cancelBatch(id) {
  * Start a bulk scale. `exec` = executeScale (injected for tests), `sleep(ms, wake)` resolves early when cancelled.
  * Returns immediately with the queued batch; the work continues in the background.
  */
-export function startBulk({ items, startMode, startAt, gapSeconds, windowName = 'today', userId, adAccountId = null }, { exec, sleep = null, now = () => Date.now(), toUtc = null } = {}) {
+export function startBulk({ items, startMode, startAt, gapSeconds, windowName = 'today', userId, adAccountId = null }, { exec, skip = null, sleep = null, now = () => Date.now(), toUtc = null } = {}) {
   if (typeof exec !== 'function') throw new Error('exec required');
   const accountKey = accountKeyOf(adAccountId);
   if (runningOf(accountKey)) throw bad('في اسكيل مجمّع شغال على الحساب ده دلوقتي — استنى لحد ما يخلص أو وقّفه (الحسابات التانية تقدر تسكيل في نفس الوقت).', 409);
@@ -148,6 +148,8 @@ export function startBulk({ items, startMode, startAt, gapSeconds, windowName = 
     for (let i = 0; i < b.items.length; i++) {
       const it = b.items[i];
       if (b.cancel) { it.status = 'CANCELED'; continue; }
+      const why = skip ? await Promise.resolve(skip(it)).catch(() => null) : null; // asked right before each campaign: it may have been stopped after the batch was planned
+      if (why) { it.status = 'CANCELED'; it.error = String(why); it.finishedAt = now(); continue; }
       it.status = 'RUNNING'; it.startedAt = now();
       try {
         const common = { sourceCampaignId: it.sourceCampaignId, budgetMode: it.budgetMode, startMode: b.startMode, startAt: b.startAt, windowName, userId, adAccountId, waitTimeoutMs: WAIT_PER_CAMPAIGN_MS, queueWaitMs: WAIT_IN_QUEUE_MS };

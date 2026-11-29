@@ -211,6 +211,46 @@ console.log('\n6. The daily tick');
   ok('a run cut by a server restart is recorded as INTERRUPTED and the day continues (the winners already scaled are never offered again)', !!t2.ran && st.history.some((h) => h.status === 'INTERRUPTED'));
 }
 
+console.log('\n6b. Stopped products («خلصت»)');
+{
+  const named = (id, name, orders = 3) => card(id, orders, 50, { sourceCampaignName: name });
+  const cards = [named('r1', 'Radio _ scale 1', 9), named('r2', '\u200ERadio-Scale-28/10', 8), named('f1', 'Fire-Radio _ test', 7), named('s1', 'Soleva _ scale 4', 6), named('s2', 'Soleva - NewTest', 5)];
+  const off = AS.buildItems(cards, { ...AS.DEFAULTS, excludedNames: ['radio'] });
+  ok('stopping «radio» leaves out every spelling of that name, and nothing else (Fire-Radio is another name)', off.items.map((i) => i.sourceCampaignId).join() === 'f1,s1,s2' && off.excluded === 2 && off.ready === 3 && off.excludedCampaigns.length === 2, JSON.stringify([off.items.map((i) => i.sourceCampaignId), off.excluded]));
+  ok('nothing stopped → every ready campaign, none excluded', AS.buildItems(cards, AS.DEFAULTS).items.length === 5 && AS.buildItems(cards, AS.DEFAULTS).excluded === 0);
+  ok('the cap counts only the campaigns that may be scaled', AS.buildItems(cards, { ...AS.DEFAULTS, maxPerAccount: 2, excludedNames: ['radio'] }).items.map((i) => i.sourceCampaignId).join() === 'f1,s1');
+  const v = AS.validateConfigPatch({ excludedNames: [' Radio ', 'radio', 'Hair  Cap', '', 'a|b'] }).excludedNames;
+  ok('the saved list is cleaned (case, spaces, duplicates, separators)', JSON.stringify(v) === JSON.stringify(['radio', 'hair cap', 'a b']), JSON.stringify(v));
+  ok('a list that is not a list, or far too long, is refused', throws(() => AS.validateConfigPatch({ excludedNames: 'radio' })) && throws(() => AS.validateConfigPatch({ excludedNames: Array.from({ length: 201 }, (_, i) => 'n' + i) })));
+
+  const winners = async ({ adAccountId }) => ({ cards: adAccountId === 'act_22' ? [named('h1', 'Radio _ scale 9')] : adAccountId ? [] : cards });
+  await reset(); await AS.saveConfig({ excludedNames: ['radio'] }); await AS.setEnabled(true, { userId: 1 });
+  const d = mkDeps({ deps: { listWinners: winners } });
+  const r = await AS.runAutoScale({ now: NOON, deps: d });
+  const sent = [...d._batches.values()].flatMap((x) => x.args.items.map((i) => i.sourceCampaignId));
+  ok('a run never sends a stopped product to Meta, on any account', sent.join() === 'f1,s1,s2', sent.join());
+  const hady = r.run.accounts.find((x) => x.accountId === 'act_22');
+  ok('an account whose only winners are stopped says so', hady.status === 'NOTHING' && hady.excluded === 1 && /متوقفة/.test(hady.reason) && r.run.accounts.find((x) => x.accountId === 'act_11').excluded === 2, JSON.stringify(hady));
+  const prev = await AS.previewAutoScale({ now: NOON, deps: mkDeps({ deps: { listWinners: winners } }) });
+  ok('the preview shows what is left out and why the totals are smaller', prev.accounts[0].excluded === 2 && prev.accounts[0].willScale === 3 && prev.accounts[1].willScale === 0 && prev.accounts[1].excluded === 1);
+  ok('the setting is kept with the other settings', (await AS.getAutoScaleStatus({ now: NOON, deps: { writeGate: async () => ({ ok: true }) } })).config.excludedNames.join() === 'radio');
+
+  // stopped WHILE a run is going: the campaigns still waiting in the batch are skipped
+  await reset(); await AS.setEnabled(true, { userId: 1 });
+  let skipFn = null; const seen = [];
+  const live = mkDeps({ deps: { listWinners: async ({ adAccountId }) => ({ cards: adAccountId ? [] : cards }), startBulk: (args, opts) => { skipFn = opts.skip; return { id: 'x' }; }, getBatch: () => ({ id: 'x', status: 'RUNNING', counts: {}, items: [] }),
+    sleep: async () => { if (!seen.length) { seen.push(await skipFn({ sourceCampaignId: 's1' })); await AS.saveConfig({ excludedNames: ['soleva'] }); seen.push(await skipFn({ sourceCampaignId: 's1' })); seen.push(await skipFn({ sourceCampaignId: 'f1' })); AS.requestStop(); } } } });
+  await AS.runAutoScale({ now: NOON, deps: live });
+  ok('stopping a product during a run: its queued campaign is skipped from that moment, the others go on', seen[0] === null && /متوقف/.test(seen[1] || '') && seen[2] === null, JSON.stringify(seen));
+
+  const SB = await imp('../services/amb/scaleBulk.js'); SB._resetForTests();
+  const done = [];
+  const b0 = SB.startBulk({ items: ['k1', 'k2', 'k3'].map((id) => ({ sourceCampaignId: id, label: id, budgetMode: 'CBO', selectedAdIds: ['x'], campaignBudgetEgp: 300 })), startMode: 'RUN_NOW', gapSeconds: 60, userId: 1, adAccountId: 'act_999' }, { exec: async (a) => { done.push(a.sourceCampaignId); return {}; }, skip: async (it) => (it.sourceCampaignId === 'k2' ? 'المنتج متوقف عن الاسكيل' : null), sleep: async () => {} });
+  let fin = null; for (let k = 0; k < 100; k++) { fin = SB.getBatch(b0.id); if (fin.status !== 'RUNNING') break; await new Promise((r) => setTimeout(r, 20)); }
+  ok('the bulk runner skips that campaign without running it and without failing the batch', done.join() === 'k1,k3' && fin.status === 'DONE' && fin.counts.done === 2 && fin.counts.skipped === 1 && fin.counts.failed === 0 && fin.items[1].status === 'CANCELED', JSON.stringify([done, fin.counts]));
+  await reset();
+}
+
 console.log('\n7. Wiring');
 {
   const rt = fs.readFileSync(join(__dirname, '../routes/autoScale.js'), 'utf8'); const sv = fs.readFileSync(join(__dirname, '../server.js'), 'utf8'); const src = fs.readFileSync(join(__dirname, '../services/amb/autoScale.js'), 'utf8');

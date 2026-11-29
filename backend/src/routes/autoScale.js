@@ -10,6 +10,8 @@ router.use(requireAuth);
 
 router.get('/', requireRole('ADMIN', 'MANAGER'), asyncRoute(async (req, res) => res.json(await AS.getAutoScaleStatus())));
 router.get('/accounts', requireRole('ADMIN'), asyncRoute(async (req, res) => res.json(await AS.listAccountsForConfig())));
+// the product / campaign names the owner picks from when stopping a finished product
+router.get('/names', requireRole('ADMIN'), asyncRoute(async (req, res) => { const { listCampaignNames } = await import('../services/amb/productProfit.js'); res.json({ names: await listCampaignNames() }); }));
 router.get('/preview', requireRole('ADMIN'), asyncRoute(async (req, res) => res.json(await AS.previewAutoScale())));
 router.put('/config', requireRole('ADMIN'), asyncRoute(async (req, res) => { await AS.saveConfig(req.body || {}, { userId: req.user.id }); res.json(await AS.getAutoScaleStatus()); }));
 router.post('/enabled', requireRole('ADMIN'), asyncRoute(async (req, res) => {

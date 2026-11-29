@@ -11,7 +11,7 @@
 //   the UI lets the owner change it). Without a selling price AND a cost > 0 the verdict is UNKNOWN (an unset cost is 0 in the data model — treating that as "free" would invent a profit).
 import { prisma } from '../../prisma.js';
 import { resolveWindow, todayISO, addDaysISO } from './metricsEngine.js';
-import { selectCampaigns, groupFamilies, familyOwnership, familyOf, sameProductKey, OWN_SHARE_MIN } from './productCampaignSet.js';
+import { selectCampaigns, groupFamilies, familyOwnership, similarFamilies, familyOf, sameProductKey, OWN_SHARE_MIN } from './productCampaignSet.js';
 import { effectiveSellingPrice, baseOperationalCost } from './productEconomics.js';
 import { getAmbSettings } from './settings.js';
 import { listViewAccounts } from './viewAccounts.js';
@@ -139,6 +139,18 @@ export async function listProfitFamilies({ deps = {} } = {}) {
     out.push({ key: f.key, name: f.label, campaigns: f.campaigns.length, accounts: f.accounts.size });
   }
   return out.sort((a, b) => b.campaigns - a.campaigns || a.name.localeCompare(b.name, 'ar'));
+}
+
+/** Every campaign name family across the accounts, with the products the system linked to it and the look-alike names — what the owner searches when stopping a product. */
+export async function listCampaignNames({ deps = {} } = {}) {
+  const directory = await loadDirectory({ force: !!deps.freshDirectory });
+  const links = await loadLinks(directory);
+  const fams = groupFamilies([...directory.values()]);
+  return [...fams.values()].map((f) => ({
+    key: f.key, name: f.label, campaigns: f.campaigns.length, accounts: f.accounts.size,
+    products: [...new Set(f.campaigns.map((c) => links.get(c.id)?.productName).filter(Boolean))],
+    similar: similarFamilies(fams, [f.key]),
+  })).sort((a, b) => b.campaigns - a.campaigns || a.name.localeCompare(b.name, 'ar'));
 }
 
 function windowFor(period, firstDate) {

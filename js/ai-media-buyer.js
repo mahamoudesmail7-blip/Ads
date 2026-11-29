@@ -474,11 +474,75 @@ function scaleAdRow(a, checked, attr) {
 // The page only shows the state and lets the ADMIN switch it on / off, preview, run it now or stop it — the work is done on the server (services/amb/autoScale.js).
 // ---------------------------------------------------------------------------
 let _autoScale = null; let _autoScaleTimer = null; let _autoPreview = null; let _autoEdit = false; let _autoAccounts = null;
+// «منتجات متوقفة عن الاسكيل»: _asNames = the names to search (loaded on first use), _asQ = what is typed, _asSimilar = look-alike names offered after stopping one
+let _asNames = null; let _asQ = ''; let _asSimilar = []; let _asNamesBusy = false; let _asNamesErr = ''; let _asShown = null; let _asNamesAuto = false;
+const asNorm = (s) => String(s || '').toLowerCase().replace(/\p{Cf}/gu, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\s_\-–—]+/g, ' ').trim();
+const asStopped = () => _autoScale?.config?.excludedNames || [];
+const asNameInfo = (key) => (_asNames || []).find((n) => n.key === key) || null;
+/** Is a ready card one of a stopped product? (the saved list when loaded, else what the server marked) */
+const isStoppedCard = (c) => (_autoScale ? asStopped().includes(c.nameKey) : !!c.excludedFromScale);
+function asHitsHtml() {
+  if (_asNamesBusy) return '<div class="amb-as-ex-none">بحمّل الأسماء من كل الحسابات…</div>';
+  if (_asNamesErr) return `<div class="amb-as-ex-none">⚠️ ${E(_asNamesErr)}</div>`;
+  const q = asNorm(_asQ); if (!q || !_asNames) return '';
+  const stopped = new Set(asStopped());
+  const hits = _asNames.filter((n) => !stopped.has(n.key) && [n.name, n.key, ...(n.products || [])].some((x) => asNorm(x).includes(q))).slice(0, 12);
+  if (!hits.length) return '<div class="amb-as-ex-none">مفيش اسم مطابق. جرّب الاسم المكتوب في الحملة (إنجليزي مثلًا).</div>';
+  return hits.map((n) => `<button type="button" class="amb-as-ex-hit" data-as-stop="${E(n.key)}"><b dir="auto">${E(n.name)}</b><small>${n.products?.length ? E(n.products[0]) + ' · ' : ''}${fmtNum(n.campaigns)} حملة · ${fmtNum(n.accounts)} حساب</small></button>`).join('');
+}
+function asExcludeHtml(d) {
+  const adm = state.isAdmin; const list = d.config.excludedNames || [];
+  if (!adm && !list.length) return '';
+  const chips = list.map((key) => { const n = asNameInfo(key); return `<span class="amb-as-ex-chip" title="${E(n?.products?.[0] || '')}"><b dir="auto">${E(n?.name || key)}</b>${adm ? `<button type="button" data-as-unstop="${E(key)}" title="رجّعه للاسكيل">✕</button>` : ''}</span>`; }).join('');
+  const similar = _asSimilar.filter((k) => !list.includes(k));
+  return `<div class="amb-as-ex">
+    <div class="amb-as-ex-h"><b>⛔ منتجات متوقفة عن الاسكيل (خلصت)</b> <span class="faint">${list.length ? 'مش هيعمل منها اسكيل في أي حساب لحد ما تشيلها' : 'مفيش — كل المنتجات بتتسكيّل'}</span></div>
+    ${chips ? `<div class="amb-as-ex-chips">${chips}</div>` : ''}
+    ${adm && similar.length ? `<div class="amb-as-ex-sim">أسماء شبهه لسه بتتسكيّل — لو نفس المنتج دوس عليها: ${similar.map((k) => `<button type="button" class="amb-btn ghost sm" data-as-stop="${E(k)}">+ ${E(asNameInfo(k)?.name || k)}</button>`).join(' ')}</div>` : ''}
+    ${adm ? `<div class="amb-as-ex-search"><input type="search" class="amb-as-ex-q" placeholder="🔎 اكتب اسم المنتج أو الحملة علشان توقفه…" autocomplete="off" value="${E(_asQ)}" /><div class="amb-as-ex-hits">${asHitsHtml()}</div></div>` : ''}
+  </div>`;
+}
+async function asLoadNames(el) {
+  if (_asNames || _asNamesBusy) return;
+  const paint = () => { const box = el.querySelector('.amb-as-ex-hits'); if (box) { box.innerHTML = asHitsHtml(); asWireHits(el); } };
+  _asNamesBusy = true; _asNamesErr = ''; paint();
+  try { _asNames = (await api.get('/api/auto-scale/names')).names || []; } catch (e) { _asNamesErr = e.message || 'تعذّر تحميل الأسماء'; }
+  _asNamesBusy = false; paint();
+}
+async function asSetStopped(next, message) {
+  try {
+    _autoScale = await api.put('/api/auto-scale/config', { excludedNames: next });
+    UI.toast(message, 'success');
+    for (const c of _scaleData?.cards || []) if (next.includes(c.nameKey)) bulkSel.delete(c.sourceCampaignId); // a stopped campaign never stays ticked for a bulk scale
+    if (_scaleData) rerenderScale();
+  } catch (e) { UI.toast(e.message, 'error'); }
+  renderAutoScale(_autoScale).catch(() => {});
+}
+function asWireHits(el) {
+  el.querySelectorAll('[data-as-stop]').forEach((b) => {
+    b.onmousedown = (ev) => ev.preventDefault();
+    b.onclick = () => {
+      const key = b.dataset.asStop; const n = asNameInfo(key);
+      b.disabled = true; _asQ = ''; _asSimilar = [...new Set([..._asSimilar, ...(n?.similar || [])])].filter((k) => k !== key);
+      asSetStopped([...asStopped(), key], `«${n?.name || key}» اتوقف عن الاسكيل`);
+    };
+  });
+}
+function asWireExclude(el) {
+  const q = el.querySelector('.amb-as-ex-q');
+  if (q) {
+    q.onfocus = () => asLoadNames(el);
+    q.oninput = () => { _asQ = q.value; const box = el.querySelector('.amb-as-ex-hits'); if (box) { box.innerHTML = asHitsHtml(); asWireHits(el); } asLoadNames(el); };
+  }
+  asWireHits(el);
+  el.querySelectorAll('[data-as-unstop]').forEach((b) => { b.onclick = () => { b.disabled = true; const key = b.dataset.asUnstop; asSetStopped(asStopped().filter((k) => k !== key), `«${asNameInfo(key)?.name || key}» رجع للاسكيل`); }; });
+  if (!_asNames && !_asNamesAuto && asStopped().length && state.isAdmin) { _asNamesAuto = true; api.get('/api/auto-scale/names').then((r) => { if (!_asNames) { _asNames = r.names || []; renderAutoScale(_autoScale).catch(() => {}); } }).catch(() => {}); } // once: the chips show the proper spelling
+}
 const asClock = (iso) => { try { return iso ? new Date(iso).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'; } catch { return '—'; } };
 const AS_ST = { DONE: '✅ تمّ', NOTHING: '— مفيش جاهز', PARTIAL: '⚠️ جزئي', FAILED: '❌ فشل', BUSY: '⏳ مشغول', TOO_LATE: '🕐 بكرة', WAITING: '⏸ مستني — هنرجعله', SKIPPED: '⏭️ اتخطّى', CANCELED: '⛔ اتوقف', RUNNING: '🔄 شغّال', UNKNOWN: '❓', STOPPED: '⛔ اتوقف', INTERRUPTED: '⚠️ اتقطع' };
 const asSt = (s) => AS_ST[s] || (String(s || '').startsWith('STOPPED_') ? '⛔ اتوقف تلقائيًا' : E(s));
 function autoScaleRows(accounts) {
-  return (accounts || []).map((a) => `<div class="amb-as-row"><span class="n">${E(a.name || a.accountId)}</span><span class="s">${asSt(a.status)}</span><span class="m faint">${a.scaled ? a.scaled + ' اتسكيّلوا' : ''}${a.failed ? ' · ' + a.failed + ' فشلوا' : ''}${a.leftOver ? ' · ' + a.leftOver + ' فاضلين لبكرة' : ''}${a.reason ? ' — ' + E(a.reason) : ''}</span></div>`).join('');
+  return (accounts || []).map((a) => `<div class="amb-as-row"><span class="n">${E(a.name || a.accountId)}</span><span class="s">${asSt(a.status)}</span><span class="m faint">${a.scaled ? a.scaled + ' اتسكيّلوا' : ''}${a.excluded ? ' · ' + a.excluded + ' متوقفين' : ''}${a.failed ? ' · ' + a.failed + ' فشلوا' : ''}${a.leftOver ? ' · ' + a.leftOver + ' فاضلين لبكرة' : ''}${a.reason ? ' — ' + E(a.reason) : ''}</span></div>`).join('');
 }
 function autoScaleHtml(d) {
   const c = d.config; const adm = state.isAdmin; const on = !!c.enabled;
@@ -492,7 +556,7 @@ function autoScaleHtml(d) {
       <label>أقصى عدد كامبينات للحساب<input id="asMax" type="number" value="${E(c.maxPerAccount)}" /></label>
       <div class="amb-as-accts"><div class="faint" style="margin-bottom:4px">الحسابات (علّم اللي عايزه يتسكيّل — وميزانية خاصة لكل حساب، سيبها فاضية = الافتراضية):</div>${_autoAccounts ? _autoAccounts.accounts.map((a) => `<div class="amb-as-acct"><label><input type="checkbox" data-as-acct="${E(a.id)}" ${a.included ? 'checked' : ''} /> ${E(a.name)}${a.isPrimary ? ' (الأساسي)' : ''}${a.reportOnly ? ' <span class="faint">(للمتابعة فقط — بيقرا إعلاناتها من ميتا مباشرة)</span>' : ''}</label><input type="number" data-as-budget="${E(a.id)}" placeholder="${E(c.budgetEgp)}" value="${a.budgetEgp ?? ''}" /> ج</div>`).join('') : '<span class="faint">بحمّل الحسابات…</span>'}</div>
       <div class="amb-as-actions" style="grid-column:1/-1"><button class="amb-btn primary sm" data-as="save">حفظ</button> <button class="amb-btn ghost sm" data-as="edit-close">إلغاء</button></div></div>` : '';
-  const prev = _autoPreview ? `<div class="amb-as-prev"><b>المعاينة (مفيش حاجة اتكتبت على ميتا):</b> هيبدأوا ${E(_autoPreview.startAt.replace('T', ' '))} · ${E(_autoPreview.budgetEgp)} ج للكامبين${_autoPreview.accounts.map((a) => `<div>• <b>${E(a.name)}</b>: ${a.error ? '⚠️ ' + E(a.error) : a.willScale + ' كامبين جاهز × ' + E(a.budgetEgp) + ' ج = ' + E(a.dailyTotalEgp) + ' ج' + (a.leftOver ? ' (+' + a.leftOver + ' فاضلين)' : '') + (a.campaigns?.length ? ' — ' + a.campaigns.map(E).join('، ') : '')}</div>`).join('')}<div style="margin-top:6px"><b>إجمالي الميزانية اليومية: ${E(_autoPreview.totalDailyEgp)} ج</b></div></div>` : '';
+  const prev = _autoPreview ? `<div class="amb-as-prev"><b>المعاينة (مفيش حاجة اتكتبت على ميتا):</b> هيبدأوا ${E(_autoPreview.startAt.replace('T', ' '))} · ${E(_autoPreview.budgetEgp)} ج للكامبين${_autoPreview.accounts.map((a) => `<div>• <b>${E(a.name)}</b>: ${a.error ? '⚠️ ' + E(a.error) : a.willScale + ' كامبين جاهز × ' + E(a.budgetEgp) + ' ج = ' + E(a.dailyTotalEgp) + ' ج' + (a.leftOver ? ' (+' + a.leftOver + ' فاضلين)' : '') + (a.campaigns?.length ? ' — ' + a.campaigns.map(E).join('، ') : '') + (a.excluded ? ' <span class="faint">(⛔ اتساب ' + a.excluded + ' لمنتجات متوقفة: ' + (a.excludedCampaigns || []).map(E).join('، ') + ')</span>' : '')}</div>`).join('')}<div style="margin-top:6px"><b>إجمالي الميزانية اليومية: ${E(_autoPreview.totalDailyEgp)} ج</b></div></div>` : '';
   return `<div class="amb-as ${on ? 'on' : 'off'}">
     <div class="amb-as-h"><span class="t">🤖 اسكيل أوتوماتيك</span><span class="amb-as-badge ${on ? 'on' : 'off'}">${on ? 'شغّال' : 'مقفول'}</span>
       ${adm ? `<button class="amb-btn ${on ? 'ghost' : 'primary'} sm" data-as="toggle">${on ? 'اقفله' : 'افتحه'}</button>` : ''}</div>
@@ -501,14 +565,17 @@ function autoScaleHtml(d) {
     ${run ? `<div class="amb-as-run"><b>🔄 شغّال دلوقتي</b> منذ ${asClock(run.startedAt)}${autoScaleRows(run.accounts)}</div>` : ''}
     ${!run && last ? `<div class="amb-as-last"><b>آخر تشغيل</b> (${asClock(last.startedAt)}) — ${asSt(last.status)}${autoScaleRows(last.accounts)}</div>` : ''}
     ${adm ? `<div class="amb-as-actions"><button class="amb-btn ghost sm" data-as="preview">معاينة</button> <button class="amb-btn ghost sm" data-as="edit">الإعدادات</button> <button class="amb-btn primary sm" data-as="run" ${d.running ? 'disabled' : ''}>شغّل دلوقتي</button> ${d.running ? '<button class="amb-btn danger sm" data-as="stop">إيقاف</button>' : ''}</div>` : ''}
-    ${edit}${prev}</div>`;
+    ${edit}${prev}${asExcludeHtml(d)}</div>`;
 }
 async function renderAutoScale(cached) {
   const el = $('ambAutoScale'); if (!el) return;
   let d = cached || _autoScale;
   if (!cached) { try { d = await api.get('/api/auto-scale'); } catch { el.innerHTML = ''; return; } _autoScale = d; }
   el.innerHTML = autoScaleHtml(d);
-  clearTimeout(_autoScaleTimer); if (d.running) _autoScaleTimer = setTimeout(() => renderAutoScale().catch(() => {}), 6000);
+  clearTimeout(_autoScaleTimer);
+  if (d.running) { const tick = () => { if (document.activeElement?.classList?.contains('amb-as-ex-q')) { _autoScaleTimer = setTimeout(tick, 3000); return; } renderAutoScale().catch(() => {}); }; _autoScaleTimer = setTimeout(tick, 6000); } // never wipe the search box while the owner is typing in it
+  asWireExclude(el);
+  const shown = asStopped().join('|'); if (_scaleData && _asShown !== null && _asShown !== shown) rerenderScale(); _asShown = shown; // the ready list is redrawn only when the stopped list actually changed (never on the 6 s refresh)
   el.querySelectorAll('[data-as]').forEach((btn) => btn.addEventListener('click', async () => {
     const act = btn.dataset.as; btn.disabled = true;
     try {
@@ -573,6 +640,7 @@ function scaleCardHtml(card) {
       <div class="amb-scale-name">
         <div class="pn">${E(card.displayName)}</div>
         <div class="cn faint">${E(card.sourceCampaignName)}</div>
+        ${isStoppedCard(card) ? '<div class="amb-scale-stopped">⛔ المنتج متوقف عن الاسكيل</div>' : ''}
         ${card.adsUnavailable ? `<div class="amb-scale-failed">⚠️ ${E(card.adsUnavailable)}</div>` : ''}
         ${card.decisionStatus === 'FAILED' ? `<div class="amb-scale-failed">⚠️ ${E(card.lastHint?.title || 'آخر محاولة اسكيل فشلت')}<br><span class="faint" style="font-weight:500;">${E(card.lastHint?.action || 'تأكد في «استنساخ وجدولة» إن مفيش نسخة اتعملت قبل ما تعيد.')}</span>${card.lastBatchId && ['RESUME', 'FIX_INPUT'].includes(card.lastHint?.retry) && state.canScale ? `<br><button class="amb-btn sm ghost" data-scw-act="resume" data-scw="${E(card.sourceCampaignId)}">🔄 كمّل الناقص (من غير تكرار)</button>` : ''}</div>` : ''}
       </div>
@@ -876,7 +944,7 @@ const bulkBudgetLabel = () => (bulkUi.mode === 'ABO' ? 'ميزانية الـ Ad
 function bulkBarHtml(cards) {
   if (!state.canScale) return '';
   const n = bulkSel.size;
-  const allIds = cards.map((c) => c.sourceCampaignId);
+  const allIds = cards.filter((c) => !isStoppedCard(c)).map((c) => c.sourceCampaignId); // «تحديد الكل» leaves stopped products out
   const allOn = allIds.length > 0 && allIds.every((id) => bulkSel.has(id));
   return `<div class="amb-bulk-bar">
     <label class="amb-bulk-all"><input type="checkbox" data-bulk-all ${allOn ? 'checked' : ''} /> <span>تحديد الكل (${allIds.length})</span></label>
@@ -1051,7 +1119,7 @@ function wireBulk(root) {
   });
   const all = root.querySelector('[data-bulk-all]');
   if (all) all.onclick = () => {
-    const visible = [...root.querySelectorAll('[data-bulk-pick]')].map((x) => x.dataset.bulkPick);
+    const visible = [...root.querySelectorAll('[data-bulk-pick]')].map((x) => x.dataset.bulkPick).filter((id) => !all.checked || !(byId.get(id) && isStoppedCard(byId.get(id))));
     if (all.checked) visible.forEach((id) => bulkSel.add(id)); else { visible.forEach((id) => bulkSel.delete(id)); bulkUi.open = false; }
     rerenderScale();
   };
