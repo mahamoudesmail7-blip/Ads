@@ -2,6 +2,7 @@
 // spend, orders (Meta purchases), cost per order, a day-by-day series, a per-account split, and — when the product's economics are known — an estimated profit / loss.
 // READ ONLY. Spend / orders come from our synced campaign snapshots (verified against Meta Ads Manager to the cent). Which campaigns belong to the product: the system's own links
 // (launch wizard + owner/clone mapping) PLUS the unlinked campaigns of the same name family in every account — the rules, and the owner's tick / untick, live in productCampaignSet.js.
+// A product with no linked campaign finds its campaigns through its store page (the page its Easy Orders orders landed on is named like the campaigns).
 // A campaign family with no linked product can be picked on its own. Display only: nothing is persisted, nothing feeds a decision.
 //
 // PROFIT (honest about its assumptions — never a number invented from missing inputs):
@@ -10,8 +11,9 @@
 //   deliveredShare = confirmation × delivery when BOTH rates are set on the product; otherwise 100 % (flagged ASSUMED_100,
 //   the UI lets the owner change it). Without a selling price AND a cost > 0 the verdict is UNKNOWN (an unset cost is 0 in the data model — treating that as "free" would invent a profit).
 import { prisma } from '../../prisma.js';
+import { logger } from '../../logger.js';
 import { resolveWindow, todayISO, addDaysISO } from './metricsEngine.js';
-import { selectCampaigns, groupFamilies, familyOwnership, similarFamilies, familyOf, sameProductKey, OWN_SHARE_MIN } from './productCampaignSet.js';
+import { selectCampaigns, groupFamilies, familyOwnership, similarFamilies, familyOf, sameProductKey, storePageKeys, OWN_SHARE_MIN } from './productCampaignSet.js';
 import { effectiveSellingPrice, baseOperationalCost } from './productEconomics.js';
 import { getAmbSettings } from './settings.js';
 import { listViewAccounts } from './viewAccounts.js';
@@ -99,6 +101,22 @@ async function loadLinks(directory) {
   return links;
 }
 
+/** How many orders of each product landed on each store page, from every Easy Orders order that recorded its visit: [{ slug, productKey, orders }]. Cached for a few minutes. */
+function loadStorePages({ force = false } = {}) {
+  return cachedMetaFetch('prodStorePages', async () => {
+    const [rows, products] = await Promise.all([
+      prisma.$queryRaw`
+        SELECT substring(tracking_json from '"pages_visited":[[]"/products/([^"?#/]+)') AS slug, product_id, count(DISTINCT order_id)::int AS orders
+        FROM "easyorders_orders"
+        WHERE product_id IS NOT NULL AND tracking_json IS NOT NULL
+        GROUP BY 1, 2`,
+      prisma.product.findMany({ select: { id: true, product_name: true } }),
+    ]);
+    const keys = new Map(products.map((p) => [p.id, sameProductKey(p.product_name)]));
+    return rows.filter((r) => r.slug && keys.has(r.product_id)).map((r) => ({ slug: r.slug, productKey: keys.get(r.product_id), orders: Number(r.orders) }));
+  }, { ttlMs: 10 * 60_000, force });
+}
+
 async function inBatches(items, size, fn) {
   for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn));
 }
@@ -107,11 +125,12 @@ export const PROFIT_PERIODS = ['last3', 'last7', 'last30', 'all'];
 const r2 = (n) => Math.round(n * 100) / 100;
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
-/** Products the selector offers: every catalog product that has at least one campaign linked to it (launch wizard or MAPPED), one row per product NAME, name-sorted. */
+/** Products the selector offers: every active catalog product, plus any product campaigns are linked to (launch wizard or MAPPED), one row per product NAME, name-sorted. */
 export async function listProfitProducts() {
-  const [mapped, launched] = await Promise.all([
+  const [mapped, launched, catalog] = await Promise.all([
     prisma.ambProduct.findMany({ where: { active: true, product_id: { not: null }, campaign_maps: { some: { status: 'MAPPED' } } }, select: { product_id: true, product_name: true, product: { select: { product_name: true } }, _count: { select: { campaign_maps: true } } } }),
     prisma.ambLaunchJob.findMany({ where: { product_id: { not: null } }, distinct: ['product_id'], select: { product_id: true, product: { select: { product_name: true } } } }),
+    prisma.product.findMany({ where: { active: true, is_demo: false }, select: { id: true, product_name: true } }),
   ]);
   const byId = new Map();
   for (const m of mapped) byId.set(m.product_id, { productId: m.product_id, name: m.product?.product_name || m.product_name, campaigns: m._count.campaign_maps, via: ['MAPPING'] });
@@ -120,8 +139,10 @@ export async function listProfitProducts() {
     if (cur) cur.via.push('LAUNCH');
     else byId.set(l.product_id, { productId: l.product_id, name: l.product?.product_name || `منتج ${l.product_id}`, campaigns: null, via: ['LAUNCH'] });
   }
-  const byName = new Map(); // two catalog rows with one name are one entry: the row with the most linked campaigns represents it
-  for (const p of [...byId.values()].sort((a, b) => (b.campaigns || 0) - (a.campaigns || 0) || a.productId - b.productId)) {
+  for (const c of catalog) if (!byId.has(c.id) && sameProductKey(c.product_name)) byId.set(c.id, { productId: c.id, name: c.product_name, campaigns: 0, via: ['CATALOG'] });
+  const byName = new Map(); // two catalog rows with one name are one entry: a linked row before an unlinked one, then the most linked campaigns
+  const unlinked = (p) => Number(p.via[0] === 'CATALOG');
+  for (const p of [...byId.values()].sort((a, b) => unlinked(a) - unlinked(b) || (b.campaigns || 0) - (a.campaigns || 0) || a.productId - b.productId)) {
     const k = sameProductKey(p.name);
     if (!byName.has(k)) byName.set(k, { ...p, ids: [p.productId] }); else byName.get(k).ids.push(p.productId);
   }
@@ -229,7 +250,12 @@ export async function getProductProfit({ productId, family = null, period = 'las
     });
   }
 
-  const sel = selectCampaigns({ directory: [...directory.values()], links, ownKey, familyKey, include, exclude });
+  let pageKeys = new Set();
+  if (ownKey) {
+    try { pageKeys = storePageKeys(await loadStorePages({ force }), ownKey); }
+    catch (err) { logger.warn('[productProfit] store pages unavailable', { message: err.message }); } // the card still answers from the links and names
+  }
+  const sel = selectCampaigns({ directory: [...directory.values()], links, ownKey, familyKey, include, exclude, pageKeys });
   if (familyKey && !sel.families.some((f) => f.key === familyKey)) { const e = new Error('مفيش حملات بالاسم ده.'); e.status = 404; throw e; }
   const ids = new Set(sel.campaigns.map((c) => c.id));
   const byAccount = new Map();
