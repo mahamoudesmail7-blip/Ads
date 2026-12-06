@@ -1,0 +1,94 @@
+/* AI Operator — SIMPLE interface (opx-easy.js). Re-uses the opx tokens/components (card, btn, pill, notice, switch…) and only adds the big, friendly layout.
+   Scoped under .opx.opxe so the full interface keeps its own look. */
+.opx.opxe { display: block; direction: rtl; max-width: 1040px; margin: 0 auto; background: var(--opx-bg); padding: 0 0 24px; font-size: 16px; }
+.opxe > * { direction: rtl; }
+.opxe h1, .opxe h2, .opxe p { margin: 0; }
+
+/* top bar + tabs */
+.opxe-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 22px; background: var(--opx-card); border-bottom: 1px solid var(--opx-border); }
+.opxe-brand { display: flex; align-items: center; gap: 12px; } .opxe-brand b { display: block; font-size: 18px; } .opxe-brand small { color: var(--opx-muted); font-size: 12.5px; }
+.opxe-stop { padding: 12px 20px; font-size: 15px; }
+.opxe-tabs { display: flex; gap: 6px; padding: 10px 14px; background: var(--opx-card); border-bottom: 1px solid var(--opx-border); overflow-x: auto; position: sticky; top: 0; z-index: 5; }
+.opxe-tab { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px; border: 0; background: transparent; color: var(--opx-muted); font-size: 15px; font-weight: 700; border-radius: 12px; white-space: nowrap; }
+.opxe-tab svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.opxe-tab:hover { background: var(--opx-primary-soft); color: var(--opx-primary); }
+.opxe-tab.on { background: var(--opx-primary); color: #fff; box-shadow: 0 6px 14px rgba(91, 75, 255, .3); }
+.opxe-badge { background: var(--opx-danger); color: #fff; font-style: normal; font-size: 12px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; display: grid; place-items: center; }
+#opxeBanner:not(:empty) { padding: 14px 18px 0; }
+.opxe-work { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.opxe-foot { display: flex; gap: 10px; justify-content: center; padding: 6px 18px 0; flex-wrap: wrap; }
+
+/* headings */
+.opxe-h { font-size: 19px; font-weight: 800; display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.opxe-h small { color: var(--opx-muted); font-weight: 600; font-size: 14px; }
+.opxe-h .n { width: 30px; height: 30px; border-radius: 50%; background: var(--opx-primary); color: #fff; display: grid; place-items: center; font-size: 15px; flex: none; }
+.opxe-sub { color: var(--opx-muted); font-size: 14px; text-align: center; }
+
+/* home */
+.opxe-state { display: flex; align-items: center; gap: 16px; padding: 22px 24px; border-inline-start: 8px solid var(--opx-muted); }
+.opxe-state h1 { font-size: 24px; font-weight: 800; } .opxe-state p { color: var(--opx-muted); margin-top: 4px; line-height: 1.7; }
+.opxe-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--opx-muted); flex: none; }
+.opxe-state.green { border-inline-start-color: var(--opx-success); } .opxe-state.green .opxe-dot { background: var(--opx-success); box-shadow: 0 0 0 6px var(--opx-success-soft); }
+.opxe-state.amber { border-inline-start-color: var(--opx-warning); } .opxe-state.amber .opxe-dot { background: var(--opx-warning); box-shadow: 0 0 0 6px var(--opx-warning-soft); }
+.opxe-state.red { border-inline-start-color: var(--opx-danger); } .opxe-state.red .opxe-dot { background: var(--opx-danger); box-shadow: 0 0 0 6px var(--opx-danger-soft); }
+.opxe-state.blue { border-inline-start-color: var(--opx-info); } .opxe-state.blue .opxe-dot { background: var(--opx-info); box-shadow: 0 0 0 6px var(--opx-info-soft); }
+.opxe-todo { display: flex; align-items: center; gap: 14px; padding: 16px 20px; background: var(--opx-primary-soft); border: 1px solid var(--opx-primary); border-radius: var(--opx-radius); flex-wrap: wrap; }
+.opxe-todo b { flex: 1; font-size: 17px; min-width: 200px; }
+.opxe-tasks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.opxe-task { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; text-align: right; padding: 22px; background: var(--opx-card); border: 2px solid var(--opx-border); border-radius: 20px; box-shadow: var(--opx-shadow); transition: transform .18s var(--opx-ease), border-color .18s, box-shadow .18s; color: var(--opx-text); }
+.opxe-task:hover { transform: translateY(-3px); border-color: var(--opx-primary); box-shadow: var(--opx-shadow-hover); }
+.opxe-task .t b { display: block; font-size: 19px; } .opxe-task .t small { color: var(--opx-muted); font-size: 13.5px; line-height: 1.6; display: block; margin-top: 4px; }
+.opxe-task .n { font-size: 14px; color: var(--opx-muted); display: flex; align-items: baseline; gap: 6px; } .opxe-task .n i { font-style: normal; font-size: 30px; font-weight: 800; color: var(--opx-text); } .opxe-task .n.ok { color: var(--opx-success); font-weight: 700; }
+.opxe-task .go { margin-top: auto; color: var(--opx-primary); font-weight: 800; font-size: 15px; }
+.opxe-modes { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.opxe-modegrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.opxe-mode { position: relative; display: flex; flex-direction: column; gap: 4px; text-align: right; padding: 16px; border-radius: 16px; border: 2px solid var(--opx-border); background: var(--opx-card); color: var(--opx-text); }
+.opxe-mode .ic { font-size: 26px; } .opxe-mode b { font-size: 17px; } .opxe-mode small { color: var(--opx-muted); line-height: 1.6; font-size: 13px; }
+.opxe-mode:hover:not(:disabled):not(.on) { border-color: var(--opx-primary); } .opxe-mode:disabled { cursor: default; }
+.opxe-mode.on { border-color: var(--opx-primary); background: var(--opx-primary-soft); }
+.opxe-mode .tag { position: absolute; top: 12px; left: 12px; background: var(--opx-primary); color: #fff; font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; } .opxe-mode .tag.soft { background: var(--opx-success-soft); color: var(--opx-success); }
+
+/* task screens */
+.opxe-hero { display: flex; align-items: center; gap: 16px; padding: 20px 22px; border-radius: 20px; background: var(--opx-card); border: 1px solid var(--opx-border); box-shadow: var(--opx-shadow); }
+.opxe-hero h1 { font-size: 23px; font-weight: 800; } .opxe-hero p { color: var(--opx-muted); margin-top: 4px; line-height: 1.7; font-size: 14.5px; }
+.opxe-rule { padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; }
+.opxe-q { font-size: 18px; line-height: 2.5; font-weight: 600; }
+.opxe-num, .opxe-sel { font-family: inherit; font-size: 18px; font-weight: 800; text-align: center; padding: 8px 10px; border: 2px solid var(--opx-border); border-radius: 12px; background: var(--opx-bg); color: var(--opx-text); margin: 0 4px; direction: ltr; }
+.opxe-sel { direction: rtl; width: auto; font-size: 16px; }
+.opxe-num:focus, .opxe-sel:focus { border-color: var(--opx-primary); outline: none; box-shadow: 0 0 0 3px var(--opx-primary-soft); }
+.opxe-num:disabled, .opxe-sel:disabled { opacity: .75; }
+.opxe-now { color: var(--opx-muted); font-size: 14.5px; line-height: 1.7; background: var(--opx-bg); padding: 10px 14px; border-radius: 12px; }
+.opxe-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .opxe-actions small { color: var(--opx-muted); font-size: 13px; }
+.opxe-lock b { font-size: 15.5px; }
+.opxe-bar { display: flex; gap: 10px; flex-wrap: wrap; }
+.opxe-list { display: flex; flex-direction: column; gap: 10px; }
+.opxe-camp { display: grid; grid-template-columns: auto auto minmax(160px, 1.3fr) minmax(220px, 1.5fr) auto; align-items: center; gap: 14px; padding: 14px 16px; background: var(--opx-card); border: 2px solid var(--opx-border); border-radius: 16px; transition: border-color .15s, background .15s; }
+.opxe-camp.sel { border-color: var(--opx-primary); background: var(--opx-primary-soft); } .opxe-camp.dim { opacity: .75; }
+.opxe-chk { display: grid; place-items: center; padding: 6px; } .opxe-camp .opx-check { width: 24px; height: 24px; }
+.opxe-camp .opx-thumb { width: 48px; height: 48px; border-radius: 12px; }
+.opxe-name { min-width: 0; } .opxe-name b { display: block; font-size: 16px; overflow-wrap: anywhere; } .opxe-name small { display: block; color: var(--opx-muted); font-size: 12px; overflow-wrap: anywhere; } .opxe-name small.bad { color: var(--opx-danger); margin-top: 2px; }
+.opxe-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; } .opxe-stats b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; } .opxe-stats span { color: var(--opx-muted); font-size: 11.5px; line-height: 1.4; display: block; }
+.opxe-more { display: flex; justify-content: center; padding: 6px; }
+.opxe-empty { text-align: center; padding: 34px 18px; color: var(--opx-muted); background: var(--opx-card); border: 2px dashed var(--opx-border); border-radius: 16px; font-size: 16px; line-height: 1.8; }
+.opxe-approve { display: flex; align-items: center; gap: 12px; padding: 18px 22px; flex-wrap: wrap; position: sticky; bottom: 10px; z-index: 4; border: 2px solid var(--opx-primary); }
+.opxe-approve .grow { flex: 1; min-width: 200px; } .opxe-approve b { font-size: 18px; display: block; } .opxe-approve small { color: var(--opx-muted); font-size: 13.5px; }
+.opx-btn.big { padding: 14px 28px; font-size: 17px; border-radius: 14px; }
+.opxe-engine { display: flex; align-items: center; gap: 14px; padding: 16px 20px; } .opxe-engine .grow { flex: 1; } .opxe-engine b { font-size: 17px; display: block; } .opxe-engine small { color: var(--opx-muted); }
+.opxe-dec { display: flex; align-items: center; gap: 14px; padding: 14px 18px; background: var(--opx-card); border: 1px solid var(--opx-border); border-radius: 16px; flex-wrap: wrap; box-shadow: var(--opx-shadow); }
+.opxe-dec .opx-head-icon { width: 44px; height: 44px; } .opxe-dec .opx-head-icon svg { width: 22px; height: 22px; }
+.opxe-dec .grow { flex: 1; min-width: 200px; } .opxe-dec b { font-size: 16px; display: block; } .opxe-dec small { color: var(--opx-muted); font-size: 13px; line-height: 1.6; display: block; }
+
+/* tablet / phone */
+@media (max-width: 860px) {
+  .opxe-tasks { grid-template-columns: 1fr; }
+  .opxe-camp { grid-template-columns: auto auto minmax(0, 1fr); }
+  .opxe-stats { grid-column: 1 / -1; } .opxe-verdict { grid-column: 1 / -1; }
+  .opxe-q { font-size: 16.5px; }
+}
+@media (max-width: 560px) {
+  .opxe-tabs { position: static; }
+  .opxe-top { padding: 12px 14px; } .opxe-brand small { display: none; } .opxe-stop { padding: 10px 14px; font-size: 14px; }
+  .opxe-work { padding: 12px; } .opxe-tab { padding: 10px 12px; font-size: 14px; } .opxe-tab svg { display: none; }
+  .opxe-state { padding: 16px; } .opxe-state h1 { font-size: 19px; } .opxe-hero { flex-direction: column; text-align: center; } .opxe-hero h1 { font-size: 20px; }
+  .opxe-approve { bottom: 6px; } .opxe-approve .opx-btn { flex: 1; justify-content: center; }
+}
