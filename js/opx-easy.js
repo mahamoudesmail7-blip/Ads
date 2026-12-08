@@ -138,15 +138,23 @@ function ruleCard() {
   if (K.type === 'OPEN') {
     const p = K.cpa?.policy; const f = ruleForm(); const wins = [['today', 'النهارده'], ['7', 'آخر 7 أيام'], ['30', 'آخر 30 يوم']]; if (!wins.some(([k]) => k === String(f.window))) wins.push([String(f.window), winName(f.window)]);
     const on = !!p?.enabled && p?.approved?.version === p?.version;
-    return `<div class="opx-card opxe-rule"><p class="opxe-q">افتح الحملة لو تكلفة الأوردر من ${inputNum('eMin', f.minCpa, { ph: '0' })} إلى ${inputNum('eMax', f.maxCpa)} جنيه، وجابت على الأقل ${inputNum('eMinP', f.minPurchases, { w: 70 })} أوردر خلال
-      <select class="opxe-sel" id="eWin" ${dis}>${wins.map(([k, t]) => `<option value="${E(k)}" ${String(f.window) === k ? 'selected' : ''}>${E(t)}</option>`).join('')}</select></p>
+    return `<div class="opx-card opxe-rule"><p class="opxe-q">افتح الحملة لما الشروط دي تتحقق:</p>
+      <div class="opxe-fields">
+        <label class="opxe-f"><span>تكلفة الأوردر من (جنيه)</span>${inputNum('eMin', f.minCpa, { ph: '0' })}</label>
+        <label class="opxe-f"><span>لحد (جنيه)</span>${inputNum('eMax', f.maxCpa)}</label>
+        <label class="opxe-f"><span>أقل عدد أوردرات</span>${inputNum('eMinP', f.minPurchases, { w: 70 })}</label>
+        <label class="opxe-f"><span>خلال</span><select class="opxe-sel" id="eWin" ${dis}>${wins.map(([k, t]) => `<option value="${E(k)}" ${String(f.window) === k ? 'selected' : ''}>${E(t)}</option>`).join('')}</select></label>
+      </div>
       <p class="opxe-now">${on ? '✅ القاعدة شغّالة: ' : '⚪ القاعدة الحالية: '}${E(openRuleText({ ...f, minCpa: p?.minCpa, maxCpa: p?.maxCpa, minPurchases: p?.minPurchases, window: p?.window || f.window }))}</p>
       <div id="eErr"></div>
       ${S.isAdmin ? `<div class="opxe-actions"><button class="opx-btn primary" id="eSave">${ICONS.check} احفظ القاعدة وجهّز الحملات</button><small>ده مبيفتحش أي حملة — إنت اللي بتوافق بعد كده.</small></div>` : ''}${readOnlyNote()}</div>`;
   }
   const f = ruleForm(); const active = !!K.zs?.active;
-  return `<div class="opx-card opxe-rule"><p class="opxe-q">أوقف الحملة لو صرفت أكتر من ${inputNum('eLimit', f.limit)} جنيه النهارده وجابت <b>صفر أوردر</b>. افحص كل يوم الساعة
-    <input class="opxe-num" id="eTime" type="time" value="${E(f.checkTime)}" style="width:170px" ${dis}></p>
+  return `<div class="opx-card opxe-rule"><p class="opxe-q">أوقف الحملة لو صرفت المبلغ ده النهارده وجابت <b>صفر أوردر</b>:</p>
+    <div class="opxe-fields">
+      <label class="opxe-f"><span>صرفت أكتر من (جنيه)</span>${inputNum('eLimit', f.limit)}</label>
+      <label class="opxe-f"><span>افحص كل يوم الساعة</span><input class="opxe-num" id="eTime" type="time" value="${E(f.checkTime)}" ${dis}></label>
+    </div>
     <p class="opxe-now">${active ? '✅ القاعدة شغّالة: ' : '⚪ القاعدة الحالية: '}${E(pauseRuleText({ limit: K.zs?.policy?.limit, checkTime: K.zs?.policy?.checkTime }))}</p>
     <div id="eErr"></div>
     ${S.isAdmin ? `<div class="opxe-actions"><button class="opx-btn primary" id="eSave">${ICONS.check} احفظ وفعّل القاعدة</button><button class="opx-btn" id="ePrev">${ICONS.eye} شوف مين هيتقفل دلوقتي</button><small>القاعدة بتقترح بس — مفيش حملة بتتوقف إلا لما توافق.</small></div>` : ''}${readOnlyNote()}</div>`;
@@ -299,10 +307,12 @@ function drawBudget() {
     <section class="opxe-hero blue"><span class="opx-head-icon blue">${ICONS.budget}</span><div><h1>زوّد وقلّل الميزانيات</h1><p>النظام يراقب تكلفة الأوردر: يقترح يزوّد الحملة الكويسة ويقلّل الغالية، وإنت توافق على كل تغيير.</p></div></section>
     <div class="opx-card opxe-engine"><div class="grow"><b>اقتراحات الميزانية ${p.enabled ? 'شغّالة' : 'واقفة'}</b><small>${p.enabled ? 'النظام بيجهّز اقتراحات زيادة وتقليل دورية.' : 'مفيش اقتراحات بتتجهز لحد ما تشغّلها.'}</small></div>${S.isAdmin ? `<button class="opx-switch ${p.enabled ? 'on' : ''}" id="bEngine" role="switch" aria-checked="${p.enabled}" aria-label="تشغيل الاقتراحات" style="border:0"></button>` : ''}</div>
     <h2 class="opxe-h"><span class="n">1</span> قاعدة الزيادة</h2>
-    <div class="opx-card opxe-rule"><p class="opxe-q">لو تكلفة الأوردر <b>${inputNum('bsC', sc.maxCpa)}</b> جنيه أو أقل، وجابت على الأقل ${inputNum('bsO', sc.minPurchases, { w: 70 })} أوردر → زوّد الميزانية ${inputNum('bsP', sc.pct, { w: 80 })} %</p>
+    <div class="opx-card opxe-rule"><p class="opxe-q">زوّد ميزانية الحملة لما الشروط دي تتحقق:</p>
+      <div class="opxe-fields"><label class="opxe-f"><span>تكلفة الأوردر (جنيه) أو أقل</span>${inputNum('bsC', sc.maxCpa)}</label><label class="opxe-f"><span>أقل عدد أوردرات</span>${inputNum('bsO', sc.minPurchases, { w: 70 })}</label><label class="opxe-f"><span>زوّد الميزانية (%)</span>${inputNum('bsP', sc.pct, { w: 80 })}</label></div>
       <p class="opxe-now">${E(scaleRuleText(sc))}</p><div id="bsErr"></div>${S.isAdmin ? `<div class="opxe-actions"><button class="opx-btn primary" id="bsSave">${ICONS.check} احفظ قاعدة الزيادة</button></div>` : ''}</div>
     <h2 class="opxe-h"><span class="n">2</span> قاعدة التقليل</h2>
-    <div class="opx-card opxe-rule"><p class="opxe-q">لو تكلفة الأوردر بين ${inputNum('brA', rd.minCpa)} و ${inputNum('brB', rd.maxCpa)} جنيه → قلّل الميزانية ${inputNum('brP', rd.pct, { w: 80 })} %</p>
+    <div class="opx-card opxe-rule"><p class="opxe-q">قلّل ميزانية الحملة لما تكلفة الأوردر تكون في النطاق ده:</p>
+      <div class="opxe-fields"><label class="opxe-f"><span>من (جنيه)</span>${inputNum('brA', rd.minCpa)}</label><label class="opxe-f"><span>لحد (جنيه)</span>${inputNum('brB', rd.maxCpa)}</label><label class="opxe-f"><span>قلّل الميزانية (%)</span>${inputNum('brP', rd.pct, { w: 80 })}</label></div>
       <p class="opxe-now">${E(reduceRuleText(rd))}</p><div id="brErr"></div>${S.isAdmin ? `<div class="opxe-actions"><button class="opx-btn primary" id="brSave">${ICONS.check} احفظ قاعدة التقليل</button><small>فوق نهاية التقليل الحملة بتتقفل بقاعدة الإيقاف.</small></div>` : ''}</div>
     <h2 class="opxe-h"><span class="n">3</span> اقتراحات مستنية موافقتك <small>${pending.length ? `(${num(pending.length)})` : ''}</small></h2>
     <div class="opxe-list">${rows || '<div class="opxe-empty">مفيش اقتراحات ميزانية دلوقتي.</div>'}</div>

@@ -52,7 +52,10 @@
 .opxe-hero { display: flex; align-items: center; gap: 16px; padding: 20px 22px; border-radius: 20px; background: var(--opx-card); border: 1px solid var(--opx-border); box-shadow: var(--opx-shadow); }
 .opxe-hero h1 { font-size: 23px; font-weight: 800; } .opxe-hero p { color: var(--opx-muted); margin-top: 4px; line-height: 1.7; font-size: 14.5px; }
 .opxe-rule { padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; }
-.opxe-q { font-size: 18px; line-height: 2.5; font-weight: 600; }
+.opxe-q { font-size: 17px; line-height: 1.8; font-weight: 700; }
+.opxe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.opxe-f { display: flex; flex-direction: column; gap: 6px; } .opxe-f > span { font-size: 13.5px; color: var(--opx-muted); font-weight: 700; }
+.opxe-f .opxe-num, .opxe-f .opxe-sel { width: 100% !important; margin: 0; }
 .opxe-num, .opxe-sel { font-family: inherit; font-size: 18px; font-weight: 800; text-align: center; padding: 8px 10px; border: 2px solid var(--opx-border); border-radius: 12px; background: var(--opx-bg); color: var(--opx-text); margin: 0 4px; direction: ltr; }
 .opxe-sel { direction: rtl; width: auto; font-size: 16px; }
 .opxe-num:focus, .opxe-sel:focus { border-color: var(--opx-primary); outline: none; box-shadow: 0 0 0 3px var(--opx-primary-soft); }
@@ -86,9 +89,14 @@
   .opxe-q { font-size: 16.5px; }
 }
 @media (max-width: 560px) {
-  .opxe-tabs { position: static; }
+  .opxe-tabs { position: static; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 8px; overflow: visible; }
+  .opxe-tab { flex-direction: column; gap: 4px; padding: 9px 2px; font-size: 11.5px; line-height: 1.3; text-align: center; white-space: normal; justify-content: flex-start; } .opxe-tab svg { width: 22px; height: 22px; } .opxe-badge { position: absolute; top: 2px; left: 4px; min-width: 18px; height: 18px; font-size: 10.5px; }
+  .opxe-fields { grid-template-columns: 1fr 1fr; gap: 10px; } .opxe-f > span { font-size: 12.5px; } .opxe-num, .opxe-sel { font-size: 16px; padding: 10px 8px; }
+  .opxe-camp { padding: 12px; gap: 10px; } .opxe-stats { background: var(--opx-bg); border-radius: 12px; padding: 8px 4px; } .opxe-stats b { font-size: 15px; }
+  .opxe-actions .opx-btn { width: 100%; justify-content: center; } .opxe-bar .opx-btn { flex: 1; justify-content: center; }
+  .opxe-task { padding: 16px; gap: 8px; } .opxe-h { font-size: 17px; } .opxe-rule { padding: 16px; }
   .opxe-top { padding: 12px 14px; } .opxe-brand small { display: none; } .opxe-stop { padding: 10px 14px; font-size: 14px; }
-  .opxe-work { padding: 12px; } .opxe-tab { padding: 10px 12px; font-size: 14px; } .opxe-tab svg { display: none; }
+  .opxe-work { padding: 12px; } .opxe-tab { padding: 10px 12px; font-size: 14px; } 
   .opxe-state { padding: 16px; } .opxe-state h1 { font-size: 19px; } .opxe-hero { flex-direction: column; text-align: center; } .opxe-hero h1 { font-size: 20px; }
   .opxe-approve { bottom: 6px; } .opxe-approve .opx-btn { flex: 1; justify-content: center; }
 }

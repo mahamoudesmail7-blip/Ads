@@ -6,7 +6,9 @@
 //   5. search, collapse (remembered), theme toggle (reaches the page), phone drawer, login redirect, logout leaves the shell
 //   node src/scripts/shellUiTest.mjs     (expects the server on http://localhost:4002; SHELL_CAPTURE=1 saves screenshots under docs/shell/)
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+// the number of AI Media Buyer sections is whatever js/nav-config.js defines (the single source of truth) — the test used to hard-code 14 after sections were added
+const AMB_N = (/AMB_SECTIONS = \[([\s\S]*?)\n\];/.exec(readFileSync(new URL('../../../js/nav-config.js', import.meta.url), 'utf8'))?.[1].match(/\{ sub:/g) || []).length;
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +54,7 @@ try {
   console.log('\n1. One grouped menu');
   ok('the shell opens on the home page inside its frame', await openShell(''));
   ok('6 sections, the home section first; the owner sees all of them', await js(`[...document.querySelectorAll('.sh-group')].map((g) => g.dataset.group).join() === 'home,orders,catalog,ads,team,system'`));
-  ok('the AI Media Buyer\'s 14 sections are NESTED under it (not a second menu)', await js(`document.querySelectorAll('.sh-children[data-kids="aimediabuyer"] .sh-child').length === 14`));
+  ok(`the AI Media Buyer's ${AMB_N} sections are NESTED under it (not a second menu)`, AMB_N >= 14 && await js(`document.querySelectorAll('.sh-children[data-kids="aimediabuyer"] .sh-child').length === ${AMB_N}`));
   ok('no two menu entries point at the same page / section', await js(`(() => { const h = [...document.querySelectorAll('.sh-item[href], .sh-child[href]')].map((a) => a.getAttribute('href')); return h.length === new Set(h).size; })()`));
   ok('the old dead link (scale-center.html) is gone — «مركز التوسّع» is a section of AI Media Buyer', await js(`!document.querySelector('a[href*="scale-center.html"]') && !!document.querySelector('.sh-child[data-child="scale"]')`));
   ok('every menu link is a shell route (#/page.html) — nothing opens a separate page', await js(`[...document.querySelectorAll('.sh-item[href], .sh-child[href]')].every((a) => /^#\\/[a-z0-9-]+\\.html(#[a-z]+)?$/.test(a.getAttribute('href')))`));
@@ -96,16 +98,13 @@ try {
   await openShell('#/index.html'); await js(`document.getElementById('shFrame').contentWindow.location.href = 'products.html?embed=1'`);
   ok('a link INSIDE a page keeps the shell and the menu follows it', await waitFor(`location.hash === '#/products.html' && document.querySelector('.sh-item.active')?.dataset.key === 'products'`));
 
-  console.log('\n4. Feature slides');
+  console.log('\n4. No section strip (removed on every page — owner request 2026-12-08)');
   await openShell('#/ai-media-buyer.html#decisions');
-  ok('the Media Buyer\'s 14 sections are the slides, the current one is active and in view', await js(`(() => { const t = document.getElementById('shTrack'); const chips = t.querySelectorAll('.sh-chip'); const a = t.querySelector('.sh-chip.active'); if (chips.length !== 14 || !a) return false; const r = a.getBoundingClientRect(); const tr = t.getBoundingClientRect(); return r.left >= tr.left - 2 && r.right <= tr.right + 2; })()`));
-  ok('the slide strip scrolls (arrows move it; touch scroll snaps) — more slides than fit', await js(`(() => { const t = document.getElementById('shTrack'); return t.scrollWidth > t.clientWidth + 10 && getComputedStyle(t).scrollSnapType.startsWith('x'); })()`));
-  const x0 = await js(`document.getElementById('shTrack').scrollLeft`); await js(`document.getElementById('shSlideNext').click()`); await sleep(700);
-  ok('the next arrow slides the strip', (await js(`document.getElementById('shTrack').scrollLeft`)) !== x0);
-  await js(`document.querySelector('.sh-chip:not(.active)').click()`);
-  ok('clicking a slide opens that section', await waitFor(`location.hash.startsWith('#/ai-media-buyer.html#') && !location.hash.endsWith('#decisions')`));
+  ok('the section chip strip is hidden on a Media Buyer section', await js(`document.getElementById('shSlides').hidden === true && getComputedStyle(document.getElementById('shSlides')).display === 'none'`));
+  await openShell('#/ai-media-buyer.html#operator');
+  ok('…and on AI Operator', await js(`document.getElementById('shSlides').hidden === true`));
   await openShell('#/customers.html');
-  ok('a page of a normal section shows its siblings as slides (customers → the Orders & customers section)', await js(`[...document.querySelectorAll('#shTrack .sh-chip')].length === 5 && document.querySelector('#shTrack .sh-chip.active')?.textContent.includes('قاعدة العملاء')`));
+  ok('…and on a page of a normal section, while the menu still lists the pages for navigation', await js(`document.getElementById('shSlides').hidden === true && document.querySelectorAll('.sh-item').length > 5`));
   await shot('t4-slides.png');
 
   console.log('\n5. Search, collapse, theme, phone, login');

@@ -83,7 +83,7 @@ function renderSlides(loc, effectiveSub) {
     ? item.children.map((c) => ({ href: routeHref('ai-media-buyer.html', c.sub), icon: c.icon, label: c.label, active: c.sub === effectiveSub }))
     : group.items.map((i) => ({ href: routeHref(i.href.split('#')[0], ''), icon: i.icon, label: i.label, active: i.key === item.key }));
   const box = $('shSlides');
-  if (chips.length < 2) { box.hidden = true; return; }
+  box.hidden = true; return; // the section chip strip is removed on every page (owner request 2026-12-08); the sidebar / ☰ menu is the navigation
   box.hidden = false;
   $('shTrack').innerHTML = chips.map((c, ci) => `<a class="sh-chip ${c.active ? 'active' : ''}" style="--i:${Math.min(ci, 14)}" href="${c.href}" role="tab" aria-selected="${c.active}">${c.icon}<span>${esc(c.label)}</span></a>`).join('');
   requestAnimationFrame(() => { $('shTrack').querySelector('.sh-chip.active')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' }); updateArrows(); });
