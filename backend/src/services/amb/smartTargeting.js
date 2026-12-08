@@ -119,12 +119,38 @@ export function genderDistribution(rows) {
   const value = total < 30 ? null : mp >= 0.7 ? 'MALE' : fp >= 0.7 ? 'FEMALE' : 'ALL';
   return { total, male, female, malePct: Math.round(mp * 1000) / 10, femalePct: Math.round(fp * 1000) / 10, value };
 }
+/**
+ * Where the product's REAL orders come from (Easy Orders, by governorate). Volume decides, exactly like the age range: the biggest governorates are taken until they hold at least `target` of ALL the orders
+ * (e.g. Cairo 40 + Giza 30 + Dakahlia 20 of 100 orders → 90%, Aswan's 3 stay out). Rules that keep it honest:
+ *  - fewer than `minTotal` orders in total → no restriction (too little to say «these are the successful governorates»);
+ *  - a governorate PROVEN WEAK on delivery / confirmation (the existing segment classification) is never picked, however many orders it sent;
+ *  - at least `minRegions` governorates, at most `maxRegions`; if even `maxRegions` of them hold less than `minCoverage`, the orders are spread everywhere → Egypt-wide (no restriction).
+ * Pure: it only reads the rows it is given.
+ */
+export function governorateCoverage(rows, { target = 0.8, minTotal = 30, minRegions = 2, maxRegions = 8, minCoverage = 0.6 } = {}) {
+  const list = (rows || []).map((r) => ({ segment: clean(r?.segment), orders: Number(r?.orders) || 0, classification: r?.classification || null, deliveryRate: r?.deliveryRate ?? null, confirmationRate: r?.confirmationRate ?? null })).filter((r) => r.segment && r.orders > 0).sort((a, b) => b.orders - a.orders);
+  const total = list.reduce((s, r) => s + r.orders, 0); if (!list.length || total <= 0) return null;
+  const included = new Set(); let got = 0;
+  for (const r of list) {
+    if (r.classification === 'PROVEN_WEAK') continue;
+    if (included.size >= maxRegions) break;
+    if (included.size >= minRegions && got / total >= target) break;
+    included.add(r.segment); got += r.orders;
+  }
+  const coverage = got / total; const enough = total >= minTotal;
+  const usable = enough && included.size >= minRegions && coverage >= minCoverage;
+  const why = !enough ? 'FEW_ORDERS' : included.size < minRegions ? 'ONE_AREA' : coverage < minCoverage ? 'SPREAD' : null;
+  let cum = 0;
+  const table = list.map((r) => { cum += r.orders; return { segment: r.segment, orders: r.orders, share: Math.round(r.orders / total * 1000) / 10, cumShare: Math.round(cum / total * 1000) / 10, included: usable && included.has(r.segment), weak: r.classification === 'PROVEN_WEAK', deliveryRate: r.deliveryRate != null ? Math.round(r.deliveryRate * 100) : null }; });
+  return { total, coverage: Math.round(coverage * 1000) / 10, usable, why, minTotal, included: [...included], rows: table };
+}
 async function realEvidence(productId, deps) {
   try {
     const ra = await withTimeout((deps.real || ((id) => realAudience(id, deps.realDeps || {}, 'last90')))(productId), deps.timeouts?.real ?? TIMEOUTS.real, 'real audience'); if (!ra) return null;
     const ageRows = bracketsOf(ra.age); const ageDist = coverageRange(ageRows); const genderDist = genderDistribution(ra.gender);
-    const govs = (ra.best?.governorate?.segment && Array.isArray(ra.governorates)) ? ra.governorates.filter((r) => (r.orders || 0) > 0).slice(0, 3).map((r) => r.segment) : [];
-    return { ageRows, ageDist, genderDist, governorates: govs, windowName: ra.window?.name || null, windowLabel: ra.window?.label || null, raw: ra };
+    const govDist = Array.isArray(ra.governorates) ? governorateCoverage(ra.governorates) : null;
+    const govs = govDist?.usable ? govDist.included : [];
+    return { ageRows, ageDist, genderDist, govDist, governorates: govs, windowName: ra.window?.name || null, windowLabel: ra.window?.label || null, raw: ra };
   } catch (e) { logger.warn('[smartTargeting] real audience unavailable', { message: e.message }); return null; }
 }
 async function resolveRegions(names, deps) {
@@ -223,9 +249,22 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
   else if (interests.length < MAX_INTERESTS) notes.push(`لقيت ${interests.length} اهتمام متحقق منهم في Meta بس — تقدر تضيف باقي الخمسة بنفسك من البحث.`);
   reasons.interests = interests.length ? (hasHistory ? 'الاهتمامات مرتّبة: اللي نجح قبل كده، وبعدها اهتمامات قريبة جديدة، وبعدها اقتراحات المنتج — وكلها ليها ID حقيقي من Meta.' : 'الاهتمامات دي اتشافت واحدة واحدة في بحث Meta نفسه (ليها ID حقيقي وحجم جمهور)، ومرتبطة بنوع المنتج.') : '';
 
-  // locations: only a PROVEN governorate winner earns a restriction — otherwise Egypt-wide (the system's usual, safest choice)
-  let locations = { mode: 'EGYPT', regions: [], reason: 'مفيش دليل كفاية في مبيعاتك على محافظات بعينها — الأفضل مصر كلها وMeta توزّع. تقدر تحدد محافظات من الكوكب بنفسك.' };
-  if (real?.governorates?.length) { const regions = await resolveRegions(real.governorates, deps); if (regions.length) locations = { mode: 'REGIONS', regions, reason: `أقوى المحافظات في أوردراتك الفعلية: ${regions.map((r) => r.name).join('، ')}.` }; }
+  // locations: the governorates that REALLY send the product's orders (Easy Orders) — the biggest ones that together hold ~80% of the orders. Too few orders / orders spread everywhere → Egypt-wide (the system's usual, safest choice)
+  const gd2 = real?.govDist;
+  const egyptWhy = !gd2 ? 'مفيش أوردرات فعلية للمنتج ده على محافظات (منتج جديد أو بيانات Easy Orders مش متاحة) — الأفضل مصر كلها وMeta توزّع.'
+    : gd2.why === 'FEW_ORDERS' ? `أوردرات المنتج لسه قليلة (${gd2.total} أوردر — لازم ${gd2.minTotal} على الأقل) عشان نقول أنهي محافظات ناجحة — الأفضل مصر كلها وMeta توزّع.`
+    : gd2.why === 'ONE_AREA' ? 'الأوردرات جاية من محافظة واحدة بس — حصر الإعلان فيها هيضيّق الجمهور جدًا، فالأفضل مصر كلها.'
+    : gd2.why === 'SPREAD' ? `الأوردرات موزّعة على محافظات كتير (أكبر ${gd2.included.length} محافظات بيمثلوا ${gd2.coverage}% بس) — مفيش تركيز واضح، فالأفضل مصر كلها.` : 'مفيش دليل كفاية على محافظات بعينها — الأفضل مصر كلها.';
+  let locations = { mode: 'EGYPT', regions: [], reason: egyptWhy + ' تقدر تحدد محافظات من الكوكب بنفسك.', basis: gd2 ? { source: 'EASY_ORDERS', total: gd2.total, usable: gd2.usable } : null };
+  if (real?.governorates?.length) {
+    const regions = await resolveRegions(real.governorates, deps);
+    if (regions.length) {
+      const byName = new Map((gd2?.rows || []).map((r) => [clean(r.segment), r]));
+      const parts = real.governorates.filter((n) => byName.has(clean(n))).map((n) => `${n} ${byName.get(clean(n)).share}%`);
+      locations = { mode: 'REGIONS', regions, reason: `من أوردراتك الفعلية في Easy Orders (${gd2.total} أوردر · ${real.windowLabel || 'آخر 90 يوم'}): ${parts.join('، ')} — دول ${gd2.coverage}% من الأوردرات، فاخترتهم والباقي (محافظات أوردراتها قليلة) اتسابوا.`, basis: { source: 'EASY_ORDERS', total: gd2.total, usable: true, coverage: gd2.coverage } };
+      if (regions.length < real.governorates.length) notes.push(`${real.governorates.length - regions.length} محافظة من الناجحة مقدرتش ألاقيها في Meta — ضيفها من الكوكب لو عايزها.`);
+    }
+  }
   const placements = { mode: 'AUTOMATIC', reason: 'المواضع التلقائية (Advantage+) بتسيب Meta تجيب أرخص نتيجة — الأفضل كبداية. تقدر تحصرها في الفيد بس لو عايز.' };
   const advantage = { mode: 'RESTRICT', text: 'الجمهور بيتبعت لـ Meta كتقييد فعلي (Advantage audience مقفول): Meta هتلتزم بالسن والنوع والاهتمامات اللي اخترتها ومش هتوسّعها. لو فتحت Advantage+ بيبقوا مجرد اقتراح وMeta ممكن توسّع برا حدودك.' };
   if (memoryNote) notes.push(memoryNote);
@@ -234,7 +273,8 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
 
   const base = ai ? 'AI' : 'RULES';
   const source = hasHistory ? `HISTORY+${base}` : (sources.gender === 'REAL_DATA' || sources.age === 'REAL_DATA') ? `REAL_DATA+${base}` : base;
-  const evidenceOut = real && (real.ageDist || real.genderDist) ? { source: 'META_BREAKDOWN', window: real.windowLabel || real.windowName || null, age: real.ageDist ? { total: real.ageDist.total, coverage: Math.round(real.ageDist.coverage * 1000) / 10, range: { min: real.ageDist.min, max: real.ageDist.max }, used: sources.age === 'REAL_DATA', rows: (real.ageRows || []).map((b) => ({ segment: b.segment, purchases: b.purchases, share: real.ageDist.total ? Math.round(b.purchases / real.ageDist.total * 1000) / 10 : null, spend: Math.round(b.spend), cpa: b.cpa != null ? Math.round(b.cpa) : null, included: real.ageDist.included.includes(b.segment) })) } : null, gender: real.genderDist || null } : null;
+  const govEvidence = real?.govDist ? { source: 'EASY_ORDERS', window: real.windowLabel || real.windowName || null, total: real.govDist.total, coverage: real.govDist.coverage, usable: real.govDist.usable, why: real.govDist.why, picked: real.govDist.usable ? real.govDist.included : [], rows: real.govDist.rows.slice(0, 15), othersOrders: real.govDist.rows.slice(15).reduce((s, r) => s + r.orders, 0), used: locations.mode === 'REGIONS' } : null;
+  const evidenceOut = real && (real.ageDist || real.genderDist || real.govDist) ? { governorates: govEvidence, source: 'META_BREAKDOWN', window: real.windowLabel || real.windowName || null, age: real.ageDist ? { total: real.ageDist.total, coverage: Math.round(real.ageDist.coverage * 1000) / 10, range: { min: real.ageDist.min, max: real.ageDist.max }, used: sources.age === 'REAL_DATA', rows: (real.ageRows || []).map((b) => ({ segment: b.segment, purchases: b.purchases, share: real.ageDist.total ? Math.round(b.purchases / real.ageDist.total * 1000) / 10 : null, spend: Math.round(b.spend), cpa: b.cpa != null ? Math.round(b.cpa) : null, included: real.ageDist.included.includes(b.segment) })) } : null, gender: real.genderDist || null } : null;
   if (aiError) notes.push(`${aiError} — استخدمت قواعد السوق المصري بدل الذكاء الاصطناعي (والاهتمامات لسه متحقق منها من Meta).`);
   const strategy = rec ? rec.strategy : { mode: 'EXPLORE', reason: 'منتج جديد: ابدأ باستهداف استكشافي (الاقتراح ده) وخلّي السيستم يتعلم من نتيجته.', confidence: 'LOW' };
   const adSetsPlan = rec ? rec.adSetsPlan : [{ type: 'INTERESTS', label: 'اهتمامات استكشافية', note: 'أول تجربة للمنتج.' }, { type: 'BROAD', label: 'Ad Set واسع (Broad) للمقارنة', note: 'عشان بعد النتايج تعرف الاهتمامات فرقت ولا لأ.' }];

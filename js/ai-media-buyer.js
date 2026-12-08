@@ -6645,6 +6645,14 @@ function smEvidenceHtml(r) {
   const g = ev.gender ? '<p class="sm-ev-g">النوع (من المشتريات): رجال ' + E(ev.gender.malePct) + '% · نساء ' + E(ev.gender.femalePct) + '% — ' + E(ev.gender.total) + ' مشترى</p>' : '';
   return '<details class="sm-ev" open><summary>📊 الأرقام الفعلية وراء السن · ' + E(ev.window || 'Meta') + ' · ' + ev.age.total + ' مشترى ' + (ev.age.used ? '<em>(اتبنى عليها السن)</em>' : '<em>(مش كفاية للحكم لوحدها)</em>') + '</summary><table class="sm-tbl"><tr><th>السن</th><th>مشتريات</th><th>% من الكل</th><th>صرف (ج)</th><th>CPA (ج)</th></tr>' + rows + '</table><p class="sm-ev-n">الشرايح المظلّلة هي اللي فيها ' + E(ev.age.coverage) + '% من المشتريات (' + ev.age.range.min + '–' + ev.age.range.max + '). المصدر: تقسيم Meta حسب السن لحملات المنتج المربوطة — قارنه بـ Ads Manager (Website purchases).</p>' + g + '</details>';
 }
+/** «المحافظات اللي بتيجي منها الأوردرات»: the product's REAL orders by governorate (Easy Orders) and the ones the AI picked as the successful ones (they hold ~80% of the orders). */
+function smGovHtml(r) {
+  const g = r.evidence?.governorates; if (!g?.rows?.length) return '';
+  const rows = g.rows.map((x) => '<tr class="' + (x.included ? 'inc' : '') + '"><td>' + E(x.segment) + (x.included ? ' <em>✅</em>' : '') + (x.weak ? ' <em title="تسليم/تأكيد ضعيف مثبت">⚠️</em>' : '') + '</td><td>' + x.orders + '</td><td>' + x.share + '%</td><td>' + (x.deliveryRate != null ? x.deliveryRate + '%' : '—') + '</td></tr>').join('');
+  const verdict = g.used ? '<em>(اتختار: ' + g.picked.map((n) => E(n)).join(' + ') + ')</em>' : '<em>(مصر كلها — ' + (g.why === 'FEW_ORDERS' ? 'الأوردرات قليلة' : g.why === 'SPREAD' ? 'موزّعة على محافظات كتير' : g.why === 'ONE_AREA' ? 'محافظة واحدة بس' : 'مفيش تركيز واضح') + ')</em>';
+  const more = g.othersOrders ? '<tr><td>باقي المحافظات</td><td>' + g.othersOrders + '</td><td>' + Math.round(g.othersOrders / g.total * 1000) / 10 + '%</td><td>—</td></tr>' : '';
+  return '<details class="sm-ev" open><summary>📍 المحافظات اللي بتيجي منها أوردرات المنتج · ' + E(g.window || 'آخر 90 يوم') + ' · ' + g.total + ' أوردر ' + verdict + '</summary><table class="sm-tbl"><tr><th>المحافظة</th><th>أوردرات</th><th>% من الكل</th><th>تسليم</th></tr>' + rows + more + '</table><p class="sm-ev-n">' + (g.used ? 'المحافظات المظلّلة (✅) هي اللي فيها ' + E(g.coverage) + '% من أوردراتك الفعلية — اتحطّت في الاستهداف تلقائي، وتقدر تعدّلها من الكوكب. ' : '') + 'المصدر: أوردرات Easy Orders الفعلية للمنتج (مش تقدير). المحافظة اللي تسليمها ضعيف بشكل مثبت (⚠️) مبتتختارش حتى لو أوردراتها كتير.</p></details>';
+}
 function smartEnsure() {
   if (!launchState.targeting.interests) launchState.targeting.interests = [];
   if (!launchState.smart || launchState.smart.productId !== launchState.productId) launchState.smart = { status: 'idle', productId: launchState.productId, result: null, applied: false, error: null };
@@ -6669,6 +6677,7 @@ function smartPanelHtml() {
     + '<div class="sm-f"><label>السن (من — إلى)</label><div class="sm-age"><input class="amb-input" type="number" min="18" max="65" id="smAgeMin" value="' + E(t.ageMin) + '"><span>—</span><input class="amb-input" type="number" min="18" max="65" id="smAgeMax" value="' + E(t.ageMax) + '"></div>' + (r.alternatives?.age ? '<button type="button" class="sm-link" id="smUseSalesAge" title="السن اللي مبيعاتك الفعلية بتقول عليه">استخدم سن مبيعاتك (' + E(r.alternatives.age.ageMin) + '–' + E(r.alternatives.age.ageMax) + ')</button>' : '') + '</div>'
     + '<div class="sm-f"><label>المواضع</label><select class="amb-input" id="smPlacements"><option value="AUTOMATIC" ' + (t.placementsMode === 'AUTOMATIC' ? 'selected' : '') + '>تلقائي (Advantage+)</option><option value="FEED_ONLY" ' + (t.placementsMode === 'FEED_ONLY' ? 'selected' : '') + '>الفيد فقط</option></select></div></div>'
     + smEvidenceHtml(r)
+    + smGovHtml(r)
     + '<div class="sm-f"><label>أفضل الاهتمامات <small>(كلها ليها ID حقيقي في Meta)</small></label><div class="sm-chips" id="smChips">' + (ints || '<span class="sm-none">مفيش اهتمامات متحقق منها — ضيف من البحث تحت.</span>') + '</div>'
     + '<div class="sm-add"><input class="amb-input" id="smIntQ" type="search" placeholder="ضيف اهتمام (ابحث بالإنجليزي: Cooking, Gym…)" autocomplete="off"><div class="sm-results" id="smIntRes" hidden></div></div></div>'
     + '<div class="sm-f"><label>المحافظات</label><div class="sm-loc">' + ((t.geoRegions || []).length ? t.geoRegions.map((g) => E(g.name)).join(' + ') : 'مصر بالكامل') + ' <small>— عدّلها من الكوكب على الشمال</small></div></div>'

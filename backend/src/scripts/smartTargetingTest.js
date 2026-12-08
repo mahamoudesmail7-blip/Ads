@@ -84,6 +84,26 @@ realG.best = { governorate: { segment: 'القاهرة' } }; realG.governorates 
 r = await ST.suggestSmartTargeting({ productId: 7, deps: { ...ctx(), ...aiOk(AI_ANSWER), memory: async () => null, real: async () => realG, geoSearch: async (q) => (q === 'القاهرة' ? [{ key: '2551', name: 'القاهرة' }] : q === 'الجيزة' ? [{ key: '2552', name: 'الجيزة' }] : []), meta: meta() } });
 ok('a proven governorate winner earns a REAL region restriction (Meta keys only; an unresolvable name is skipped)', r.locations.mode === 'REGIONS' && r.locations.regions.map((g) => g.key).join() === '2551,2552' && r.targeting.geoRegions.length === 2);
 
+console.log('\n4a. governorates = where the REAL orders come from (Easy Orders): the biggest ones holding ~80% of the orders');
+const GOV = (pairs) => pairs.map(([segment, orders, classification]) => ({ segment, orders, classification }));
+let gc = ST.governorateCoverage(GOV([['القاهرة', 40], ['الجيزة', 30], ['الدقهلية', 20], ['أسوان', 3], ['المنيا', 4], ['سوهاج', 3]]));
+ok('100 orders: Cairo 40 + Giza 30 + Dakahlia 20 (90%) are picked, Aswan 3 stays out', gc.usable && gc.included.join() === 'القاهرة,الجيزة,الدقهلية' && gc.coverage === 90 && gc.rows[0].share === 40 && gc.rows.find((x) => x.segment === 'أسوان').included === false, JSON.stringify(gc.included));
+ok('it stops as soon as ~80% is held (Cairo 50 + Giza 35 = 85% → only two)', ST.governorateCoverage(GOV([['القاهرة', 50], ['الجيزة', 35], ['الدقهلية', 15]])).included.join() === 'القاهرة,الجيزة');
+gc = ST.governorateCoverage(GOV([['القاهرة', 12], ['الجيزة', 10], ['الدقهلية', 5]]));
+ok('27 orders (< 30) → no restriction (too little to call anything «successful»)', !gc.usable && gc.why === 'FEW_ORDERS');
+gc = ST.governorateCoverage(GOV([['القاهرة', 90], ['الجيزة', 0]]));
+ok('all the orders from ONE governorate → no restriction (it would shrink the audience too much)', !gc.usable && gc.why === 'ONE_AREA');
+gc = ST.governorateCoverage(GOV(Array.from({ length: 20 }, (_, i) => ['محافظة' + i, 5])));
+ok('orders spread over 20 governorates (the 8 biggest hold 40%) → Egypt-wide', !gc.usable && gc.why === 'SPREAD');
+gc = ST.governorateCoverage(GOV([['القاهرة', 40], ['الجيزة', 30, 'PROVEN_WEAK'], ['الدقهلية', 20], ['الإسكندرية', 10]]));
+ok('a PROVEN WEAK governorate is never picked even with 30 orders', gc.usable && !gc.included.includes('الجيزة') && gc.included.join() === 'القاهرة,الدقهلية,الإسكندرية' && gc.rows.find((x) => x.segment === 'الجيزة').weak === true, JSON.stringify(gc.included));
+const realV = await proven.real(); realV.governorates = GOV([['القاهرة', 40], ['الجيزة', 30], ['الدقهلية', 20], ['أسوان', 3], ['المنيا', 7]]);
+r = await ST.suggestSmartTargeting({ productId: 7, deps: { ...ctx(), ...aiOk(AI_ANSWER), memory: async () => null, real: async () => realV, geoSearch: async (q) => ({ 'القاهرة': [{ key: '1', name: 'القاهرة' }], 'الجيزة': [{ key: '2', name: 'الجيزة' }], 'الدقهلية': [{ key: '3', name: 'الدقهلية' }] }[q] || []), meta: meta() } });
+ok('volume alone (no «proven» flag needed) picks Cairo + Giza + Dakahlia, the reason quotes the shares, and the evidence table is on the answer', r.locations.mode === 'REGIONS' && r.locations.regions.length === 3 && /40%/.test(r.locations.reason) && /القاهرة/.test(r.locations.reason) && r.evidence?.governorates?.source === 'EASY_ORDERS' && r.evidence.governorates.used === true && r.evidence.governorates.picked.length === 3 && r.evidence.governorates.rows.length === 5, r.locations.reason);
+realV.governorates = GOV([['القاهرة', 10], ['الجيزة', 8]]);
+r = await ST.suggestSmartTargeting({ productId: 7, deps: { ...ctx(), ...aiOk(AI_ANSWER), memory: async () => null, real: async () => realV, geoSearch: async () => [], meta: meta() } });
+ok('few orders → Egypt-wide, the table is still shown and the reason says why', r.locations.mode === 'EGYPT' && r.evidence.governorates.used === false && r.evidence.governorates.why === 'FEW_ORDERS' && /قليلة/.test(r.locations.reason));
+
 console.log('\n4b. a SMALL sample (15-29 purchases) is only a hint: it is used if it agrees with the usual age, otherwise offered in one click');
 r = await ST.suggestSmartTargeting({ productId: 7, deps: { ...massage, ai: false, ...buyers([['35-44', 2, 200], ['45-54', 6, 700], ['55-64', 12, 1100]]), meta: meta() } });
 ok('20 purchases mostly at 55-64 vs the usual 20-45: the usual age stays, 45–64 is one click away, the note says «عينة صغيرة»', r.ageMin === 20 && r.ageMax === 45 && r.sources.age === 'RULES' && r.alternatives.age?.ageMin === 45 && r.alternatives.age?.ageMax === 64 && r.notes.some((n) => n.includes('عينة صغيرة')), JSON.stringify([r.ageMin, r.ageMax, r.alternatives]));
