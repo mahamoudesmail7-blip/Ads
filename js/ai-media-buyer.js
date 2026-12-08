@@ -1764,7 +1764,7 @@ async function renderProducts(panel) {
       </select>
     </div>
     ${list.length === 0 ? '<div class="amb-panel amb-empty">مفيش منتجات في AI Media Buyer لسه. اربط كل حملة بمنتج عشان يحسب الربحية الحقيقية.</div>' : `
-      <div class="table-wrap"><table class="data">
+      <div class="table-wrap"><table class="data amb-cards-tbl">
         <thead><tr><th>المنتج</th><th>التكلفة</th><th>مضاعف</th><th>سعر البيع</th><th>Break-even CPA</th><th>Target CPA</th><th>حملات</th><th></th></tr></thead>
         <tbody>${list.map(productRow).join('')}</tbody>
       </table></div>`}
@@ -1781,14 +1781,14 @@ async function renderProducts(panel) {
 }
 function productRow(p) {
   return `<tr>
-    <td><b>${E(p.productName)}</b>${p.linkedProductName ? `<div class="faint" style="font-size:11px;">↔ ${E(p.linkedProductName)}</div>` : ''}</td>
-    <td>${fmtEGP(p.productCost)}</td>
-    <td>${fmtNum(p.pricingMultiplier, 2)}</td>
-    <td>${fmtEGP(p.effectiveSellingPrice)}${p.actualSellingPrice ? ' <span class="faint">(يدوي)</span>' : ''}</td>
-    <td>${fmtEGP((p.effectiveSellingPrice || 0) - (p.productCost || 0) - (p.packagingCost || 0) - (p.shippingCost || 0) - (p.otherCost || 0))}</td>
-    <td>${fmtEGP(p.targetCpa)}</td>
-    <td>${p.mappedCampaignCount}</td>
-    <td style="white-space:nowrap;">
+    <td class="c-title" data-label="المنتج"><b>${E(p.productName)}</b>${p.linkedProductName ? `<div class="faint" style="font-size:11px;">↔ ${E(p.linkedProductName)}</div>` : ''}</td>
+    <td data-label="التكلفة">${fmtEGP(p.productCost)}</td>
+    <td data-label="مضاعف">${fmtNum(p.pricingMultiplier, 2)}</td>
+    <td data-label="سعر البيع">${fmtEGP(p.effectiveSellingPrice)}${p.actualSellingPrice ? ' <span class="faint">(يدوي)</span>' : ''}</td>
+    <td data-label="Break-even CPA">${fmtEGP((p.effectiveSellingPrice || 0) - (p.productCost || 0) - (p.packagingCost || 0) - (p.shippingCost || 0) - (p.otherCost || 0))}</td>
+    <td data-label="Target CPA">${fmtEGP(p.targetCpa)}</td>
+    <td data-label="حملات">${p.mappedCampaignCount}</td>
+    <td class="c-act" style="white-space:nowrap;">
       <button class="amb-btn sm" data-prod="${p.id}" data-act="dash">تحليل</button>
       <button class="amb-btn sm" data-prod="${p.id}" data-act="edit">تعديل</button>
     </td>
