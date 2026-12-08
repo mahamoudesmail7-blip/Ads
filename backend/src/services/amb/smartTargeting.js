@@ -127,7 +127,27 @@ export function genderDistribution(rows) {
  *  - at least `minRegions` governorates, at most `maxRegions`; if even `maxRegions` of them hold less than `minCoverage`, the orders are spread everywhere → Egypt-wide (no restriction).
  * Pure: it only reads the rows it is given.
  */
-export function governorateCoverage(rows, { target = 0.8, minTotal = 30, minRegions = 2, maxRegions = 8, minCoverage = 0.6 } = {}) {
+// Easy Orders stores the governorate the way the customer typed it («قاهره», «اسكندريه», «شرقيه», «منيا», «سويس»…: no «ال», ة→ه), and Meta's place search does not find those Arabic spellings (only English names reach «Giza Governorate» etc.).
+// So each raw name is folded to ONE of the 27 real governorates (merging the spelling variants of the same place) and carries the English name Meta understands. An unknown string passes through unchanged — never guessed.
+const GOV_TABLE = [['القاهرة', 'Cairo'], ['الجيزة', 'Giza'], ['الإسكندرية', 'Alexandria'], ['الدقهلية', 'Dakahlia'], ['البحيرة', 'Beheira'], ['الفيوم', 'Faiyum'], ['الغربية', 'Gharbia'], ['الإسماعيلية', 'Ismailia'], ['المنوفية', 'Monufia'], ['المنيا', 'Minya'], ['القليوبية', 'Qalyubia'], ['الوادي الجديد', 'New Valley'], ['السويس', 'Suez'], ['أسوان', 'Aswan'], ['أسيوط', 'Asyut'], ['بني سويف', 'Beni Suef'], ['بورسعيد', 'Port Said'], ['دمياط', 'Damietta'], ['جنوب سيناء', 'South Sinai'], ['كفر الشيخ', 'Kafr El Sheikh'], ['مطروح', 'Matrouh'], ['الأقصر', 'Luxor'], ['قنا', 'Qena'], ['شمال سيناء', 'North Sinai'], ['سوهاج', 'Sohag'], ['الشرقية', 'Sharqia'], ['البحر الأحمر', 'Red Sea']];
+const foldGov = (s) => String(s || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').split(' ').map((w) => w.replace(/^ال(?=.{2,})/, '')).join(' ');
+const GOV_BY_KEY = new Map(); for (const [ar, en] of GOV_TABLE) { GOV_BY_KEY.set(foldGov(ar), { name: ar, en }); GOV_BY_KEY.set(foldGov(en), { name: ar, en }); }
+GOV_BY_KEY.set(foldGov('شرم الشيخ'), { name: 'جنوب سيناء', en: 'South Sinai' }); GOV_BY_KEY.set(foldGov('الغردقة'), { name: 'البحر الأحمر', en: 'Red Sea' });
+/** raw Easy Orders governorate → { name (the proper Arabic name), en (what Meta's search finds) } — or { name: raw, en: null } when it is not a known governorate. */
+export function canonicalGovernorate(raw) { const hit = GOV_BY_KEY.get(foldGov(raw)); return hit ? { ...hit } : { name: clean(raw), en: null }; }
+/** Rows of the same real governorate under different spellings become ONE row (orders added up, delivery rate weighted by orders, the biggest row's classification kept). */
+export function mergeGovernorateRows(rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const c = canonicalGovernorate(r?.segment); const key = c.en || ('raw:' + foldGov(c.name)); const orders = Number(r?.orders) || 0; if (!c.name) continue;
+    const cur = by.get(key) || { segment: c.name, en: c.en, orders: 0, biggest: -1, classification: null, dw: 0, dn: 0, cw: 0, cn: 0 };
+    cur.orders += orders; if (orders > cur.biggest) { cur.biggest = orders; cur.classification = r?.classification || null; }
+    if (r?.deliveryRate != null && orders > 0) { cur.dw += r.deliveryRate * orders; cur.dn += orders; } if (r?.confirmationRate != null && orders > 0) { cur.cw += r.confirmationRate * orders; cur.cn += orders; }
+    by.set(key, cur);
+  }
+  return [...by.values()].map((c) => ({ segment: c.segment, en: c.en, orders: c.orders, classification: c.classification, deliveryRate: c.dn ? c.dw / c.dn : null, confirmationRate: c.cn ? c.cw / c.cn : null }));
+}
+export function governorateCoverage(rows, { target = 0.8, minTotal = 30, minRegions = 2, maxRegions = 10, minCoverage = 0.75 } = {}) {
   const list = (rows || []).map((r) => ({ segment: clean(r?.segment), orders: Number(r?.orders) || 0, classification: r?.classification || null, deliveryRate: r?.deliveryRate ?? null, confirmationRate: r?.confirmationRate ?? null })).filter((r) => r.segment && r.orders > 0).sort((a, b) => b.orders - a.orders);
   const total = list.reduce((s, r) => s + r.orders, 0); if (!list.length || total <= 0) return null;
   const included = new Set(); let got = 0;
@@ -148,14 +168,19 @@ async function realEvidence(productId, deps) {
   try {
     const ra = await withTimeout((deps.real || ((id) => realAudience(id, deps.realDeps || {}, 'last90')))(productId), deps.timeouts?.real ?? TIMEOUTS.real, 'real audience'); if (!ra) return null;
     const ageRows = bracketsOf(ra.age); const ageDist = coverageRange(ageRows); const genderDist = genderDistribution(ra.gender);
-    const govDist = Array.isArray(ra.governorates) ? governorateCoverage(ra.governorates) : null;
+    const govDist = Array.isArray(ra.governorates) ? governorateCoverage(mergeGovernorateRows(ra.governorates)) : null;
     const govs = govDist?.usable ? govDist.included : [];
     return { ageRows, ageDist, genderDist, govDist, governorates: govs, windowName: ra.window?.name || null, windowLabel: ra.window?.label || null, raw: ra };
   } catch (e) { logger.warn('[smartTargeting] real audience unavailable', { message: e.message }); return null; }
 }
 async function resolveRegions(names, deps) {
   const out = []; const search = deps.geoSearch || (async (q) => (await import('./launchBuilder.js')).searchLaunchGeoLocations(q));
-  for (const n of names) { try { const list = await search(n); const hit = (list || []).find((r) => clean(r.name).toLowerCase() === clean(n).toLowerCase()) || (list || [])[0]; if (hit?.key && !out.some((o) => o.key === hit.key)) out.push({ key: String(hit.key), name: hit.name || n }); } catch { /* skip this governorate */ } }
+  for (const n of names) {
+    let hit = null; const en = canonicalGovernorate(n).en;
+    if (en) { try { const list = await search(en); const sq = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, ''); hit = (list || []).find((r) => /governorate/i.test(r?.name || '') && (sq(r.name).startsWith(sq(en)) || sq(r.name).startsWith('al' + sq(en)))) || null; } catch { /* try the Arabic name next */ } } // Meta finds «Giza Governorate» by the English name, not by «جيزة»
+    if (!hit) { try { const list = await search(n); hit = (list || []).find((r) => clean(r.name).toLowerCase() === clean(n).toLowerCase()) || (en ? null : (list || [])[0]) || null; } catch { /* skip this governorate */ } } // a KNOWN governorate is never replaced by «the first thing Meta returns»
+    if (hit?.key && !out.some((o) => o.key === hit.key)) out.push({ key: String(hit.key), name: hit.name || n });
+  }
   return out;
 }
 
@@ -281,7 +306,7 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
   const w90 = memory?.windows?.w90?.purchases || 0;
   const confidence = !hasHistory ? { level: 'LOW', text: 'منخفضة — منتج جديد، مبني على فهم المنتج فقط.' } : (w90 >= MEM_RULES.highPurchases && strategy.confidence !== 'LOW') ? { level: 'HIGH', text: `عالية — ${w90} مشتريات في 90 يوم.` } : (w90 >= MEM_RULES.mediumPurchases) ? { level: 'MEDIUM', text: `متوسطة — ${w90} مشتريات في 90 يوم.` } : { level: 'LOW', text: `منخفضة — ${w90} مشتريات بس في 90 يوم، البيانات لسه قليلة.` };
   return {
-    ok: true, version: SMART_VERSION, at: new Date().toISOString(), basis: hasHistory ? 'HISTORY' : 'EXPLORATORY', source, sources, aiError, product: { id: id, name: context.name, category: context.category || null, price: context.price ?? null, kind: ai?.productKind || null },
+    ok: true, version: SMART_VERSION, govV: 2, at: new Date().toISOString(), basis: hasHistory ? 'HISTORY' : 'EXPLORATORY', source, sources, aiError, product: { id: id, name: context.name, category: context.category || null, price: context.price ?? null, kind: ai?.productKind || null },
     gender, genderLabel: GENDER_AR[gender], ageMin, ageMax, alternatives, evidence: evidenceOut, interests, unverified, placements, locations, reasons, notes, advantage, strategy, adSetsPlan, confidence,
     memory: memory ? trimMemory(memory) : null,
     verification: { available: verification.available, reason: verification.reason || null, candidates: cands.length, verified: interests.length },
