@@ -7456,11 +7456,13 @@ function launchQueueProgressHtml(progress) {
     const waitingOnPrev = c.phase === 'QUEUED' && prev && !['COMPLETE', 'CANCELLED'].includes(prev.status);
     let [label, tone] = LAUNCH_PHASE_AR[c.phase] || [c.phase, 'gray'];
     if (waitingOnPrev) label = prev.status === 'COMPLETE' ? 'بالانتظار — هيبدأ بعد اكتمال الكامبين السابق + 5 دقايق' : 'بالانتظار — لسه دور الكامبين اللي قبله';
-    else if (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') label += ` (محاولة ${c.transientRetryCount || 1}/20)`;
+    else if (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') label += c.errorClassification === 'RATE_LIMITED' ? ' — حد مؤقت من Meta' : ` (محاولة ${c.transientRetryCount || 1}/20)`; // a Meta throttle is a wait, not a counted failure
 
     const waitNote = waitingOnPrev && prev.status === 'COMPLETE' && progress.nextCampaignAt && new Date(progress.nextCampaignAt).getTime() > Date.now()
       ? `<div class="faint" style="font-size:11px;">⏳ هيبدأ الساعة ${new Date(progress.nextCampaignAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</div>` : '';
-    const retryNote = (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') && c.nextRetryAt
+    const throttleNote = (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') && c.errorClassification === 'RATE_LIMITED'
+      ? `<div class="faint" style="font-size:11px;">Meta قفلت الطلبات مؤقتًا (حد الاستخدام) — النشر بيكمّل لوحده${c.nextRetryAt ? ' الساعة ' + new Date(c.nextRetryAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''} وكل الحملات بتستنى معاه، ومش هيعيد إنشاء أي حاجة اتعملت. مفيش حاجة تدوس عليها.</div>` : '';
+    const retryNote = (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') && c.nextRetryAt && c.errorClassification !== 'RATE_LIMITED'
       ? `<div class="faint" style="font-size:11px;">إعادة المحاولة القادمة الساعة ${new Date(c.nextRetryAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })} — من غير ما يعيد إنشاء أي حاجة اتعملت
           <button class="amb-btn sm ghost" data-retry-now="${c.index}" style="margin-inline-start:6px;">إعادة المحاولة الآن</button></div>` : '';
     const actionNote = c.phase === 'ACTION_REQUIRED'
@@ -7485,7 +7487,7 @@ function launchQueueProgressHtml(progress) {
       ${classificationTag}
       ${actionNote}
       ${c.phase === 'FAILED_TERMINAL' && c.error ? `<div class="bad" style="font-size:11.5px;">${E(c.error)}</div>` : ''}
-      ${retryNote}
+      ${retryNote}${throttleNote}
       ${waitNote}
       ${scheduleArmedNote}
     </div>`;

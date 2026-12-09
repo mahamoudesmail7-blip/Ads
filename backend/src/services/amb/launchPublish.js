@@ -28,6 +28,7 @@ import { classifyError, backoffMsFor, ERROR_CLASSES } from './launchErrorPlayboo
 import { registerLaunchCreativeRef } from './mediaLibrary.js';
 import { assertLaunchLandingVerified } from './launchLandingValidation.js';
 import { resolveLiveInterests } from './productStrategy/metaInterests.js';
+import { remainingRegainMs } from '../metaUsage.js';
 import { assertMetaWritesAllowed, checkGlobalMetaWrite } from './writeGate.js';
 
 function fail(msg) { const e = new Error(msg); e.status = 400; throw e; }
@@ -800,6 +801,7 @@ export async function publishCampaignFull({ jobId, campaignIndex }) {
     if (hasNextCampaign) {
       await prisma.ambLaunchJob.update({ where: { job_id: jobId }, data: { next_campaign_at: new Date(Date.now() + 5 * 60 * 1000) } });
     }
+    noteLaunchStepOk();
     return { campaignIndex, metaCampaignId, adSetsCreated: job.ad_sets_per_campaign, adsCreated: job.ad_sets_per_campaign * job.ads_per_ad_set, complete: true };
   } catch (err) {
     // The Error Playbook Registry decides everything from here — classify
@@ -834,7 +836,7 @@ export async function publishCampaignFull({ jobId, campaignIndex }) {
       // already falls back to its own computed bounded backoff, and the
       // parameter stays here so a real Retry-After becomes a one-line change
       // the moment Meta (or a future retryable dependency) ever sends one.
-      const delayMs = isThrottleWait ? 5 * 60_000 : backoffMsFor(nextCount, err.retryAfterSeconds ?? null); // a throttle: one check every 5 min (a faster one only keeps Meta's quota empty)
+      const delayMs = isThrottleWait ? Math.max(5 * 60_000, noteLaunchThrottle(), remainingRegainMs(job.ad_account_id) + 30_000) : backoffMsFor(nextCount, err.retryAfterSeconds ?? null); // a throttle: ALL jobs wait together (5 → 10 → 20 → 30 min while it keeps coming back) — a faster check only keeps Meta's quota empty
       await prisma.ambLaunchCampaign.update({
         where: { id: campaign.id },
         data: { error: err.message, error_classification: policy.classification, attempts: { increment: 1 }, transient_retry_count: nextCount, last_attempt_at: new Date(), next_retry_at: new Date(Date.now() + delayMs), first_failure_at: firstFailureAt },
@@ -989,6 +991,26 @@ export async function startLaunchQueue({ jobId, userId }) {
 // efficiency/tidiness guard for the common case.
 const processingCampaigns = new Set();
 
+// ---- ONE Meta-throttle gate for every launch job of this server -----------------------------------------------------------------------------------------------------------
+// Several launch jobs publish at the same time on the same Meta app (development_access = the smallest quota). When Meta answers «(#4) Application request limit reached» each job used to wait its OWN 5 minutes, and they all
+// came back in the same minute and tripped it again. Now one trip pauses EVERY job for a cooldown that grows while the throttle keeps coming back (5 → 10 → 20 → 30 min), and after it the jobs restart one campaign per tick
+// instead of all at once. Nothing is lost or re-created: the waiting campaigns keep exactly what they already built (the object map), only the time they start again changes.
+const THROTTLE_STEPS_MS = [5, 10, 20, 30].map((m) => m * 60_000);
+const throttleGate = { until: 0, strikes: 0, lastTripAt: 0 };
+/** A Meta throttle just happened: pauses all launch jobs and returns how long (ms) everybody must wait. Several jobs failing in the same minute count as ONE trip. */
+export function noteLaunchThrottle(now = Date.now()) {
+  if (now >= throttleGate.until) {
+    if (now - throttleGate.lastTripAt > 60 * 60_000) throttleGate.strikes = 0; // quiet for an hour → the shortest wait again
+    throttleGate.strikes += 1; throttleGate.lastTripAt = now;
+    throttleGate.until = now + THROTTLE_STEPS_MS[Math.min(throttleGate.strikes, THROTTLE_STEPS_MS.length) - 1];
+  }
+  return throttleGate.until - now;
+}
+export const launchThrottleWaitMs = (now = Date.now()) => Math.max(0, throttleGate.until - now);
+/** A campaign finished for real → Meta is answering again: the gentle restart is over. */
+export function noteLaunchStepOk() { throttleGate.strikes = 0; }
+export function _resetLaunchThrottle() { throttleGate.until = 0; throttleGate.strikes = 0; throttleGate.lastTripAt = 0; }
+
 /** The durable heartbeat step — see launchScheduler.js for how this is wired into the existing 60s AMB tick. Every real Meta write for the bulk queue ultimately happens from inside this function's call to publishCampaignFull(). */
 export async function runDueLaunchQueueTick() {
   const jobs = await prisma.ambLaunchJob.findMany({ where: { status: 'PUBLISHING' }, include: { campaigns: { orderBy: { index: 'asc' } } } });
@@ -996,6 +1018,7 @@ export async function runDueLaunchQueueTick() {
     const g = await checkGlobalMetaWrite({ source: 'launch:tick', detail: { jobs: jobs.length } });
     if (!g.ok) { for (const job of jobs) { await prisma.ambLaunchJob.update({ where: { job_id: job.job_id }, data: { status: 'PARTIAL', error: g.message } }).catch(() => {}); await prisma.ambLaunchAudit.create({ data: { job_id: job.job_id, event: 'WRITE_GUARD_BLOCKED', detail: `${g.message} — النشر اتوقف ومش هيكمل لوحده؛ ابدأه من جديد بعد ما الحماية تتفك.` } }).catch(() => {}); } return { skipped: g.code, parked: jobs.length }; }
   }
+  let startedThisTick = 0; // after a Meta throttle the jobs restart one campaign per tick, not all together
   for (const job of jobs) {
     try {
       const isWaitingOnVideo = (c) => c.error_classification === ERROR_CLASSES.PROCESSING_WAIT && c.next_retry_at && c.next_retry_at.getTime() > Date.now() && !c.human_action_required;
@@ -1016,12 +1039,15 @@ export async function runDueLaunchQueueTick() {
       if (active.next_retry_at && active.next_retry_at.getTime() > Date.now()) {
         continue; // waiting out a transient condition's bounded backoff (e.g. a video still processing on Meta) — never hammer Meta every tick
       }
+      if (launchThrottleWaitMs() > 0) continue; // Meta said «request limit reached» a moment ago — every job waits out the shared cooldown
+      if (remainingRegainMs(job.ad_account_id) > 0) continue; // Meta itself says how long THIS ad account's quota needs — never knock before that (every early knock only keeps it blocked)
+      if (throttleGate.strikes > 0 && startedThisTick >= 1) continue; // gentle restart right after a throttle
       const lockKey = `${job.job_id}:${active.index}`;
       if (processingCampaigns.has(lockKey)) continue;
       // Cross-instance safety FIRST — if another Railway worker already holds
       // this job's lease, skip it this tick without touching anything.
       if (!(await acquireJobLease(job.job_id))) continue;
-      processingCampaigns.add(lockKey);
+      processingCampaigns.add(lockKey); startedThisTick++;
       publishCampaignFull({ jobId: job.job_id, campaignIndex: active.index })
         .catch(async (err) => {
           await prisma.ambLaunchJob.update({ where: { job_id: job.job_id }, data: { status: 'PARTIAL', error: err.message } }).catch(() => {});

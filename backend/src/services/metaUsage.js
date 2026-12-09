@@ -24,11 +24,11 @@ export function parseUsage(value) {
 }
 export function noteUsageHeader(value) { const at = Date.now(); for (const u of parseUsage(value)) seen.set(u.id, { ...u, at }); }
 /** Meta's newest reading for the account (≤ 10 min old) or null. */
-export function accountUsage(accountId) { const u = seen.get(norm(accountId)); return u && Date.now() - u.at <= 10 * 60_000 ? u : null; }
+export function accountUsage(accountId) { const u = seen.get(norm(accountId)); return u && Date.now() - u.at <= Math.max(10 * 60_000, (u.regainMs || 0) + 60_000) ? u : null; } // a reading lives at least as long as Meta's own «minutes to regain access» says the block lasts
 /** Milliseconds Meta still needs before the account's quota is back (0 = free / unknown). */
 export function remainingRegainMs(accountId) { const u = accountUsage(accountId); return u ? Math.max(0, u.regainMs - (Date.now() - u.at)) : 0; }
 /** Near the limit (or blocked) in a reading younger than 5 minutes → optional background reads leave the account alone. */
-export function isAccountBusy(accountId, pct = 85) { const u = seen.get(norm(accountId)); return !!u && Date.now() - u.at <= 5 * 60_000 && (remainingRegainMs(accountId) > 0 || u.pct >= pct); }
+export function isAccountBusy(accountId, pct = 85) { const u = seen.get(norm(accountId)); return !!u && (remainingRegainMs(accountId) > 0 || (Date.now() - u.at <= 5 * 60_000 && u.pct >= pct)); } // blocked = busy for the WHOLE time Meta says (the old 5-minute cut-off let the readers wake up in the middle of a 20-minute block and keep it alive)
 
 // ---- WHO uses the quota? every Graph call is attributed to the code that made it (taken from the call stack: file:function ⇐ the route / scheduler at the start of the chain), with the Graph time it took.
 const buckets = []; // [{ start, map: key -> { calls, ms, errors } }] 10-minute buckets, 2 hours kept

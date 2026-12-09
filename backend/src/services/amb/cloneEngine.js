@@ -31,7 +31,7 @@ import {
   setEntityStatus as _setEntityStatus, campaignInsightsRaw, getCloneJobLiveState, graphFetch,
 } from '../metaGraphClient.js';
 import { remainingRegainMs } from '../metaUsage.js';
-import { cachedMetaFetch, fingerprintToken, noteRateLimit, noteAccountThrottled } from '../metaAssetCache.js';
+import { cachedMetaFetch, fingerprintToken, noteRateLimit, noteAccountThrottled, isAccountThrottled } from '../metaAssetCache.js';
 import { getAmbSettings } from './settings.js';
 import { raiseAlert } from './alerts.js';
 import { assertMetaWritesAllowed, checkGlobalMetaWrite } from './writeGate.js';
@@ -1896,6 +1896,7 @@ export async function reconcileNativeScheduledJobs() {
   const now = Date.now();
   let delivering = 0; let rejected = 0; let fixed = 0;
   for (const job of jobs) {
+    if (isAccountThrottled(job.destination_ad_account_id)) continue; // this watch only OBSERVES (it never creates anything) — it stays off an ad account Meta is throttling instead of re-reading 50 campaigns every minute
     let idMap = j(job.id_map_json, {}) || {};
     try { idMap = await completeIdMapFromObjects(job, idMap); } catch (err) { logger.warn('AMB native reconcile: id-map completion failed', { jobId: job.id, message: err.message }); }
     let state;
