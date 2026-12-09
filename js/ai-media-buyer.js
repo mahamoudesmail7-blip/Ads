@@ -6419,7 +6419,7 @@ async function launchResolvePageInstagram(pageId) {
     assets.pageInstagramCache[pageId] = ig;
     if (ig?.id && !assets.instagram.some((g) => g.id === ig.id)) assets.instagram = [ig, ...assets.instagram];
     return ig;
-  } catch { assets.pageInstagramCache[pageId] = null; return null; }
+  } catch { assets.igRateLimited = true; return null; } // the request itself failed (slow server / dropped connection): «unknown», never cached as «no Instagram»
 }
 
 /**

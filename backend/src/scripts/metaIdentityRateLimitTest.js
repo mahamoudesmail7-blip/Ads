@@ -113,5 +113,14 @@ try {
     r = run({}, { pageBackedCache: PB, instagram: [REAL, { id: '2', username: 'other' }] }, null); ok('several real accounts and none on the Page → nothing is guessed (the owner chooses), no stand-in', r.instagramId === null && r.instagramKind === null);
     r = run({ instagramId: '17841478345529875', instagramKind: 'PAGE_BACKED' }, { pageBackedCache: PB, instagram: [REAL, { id: '2', username: 'other' }] }, null); ok('a Page-backed stand-in is dropped when several real accounts exist (explicit choice)', r.instagramId === null);
     r = run({ platforms: { instagram: false } }, { pageBackedCache: PB, instagram: [REAL] }, REAL); ok('Instagram not selected as a platform → nothing is picked', r.instagramId === null); }
+  console.log('\n11. A FAILED Instagram read is «unknown» — never remembered as «no Instagram»');
+  { const fs = await import('node:fs'); const src = fs.readFileSync(join(__dirname, '../../../js/ai-media-buyer.js'), 'utf8').split('\r\n').join('\n'); const m = src.match(/async function launchResolvePageInstagram\(pageId\) \{[\s\S]*?\n\}\n/);
+    ok('the resolver exists in the wizard source', !!m);
+    const mk = (answer) => { const assets = { instagram: [] }; const launchCurrentAssets = () => assets; const api = { get: async () => { if (answer === 'THROW') throw new Error('Failed to fetch'); return answer; } }; return { assets, call: (id) => new Function('launchCurrentAssets', 'api', m[0] + '; return launchResolvePageInstagram;')(launchCurrentAssets, api)(id) }; };
+    const t = mk('THROW'); const r1 = await t.call('P1'); ok('the request itself failed → null, flagged unknown, and NOT cached as «none»', r1 === null && t.assets.igRateLimited === true && !('P1' in (t.assets.pageInstagramCache || {})));
+    const t2 = mk({ instagram: null, pageBacked: { id: '1784', username: null }, rateLimited: false }); const r2 = await t2.call('P1'); ok('a real answer (no linked account, Page-backed exists) is kept as before', r2 === null && t2.assets.pageBackedCache.P1.id === '1784' && t2.assets.igRateLimited === false); }
+  console.log('\n12. The server retries a failed Instagram read once and then says UNKNOWN (not «none»)');
+  { S.pb = 'RATE'; const c = await G.getPageBackedInstagramEx('tokF', '111111111'); ok('a throttled/failed read stays unknown (rateLimited=true), not an empty answer', c.pageBacked === null && c.rateLimited === true); S.pb = 'HAS'; }
+
 } finally { server.close(); }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
