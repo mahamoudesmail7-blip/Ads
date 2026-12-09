@@ -15,16 +15,32 @@ export async function searchAdInterest(token, q) {
 }
 
 /**
- * Meta's own validity check for interest IDs (read only: `type=adinterestvalid`). Returns the Set of ids Meta says are NOT valid for targeting right now (an id can be found by the search or kept from an old campaign and still be rejected when the ad set is created:
- * «Interests with ID … is invalid»). If the check itself cannot run (no token / Meta error) it returns an EMPTY set — never blocks, never guesses.
+ * «Do these interests REALLY exist on Meta right now?» Every interest is searched LIVE on Meta by its name (read only, no cache — the 7-day cache is exactly how a stale id used to survive) and kept only when Meta returns the SAME id.
+ *  - the id is no longer there but Meta has the same interest under a new id (same name, ignoring a «(…)» suffix) → remapped to the current id;
+ *  - Meta has nothing like it any more → removed (it would make Meta reject the whole ad set: «Interests with ID … is invalid»);
+ *  - Meta cannot be asked (network / throttle) → the interest is LEFT as chosen, never dropped on a guess.
+ * @returns {Promise<{ keep: object[], removed: object[], remapped: {from:string,to:string,name:string,now:string}[] }>}
  */
-export async function invalidInterestIds(token, ids, deps = {}) {
-  const list = [...new Set((ids || []).map(String).filter((x) => /^\d{5,20}$/.test(x)))]; const bad = new Set(); if (!list.length) return bad;
-  try {
-    const data = await (deps.graphFetch || graphFetch)('/search', { type: 'adinterestvalid', interest_fbid_list: JSON.stringify(list) }, token);
-    for (const r of Array.isArray(data?.data) ? data.data : []) if (r && r.valid === false && r.id != null) bad.add(String(r.id));
-  } catch { /* the check is best-effort */ }
-  return bad;
+export async function resolveLiveInterests(token, interests, deps = {}) {
+  const search = deps.search || searchAdInterest;
+  const norm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();
+  const keep = []; const removed = []; const remapped = []; const seen = new Set();
+  const push = (item) => { if (seen.has(String(item.id))) return; seen.add(String(item.id)); keep.push(item); };
+  for (const it of interests || []) {
+    if (!it?.id || !it?.name) continue;
+    let list = null;
+    try {
+      list = await search(token, it.name);
+      if (!list.some((r) => String(r.id) === String(it.id)) && /\(/.test(it.name)) list = [...list, ...(await search(token, String(it.name).replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()))];
+    } catch { list = null; }
+    if (!list) { push(it); continue; }
+    const same = list.find((r) => String(r.id) === String(it.id));
+    if (same) { push(it); continue; }
+    const alt = list.find((r) => r?.id && norm(r.name) === norm(it.name));
+    if (alt) { remapped.push({ from: String(it.id), to: String(alt.id), name: it.name, now: alt.name }); push({ ...it, id: String(alt.id), name: alt.name || it.name }); continue; }
+    removed.push(it);
+  }
+  return { keep, removed, remapped };
 }
 
 /**

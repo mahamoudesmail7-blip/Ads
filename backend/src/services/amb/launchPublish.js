@@ -27,7 +27,7 @@ import { getOrCreateObjectMapRow, markObjectResult, canTransitionCampaignStatus,
 import { classifyError, backoffMsFor, ERROR_CLASSES } from './launchErrorPlaybook.js';
 import { registerLaunchCreativeRef } from './mediaLibrary.js';
 import { assertLaunchLandingVerified } from './launchLandingValidation.js';
-import { invalidInterestIds } from './productStrategy/metaInterests.js';
+import { resolveLiveInterests } from './productStrategy/metaInterests.js';
 import { assertMetaWritesAllowed, checkGlobalMetaWrite } from './writeGate.js';
 
 function fail(msg) { const e = new Error(msg); e.status = 400; throw e; }
@@ -464,17 +464,17 @@ async function ensureCampaign({ job, campaign, token, audit }) {
 }
 
 /**
- * Before an ad set is built: any interest Meta now says is NOT valid for targeting is dropped from the job (read-only check, written only to our own job row), so the launch is not stopped by a single stale interest
- * («Invalid Targeting Spec … Interests with ID … is invalid»). The rest of the audience is kept exactly as chosen; the removal is in the audit trail. If the check cannot run, nothing changes.
+ * Before an ad set is built: every interest of the job must really exist on Meta right now (live search by name, same id). A stale id is remapped to the current id of the same interest or dropped from the job (written only to our own job row),
+ * so the launch is never stopped by «Invalid Targeting Spec … Interests with ID … is invalid». The rest of the audience is kept exactly as chosen; every change is in the audit trail. If Meta cannot be asked, nothing changes.
  */
 export async function pruneInvalidInterests({ job, token, audit, deps = {} }) {
-  const cfg = JSON.parse(job.config_json || '{}'); const list = cfg.targeting?.interests; if (!Array.isArray(list) || !list.length) return [];
-  const bad = await (deps.invalid || invalidInterestIds)(token, list.map((i) => i.id)); if (!bad.size) return [];
-  const removed = list.filter((i) => bad.has(String(i.id))); if (!removed.length) return [];
-  cfg.targeting.interests = list.filter((i) => !bad.has(String(i.id))); job.config_json = JSON.stringify(cfg);
+  const cfg = JSON.parse(job.config_json || '{}'); const list = cfg.targeting?.interests; if (!Array.isArray(list) || !list.length) return { removed: [], remapped: [] };
+  const r = await (deps.resolve || resolveLiveInterests)(token, list); if (!r.removed.length && !r.remapped.length) return { removed: [], remapped: [] };
+  cfg.targeting.interests = r.keep; job.config_json = JSON.stringify(cfg);
   await (deps.save || ((j) => prisma.ambLaunchJob.update({ where: { job_id: j.job_id }, data: { config_json: j.config_json } })))(job);
-  await audit('INTERESTS_PRUNED', `Meta قالت إن ${removed.length} اهتمام مش صالح للاستهداف (${removed.map((i) => i.name + ' ' + i.id).join('، ')}) فاتشالوا من الجمهور وباقي الاستهداف زي ما هو.`, { removed });
-  return removed;
+  const parts = []; if (r.remapped.length) parts.push(`اتبدّل رقمها بالرقم الحالي في Meta: ${r.remapped.map((x) => `${x.name} ${x.from}→${x.to}`).join('، ')}`); if (r.removed.length) parts.push(`اتشالت لأنها مش موجودة على Meta دلوقتي: ${r.removed.map((i) => i.name + ' ' + i.id).join('، ')}`);
+  await audit('INTERESTS_PRUNED', `فحص الاهتمامات على Meta قبل إنشاء الـAd Set — ${parts.join(' — ')}. باقي الاستهداف زي ما هو.`, { removed: r.removed, remapped: r.remapped });
+  return { removed: r.removed, remapped: r.remapped };
 }
 async function ensureAdSet({ job, campaign, metaCampaignId, adSetIndex, token, audit }) {
   const localKey = `adset:${adSetIndex}`;

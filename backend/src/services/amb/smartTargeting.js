@@ -7,7 +7,7 @@
 //   RULES      a fixed Egyptian-market rule table by product type when the AI is not available (credit / key / outage) — still verified against Meta, and the screen says so.
 import { generateText, TIERS, isAiConfigured } from '../aiGateway/index.js';
 import { getDecryptedToken } from '../metaAuth.js';
-import { verifyInterests, searchAdInterest, invalidInterestIds } from './productStrategy/metaInterests.js';
+import { verifyInterests, searchAdInterest, resolveLiveInterests } from './productStrategy/metaInterests.js';
 import { getContext, realAudience, parseJson } from './productStrategy/engine.js';
 import { getProductMemory, recommendFromMemory, RULES as MEM_RULES } from './productMemory.js';
 import { graphFetch } from '../metaGraphClient.js';
@@ -269,7 +269,7 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
   }
   const seenIds = new Set(); const interests = [];
   for (const i of [...proven, ...related.slice(0, 2), ...priorPicks, ...related.slice(2)]) { if (seenIds.has(i.id) || interests.length >= MAX_INTERESTS) continue; seenIds.add(i.id); interests.push(i); }
-  if (interests.length) { try { const bad = await withTimeout((deps.invalidIds || (deps.meta ? async () => new Set() : async (ids) => invalidInterestIds(await getDecryptedToken(), ids)))(interests.map((i) => i.id)), 8000, 'interest validity'); if (bad.size) { const gone = interests.filter((i) => bad.has(String(i.id))); for (const g of gone) interests.splice(interests.indexOf(g), 1); notes.push(`شلت ${gone.length} اهتمام Meta بتقول إنه مش صالح للاستهداف دلوقتي (${gone.map((g) => g.name).join('، ')}) — كان هيوقّف النشر.`); } } catch { /* best effort — the publish step re-checks */ } }
+  if (interests.length) { try { const live = deps.resolveInterests ? await deps.resolveInterests(interests) : deps.meta ? { keep: interests, removed: [], remapped: [] } : await withTimeout(resolveLiveInterests(await getDecryptedToken(), interests), 20000, 'interest check'); if (live.removed.length || live.remapped.length) { interests.splice(0, interests.length, ...live.keep); if (live.remapped.length) notes.push(`بدّلت رقم ${live.remapped.length} اهتمام بالرقم الحالي في Meta (${live.remapped.map((x) => x.name).join('، ')}).`); if (live.removed.length) notes.push(`شلت ${live.removed.length} اهتمام مش موجود على Meta دلوقتي (${live.removed.map((x) => x.name).join('، ')}) — كان هيوقّف النشر.`); } } catch { /* best effort — the publish step checks again */ } }
   const unverified = verification.available ? [] : cands.slice(0, MAX_INTERESTS).map((c) => c.name);
   if (!verification.available && !proven.length) notes.push('مش قادر أتأكد من الاهتمامات على Meta دلوقتي (' + (verification.reason || 'Meta مش متصل') + ') — مش هقترح اهتمامات غير متحقق منها. اربط Meta أو جرّب تاني.');
   else if (interests.length < MAX_INTERESTS) notes.push(`لقيت ${interests.length} اهتمام متحقق منهم في Meta بس — تقدر تضيف باقي الخمسة بنفسك من البحث.`);
