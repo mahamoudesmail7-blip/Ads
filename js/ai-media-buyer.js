@@ -6659,7 +6659,7 @@ function smGovHtml(r) {
 function smartEnsure() {
   if (!launchState.targeting.interests) launchState.targeting.interests = [];
   if (!launchState.smart || launchState.smart.productId !== launchState.productId) launchState.smart = { status: 'idle', productId: launchState.productId, result: null, applied: false, error: null };
-  if (launchState.smart.status === 'ready' && launchState.smart.result && !(launchState.smart.result.govV >= 3)) { launchState.smart.status = 'idle'; launchState.smart._auto = false; } // a proposal saved in the draft BEFORE the governorate table existed is re-analysed once, so the table shows
+  if (launchState.smart.status === 'ready' && launchState.smart.result && !launchState.smart.result.govV) { launchState.smart.status = 'idle'; launchState.smart._auto = false; } // a proposal saved in the draft BEFORE the governorate table existed is re-analysed once, so the table shows
   if (launchState.smart.status === 'loading' && smartBusy !== launchState.smart) { launchState.smart.status = 'idle'; launchState.smart._auto = false; }
 }
 function smartPanelHtml() {

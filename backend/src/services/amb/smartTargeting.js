@@ -7,7 +7,7 @@
 //   RULES      a fixed Egyptian-market rule table by product type when the AI is not available (credit / key / outage) — still verified against Meta, and the screen says so.
 import { generateText, TIERS, isAiConfigured } from '../aiGateway/index.js';
 import { getDecryptedToken } from '../metaAuth.js';
-import { verifyInterests, searchAdInterest, invalidInterestIds } from './productStrategy/metaInterests.js';
+import { verifyInterests, searchAdInterest } from './productStrategy/metaInterests.js';
 import { getContext, realAudience, parseJson } from './productStrategy/engine.js';
 import { getProductMemory, recommendFromMemory, RULES as MEM_RULES } from './productMemory.js';
 import { graphFetch } from '../metaGraphClient.js';
@@ -269,7 +269,6 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
   }
   const seenIds = new Set(); const interests = [];
   for (const i of [...proven, ...related.slice(0, 2), ...priorPicks, ...related.slice(2)]) { if (seenIds.has(i.id) || interests.length >= MAX_INTERESTS) continue; seenIds.add(i.id); interests.push(i); }
-  if (interests.length) { try { const bad = await withTimeout((deps.invalidIds || (deps.meta ? async () => new Set() : async (ids) => invalidInterestIds(await getDecryptedToken(), ids)))(interests.map((i) => i.id)), 8000, 'interest validity'); if (bad.size) { const gone = interests.filter((i) => bad.has(String(i.id))); for (const g of gone) interests.splice(interests.indexOf(g), 1); notes.push(`شلت ${gone.length} اهتمام Meta بتقول إنه مش صالح للاستهداف دلوقتي (${gone.map((g) => g.name).join('، ')}) — كان هيوقّف النشر.`); } } catch { /* best effort — the publish step re-checks */ } }
   const unverified = verification.available ? [] : cands.slice(0, MAX_INTERESTS).map((c) => c.name);
   if (!verification.available && !proven.length) notes.push('مش قادر أتأكد من الاهتمامات على Meta دلوقتي (' + (verification.reason || 'Meta مش متصل') + ') — مش هقترح اهتمامات غير متحقق منها. اربط Meta أو جرّب تاني.');
   else if (interests.length < MAX_INTERESTS) notes.push(`لقيت ${interests.length} اهتمام متحقق منهم في Meta بس — تقدر تضيف باقي الخمسة بنفسك من البحث.`);
@@ -307,7 +306,7 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
   const w90 = memory?.windows?.w90?.purchases || 0;
   const confidence = !hasHistory ? { level: 'LOW', text: 'منخفضة — منتج جديد، مبني على فهم المنتج فقط.' } : (w90 >= MEM_RULES.highPurchases && strategy.confidence !== 'LOW') ? { level: 'HIGH', text: `عالية — ${w90} مشتريات في 90 يوم.` } : (w90 >= MEM_RULES.mediumPurchases) ? { level: 'MEDIUM', text: `متوسطة — ${w90} مشتريات في 90 يوم.` } : { level: 'LOW', text: `منخفضة — ${w90} مشتريات بس في 90 يوم، البيانات لسه قليلة.` };
   return {
-    ok: true, version: SMART_VERSION, govV: 3, at: new Date().toISOString(), basis: hasHistory ? 'HISTORY' : 'EXPLORATORY', source, sources, aiError, product: { id: id, name: context.name, category: context.category || null, price: context.price ?? null, kind: ai?.productKind || null },
+    ok: true, version: SMART_VERSION, govV: 2, at: new Date().toISOString(), basis: hasHistory ? 'HISTORY' : 'EXPLORATORY', source, sources, aiError, product: { id: id, name: context.name, category: context.category || null, price: context.price ?? null, kind: ai?.productKind || null },
     gender, genderLabel: GENDER_AR[gender], ageMin, ageMax, alternatives, evidence: evidenceOut, interests, unverified, placements, locations, reasons, notes, advantage, strategy, adSetsPlan, confidence,
     memory: memory ? trimMemory(memory) : null,
     verification: { available: verification.available, reason: verification.reason || null, candidates: cands.length, verified: interests.length },
