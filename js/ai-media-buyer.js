@@ -6920,7 +6920,7 @@ function updateLaunchProgressSummary() {
 
 function launchVideoStatusBadge(entry) {
   if (entry.status === 'VALIDATING') return '<span class="lp-status wait">جارِ الفحص</span>';
-  if (entry.status === 'FAILED') return `<span class="lp-status bad">${E(entry.error || 'فشل')}</span>`;
+  if (entry.status === 'FAILED') return `<span class="lp-status bad" title="${E(entry.error || 'فشل')}">فشل</span>`; // the reason is printed under the file name (.lp-merr) so a long message wraps inside the card instead of pushing the buttons out
   if (entry.status === 'PENDING') return '<span class="lp-status wait">في الانتظار</span>';
   if (entry.status === 'UPLOADING') { const t = entry.progress?.total || 0; const pct = t ? Math.round((entry.progress.sent / t) * 100) : 0; return `<span class="lp-status info">جارِ الرفع ${pct}%</span>`; }
   if (entry.status === 'UPLOADED') return '<span class="lp-status ok">جاهز</span>';
@@ -6941,6 +6941,7 @@ function launchVideoCardHtml(entry) {
     <div class="lp-mbody">
       <div class="lp-mname"><b>${E(entry.slotKey)}</b><span>${E(entry.name)}</span></div>
       <div class="lp-mmeta">${isImage ? (entry.width && entry.height ? `${entry.width}×${entry.height}` : '—') : (Number.isFinite(entry.duration) ? fmtNum(entry.duration, 1) + ' ث' : '—')} · ${((entry.size || 0) / 1024 / 1024).toFixed(1)} MB${entry.dedupSlot ? ` · 🔁 نفس ${isImage ? 'صورة' : 'فيديو'} ${E(entry.dedupSlot)}` : ''}${entry.warning ? ` · ⚠️ ${E(entry.warning)}` : ''}${entry.restored ? ' · (من جلسة سابقة)' : ''}</div>
+      ${entry.status === 'FAILED' ? `<div class="lp-merr">${E(entry.error || 'فشل الرفع')}</div>` : ''}
       ${showBar ? `<div class="lp-bar sm"><i style="width:${pct}%"></i></div>` : ''}
     </div>
     <div class="lp-mstate">${launchVideoStatusBadge(entry)}</div>
