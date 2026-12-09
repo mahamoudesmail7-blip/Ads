@@ -27,7 +27,9 @@ import { getOrCreateObjectMapRow, markObjectResult, canTransitionCampaignStatus,
 import { classifyError, backoffMsFor, ERROR_CLASSES } from './launchErrorPlaybook.js';
 import { registerLaunchCreativeRef } from './mediaLibrary.js';
 import { assertLaunchLandingVerified } from './launchLandingValidation.js';
+import { invalidInterestIds } from './productStrategy/metaInterests.js';
 import { assertMetaWritesAllowed, checkGlobalMetaWrite } from './writeGate.js';
+import { TenantSet } from '../../tenancy/tenantCollections.js';
 
 function fail(msg) { const e = new Error(msg); e.status = 400; throw e; }
 
@@ -462,12 +464,26 @@ async function ensureCampaign({ job, campaign, token, audit }) {
   return res.id;
 }
 
+/**
+ * Before an ad set is built: any interest Meta now says is NOT valid for targeting is dropped from the job (read-only check, written only to our own job row), so the launch is not stopped by a single stale interest
+ * («Invalid Targeting Spec … Interests with ID … is invalid»). The rest of the audience is kept exactly as chosen; the removal is in the audit trail. If the check cannot run, nothing changes.
+ */
+export async function pruneInvalidInterests({ job, token, audit, deps = {} }) {
+  const cfg = JSON.parse(job.config_json || '{}'); const list = cfg.targeting?.interests; if (!Array.isArray(list) || !list.length) return [];
+  const bad = await (deps.invalid || invalidInterestIds)(token, list.map((i) => i.id)); if (!bad.size) return [];
+  const removed = list.filter((i) => bad.has(String(i.id))); if (!removed.length) return [];
+  cfg.targeting.interests = list.filter((i) => !bad.has(String(i.id))); job.config_json = JSON.stringify(cfg);
+  await (deps.save || ((j) => prisma.ambLaunchJob.update({ where: { job_id: j.job_id }, data: { config_json: j.config_json } })))(job);
+  await audit('INTERESTS_PRUNED', `Meta قالت إن ${removed.length} اهتمام مش صالح للاستهداف (${removed.map((i) => i.name + ' ' + i.id).join('، ')}) فاتشالوا من الجمهور وباقي الاستهداف زي ما هو.`, { removed });
+  return removed;
+}
 async function ensureAdSet({ job, campaign, metaCampaignId, adSetIndex, token, audit }) {
   const localKey = `adset:${adSetIndex}`;
   const row = await getOrCreateObjectMapRow({ campaignId: campaign.id, level: 'ADSET', localKey });
   if (row.status === 'CREATED') return row.destination_id;
   const cfg = JSON.parse(job.config_json || '{}');
   const dailyBudgetMinor = cfg.budget?.abo?.adSets?.[adSetIndex]?.dailyBudgetMinor || null;
+  await pruneInvalidInterests({ job, token, audit });
   const payload = buildAdSetPayload(job, campaign, metaCampaignId, adSetIndex, dailyBudgetMinor);
   // Transparency for a long-running durable queue: startLaunchQueue() already
   // blocks publishing when the schedule has already passed, but a schedule
@@ -972,7 +988,7 @@ export async function startLaunchQueue({ jobId, userId }) {
 // duplicate-prevention guarantee is the AmbLaunchObjectMap idempotency
 // above, which holds even across a full process restart; this is purely an
 // efficiency/tidiness guard for the common case.
-const processingCampaigns = new Set();
+const processingCampaigns = new TenantSet();
 
 /** The durable heartbeat step — see launchScheduler.js for how this is wired into the existing 60s AMB tick. Every real Meta write for the bulk queue ultimately happens from inside this function's call to publishCampaignFull(). */
 export async function runDueLaunchQueueTick() {

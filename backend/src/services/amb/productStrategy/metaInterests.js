@@ -15,6 +15,19 @@ export async function searchAdInterest(token, q) {
 }
 
 /**
+ * Meta's own validity check for interest IDs (read only: `type=adinterestvalid`). Returns the Set of ids Meta says are NOT valid for targeting right now (an id can be found by the search or kept from an old campaign and still be rejected when the ad set is created:
+ * «Interests with ID … is invalid»). If the check itself cannot run (no token / Meta error) it returns an EMPTY set — never blocks, never guesses.
+ */
+export async function invalidInterestIds(token, ids, deps = {}) {
+  const list = [...new Set((ids || []).map(String).filter((x) => /^d{5,20}$/.test(x)))]; const bad = new Set(); if (!list.length) return bad;
+  try {
+    const data = await (deps.graphFetch || graphFetch)('/search', { type: 'adinterestvalid', interest_fbid_list: JSON.stringify(list) }, token);
+    for (const r of Array.isArray(data?.data) ? data.data : []) if (r && r.valid === false && r.id != null) bad.add(String(r.id));
+  } catch { /* the check is best-effort */ }
+  return bad;
+}
+
+/**
  * @param {string[]} names   interest names exactly as suggested
  * @param {{ getToken?:()=>Promise<string>, search?:Function, cache?:{get:Function,set:Function}, now?:()=>Date }} deps  injectable for tests
  * @returns {Promise<{ results: Map<string, object>, available: boolean, reason: string|null }>}
