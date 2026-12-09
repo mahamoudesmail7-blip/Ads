@@ -56,11 +56,36 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } catch (err) {
-    if (err.name === 'AbortError') throw new Error(`Meta لم ترد خلال ${Math.round(timeoutMs / 1000)} ثانية — الاتصال عالق، أعد المحاولة.`);
+    if (err.name === 'AbortError') { const te = new Error(`Meta لم ترد خلال ${Math.round(timeoutMs / 1000)} ثانية — الاتصال عالق، أعد المحاولة.`); te.isTimeout = true; throw te; }
     throw err;
   } finally {
     clearTimeout(timer);
   }
+}
+
+// One stalled answer from Meta (no reply for 90 s, a dropped connection, a 5xx) used to fail the WHOLE video at once («Meta لم ترد خلال 90 ثانية»). These are almost always momentary, so each upload call (start / every chunk / finish) is now
+// tried again a few times with a growing pause before the video is given up on. The chunk being sent is still in memory, so a retry re-sends exactly the same bytes at the same offset. A real Meta rejection (wrong file, no permission…) is NOT retried.
+export const UPLOAD_RETRY_DELAYS_MS = [3000, 8000, 15000];
+export function isTransientUploadError(err) {
+  if (!err) return false;
+  if (err.isTimeout) return true;
+  const m = err.metaError || {};
+  if (m.is_transient === true || [1, 2].includes(Number(m.code))) return true;
+  const text = `${err.message || ''} ${err.cause?.code || ''} ${err.cause?.message || ''}`;
+  if (/\(HTTP 5\d\d\)/.test(text) && !Number(m.code)) return true;
+  return !Number(m.code) && /fetch failed|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|UND_ERR/i.test(text);
+}
+async function withUploadRetry(fn, delaysMs) {
+  let last = null;
+  for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
+    try { return await fn(); } catch (err) {
+      last = err;
+      if (!isTransientUploadError(err) || attempt === delaysMs.length) break;
+      await new Promise((r) => setTimeout(r, delaysMs[attempt]));
+    }
+  }
+  if (last && isTransientUploadError(last) && delaysMs.length) last.message = `${last.message} (اتجرّب ${delaysMs.length + 1} مرات)`;
+  throw last;
 }
 
 async function metaGraphForm(path, fields) {
@@ -212,8 +237,8 @@ class ChunkReader {
  * failure (network, Meta error, stream cut short) — the caller is
  * responsible for recording that as a FAILED video asset.
  */
-export async function streamUploadVideoToMeta({ req, adAccountId, fileSize, token, jobId, slotKey }) {
-  const start = await metaGraphForm(`/${adAccountId}/advideos`, { upload_phase: 'start', file_size: fileSize, access_token: token });
+export async function streamUploadVideoToMeta({ req, adAccountId, fileSize, token, jobId, slotKey, retryDelaysMs = UPLOAD_RETRY_DELAYS_MS }) {
+  const start = await withUploadRetry(() => metaGraphForm(`/${adAccountId}/advideos`, { upload_phase: 'start', file_size: fileSize, access_token: token }), retryDelaysMs);
   const videoId = start.video_id;
   const sessionId = start.upload_session_id;
   let startOffset = Number(start.start_offset);
@@ -227,13 +252,13 @@ export async function streamUploadVideoToMeta({ req, adAccountId, fileSize, toke
       const need = endOffset - startOffset;
       const chunk = await reader.readExactly(need);
       if (chunk.length === 0) throw new Error('انقطع رفع الفيديو قبل اكتماله — الاتصال اتقفل بدري.');
-      const result = await metaTransferChunk(adAccountId, token, { uploadSessionId: sessionId, startOffset, chunk });
+      const result = await withUploadRetry(() => metaTransferChunk(adAccountId, token, { uploadSessionId: sessionId, startOffset, chunk }), retryDelaysMs);
       sent += chunk.length;
       setUploadProgress(jobId, slotKey, sent, fileSize);
       startOffset = Number(result.start_offset);
       endOffset = Number(result.end_offset);
     }
-    const fin = await metaGraphForm(`/${adAccountId}/advideos`, { upload_phase: 'finish', upload_session_id: sessionId, access_token: token });
+    const fin = await withUploadRetry(() => metaGraphForm(`/${adAccountId}/advideos`, { upload_phase: 'finish', upload_session_id: sessionId, access_token: token }), retryDelaysMs);
     if (!fin.success) throw new Error('فشل إنهاء رفع الفيديو على Meta.');
     return { videoId, sessionId };
   } finally {
