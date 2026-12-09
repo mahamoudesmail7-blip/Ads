@@ -161,7 +161,7 @@ export function governorateCoverage(rows, { target = 0.8, minTotal = 30, minRegi
   const usable = enough && included.size >= minRegions && coverage >= minCoverage;
   const why = !enough ? 'FEW_ORDERS' : included.size < minRegions ? 'ONE_AREA' : coverage < minCoverage ? 'SPREAD' : null;
   let cum = 0;
-  const table = list.map((r) => { cum += r.orders; return { segment: r.segment, orders: r.orders, share: Math.round(r.orders / total * 1000) / 10, cumShare: Math.round(cum / total * 1000) / 10, included: usable && included.has(r.segment), weak: r.classification === 'PROVEN_WEAK', deliveryRate: r.deliveryRate != null ? Math.round(r.deliveryRate * 100) : null }; });
+  const table = list.map((r) => { cum += r.orders; return { segment: r.segment, en: canonicalGovernorate(r.segment).en, orders: r.orders, share: Math.round(r.orders / total * 1000) / 10, cumShare: Math.round(cum / total * 1000) / 10, included: usable && included.has(r.segment), weak: r.classification === 'PROVEN_WEAK', deliveryRate: r.deliveryRate != null ? Math.round(r.deliveryRate * 100) : null }; });
   return { total, coverage: Math.round(coverage * 1000) / 10, usable, why, minTotal, included: [...included], rows: table };
 }
 async function realEvidence(productId, deps) {
@@ -298,7 +298,7 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
 
   const base = ai ? 'AI' : 'RULES';
   const source = hasHistory ? `HISTORY+${base}` : (sources.gender === 'REAL_DATA' || sources.age === 'REAL_DATA') ? `REAL_DATA+${base}` : base;
-  const govEvidence = real?.govDist ? { source: 'EASY_ORDERS', window: real.windowLabel || real.windowName || null, total: real.govDist.total, coverage: real.govDist.coverage, usable: real.govDist.usable, why: real.govDist.why, picked: real.govDist.usable ? real.govDist.included : [], rows: real.govDist.rows.slice(0, 15), othersOrders: real.govDist.rows.slice(15).reduce((s, r) => s + r.orders, 0), used: locations.mode === 'REGIONS' } : null;
+  const govEvidence = real?.govDist ? { source: 'EASY_ORDERS', window: real.windowLabel || real.windowName || null, total: real.govDist.total, coverage: real.govDist.coverage, usable: real.govDist.usable, why: real.govDist.why, picked: real.govDist.usable ? real.govDist.included : [], rows: real.govDist.rows.slice(0, 30), othersOrders: real.govDist.rows.slice(30).reduce((s, r) => s + r.orders, 0), used: locations.mode === 'REGIONS' } : null;
   const evidenceOut = real && (real.ageDist || real.genderDist || real.govDist) ? { governorates: govEvidence, source: 'META_BREAKDOWN', window: real.windowLabel || real.windowName || null, age: real.ageDist ? { total: real.ageDist.total, coverage: Math.round(real.ageDist.coverage * 1000) / 10, range: { min: real.ageDist.min, max: real.ageDist.max }, used: sources.age === 'REAL_DATA', rows: (real.ageRows || []).map((b) => ({ segment: b.segment, purchases: b.purchases, share: real.ageDist.total ? Math.round(b.purchases / real.ageDist.total * 1000) / 10 : null, spend: Math.round(b.spend), cpa: b.cpa != null ? Math.round(b.cpa) : null, included: real.ageDist.included.includes(b.segment) })) } : null, gender: real.genderDist || null } : null;
   if (aiError) notes.push(`${aiError} — استخدمت قواعد السوق المصري بدل الذكاء الاصطناعي (والاهتمامات لسه متحقق منها من Meta).`);
   const strategy = rec ? rec.strategy : { mode: 'EXPLORE', reason: 'منتج جديد: ابدأ باستهداف استكشافي (الاقتراح ده) وخلّي السيستم يتعلم من نتيجته.', confidence: 'LOW' };

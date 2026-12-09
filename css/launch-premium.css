@@ -442,3 +442,4 @@
 .sm-ev { margin: 0 0 10px; border: 1px solid #dbe3f7; border-radius: 12px; background: #fbfcff; padding: 6px 12px; } .sm-ev > summary { cursor: pointer; font-weight: 800; font-size: 12px; } .sm-ev em { font-style: normal; color: var(--lp-faint); font-weight: 600; }
 .sm-ev .sm-tbl tr.inc td { background: #e8f7ee; font-weight: 700; } .sm-ev-n, .sm-ev-g { font-size: 11px; color: var(--lp-dim); line-height: 1.8; margin: 4px 0; }
 @media (max-width: 760px) { .sm-grid { grid-template-columns: 1fr; } .sm-tbl { font-size: 11px; } }
+.sm-ev .sm-tbl td.sm-gv-ck { width: 34px; padding: 4px; } .sm-gv-ck input { width: 18px; height: 18px; cursor: pointer; accent-color: #0f9d58; } .sm-gv-ck input:disabled { cursor: not-allowed; opacity: .4; }

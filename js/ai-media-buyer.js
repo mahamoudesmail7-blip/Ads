@@ -6645,13 +6645,16 @@ function smEvidenceHtml(r) {
   const g = ev.gender ? '<p class="sm-ev-g">النوع (من المشتريات): رجال ' + E(ev.gender.malePct) + '% · نساء ' + E(ev.gender.femalePct) + '% — ' + E(ev.gender.total) + ' مشترى</p>' : '';
   return '<details class="sm-ev" open><summary>📊 الأرقام الفعلية وراء السن · ' + E(ev.window || 'Meta') + ' · ' + ev.age.total + ' مشترى ' + (ev.age.used ? '<em>(اتبنى عليها السن)</em>' : '<em>(مش كفاية للحكم لوحدها)</em>') + '</summary><table class="sm-tbl"><tr><th>السن</th><th>مشتريات</th><th>% من الكل</th><th>صرف (ج)</th><th>CPA (ج)</th></tr>' + rows + '</table><p class="sm-ev-n">الشرايح المظلّلة هي اللي فيها ' + E(ev.age.coverage) + '% من المشتريات (' + ev.age.range.min + '–' + ev.age.range.max + '). المصدر: تقسيم Meta حسب السن لحملات المنتج المربوطة — قارنه بـ Ads Manager (Website purchases).</p>' + g + '</details>';
 }
+/** is this governorate (English name Meta understands) among the regions currently in the targeting? */
+const smSq = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+function smGovSelected(en) { return (launchState.targeting.geoRegions || []).some((r) => /governorate/i.test(r.name || '') && (smSq(r.name).startsWith(smSq(en)) || smSq(r.name).startsWith('al' + smSq(en)))); }
 /** «المحافظات اللي بتيجي منها الأوردرات»: the product's REAL orders by governorate (Easy Orders) and the ones the AI picked as the successful ones (they hold ~80% of the orders). */
 function smGovHtml(r) {
   const g = r.evidence?.governorates; if (!g?.rows?.length) return '';
-  const rows = g.rows.map((x) => '<tr class="' + (x.included ? 'inc' : '') + '"><td>' + E(x.segment) + (x.included ? ' <em>✅</em>' : '') + (x.weak ? ' <em title="تسليم/تأكيد ضعيف مثبت">⚠️</em>' : '') + '</td><td>' + x.orders + '</td><td>' + x.share + '%</td><td>' + (x.deliveryRate != null ? x.deliveryRate + '%' : '—') + '</td></tr>').join('');
+  const rows = g.rows.map((x, i) => '<tr class="' + (x.included ? 'inc' : '') + '"><td class="sm-gv-ck">' + (x.en ? '<input type="checkbox" data-sm-gov="' + i + '" ' + (smGovSelected(x.en) ? 'checked' : '') + ' aria-label="' + E(x.segment) + '">' : '<input type="checkbox" disabled title="الاسم ده مش محافظة معروفة">') + '</td><td>' + E(x.segment) + (x.weak ? ' <em title="تسليم/تأكيد ضعيف مثبت">⚠️</em>' : '') + '</td><td>' + x.orders + '</td><td>' + x.share + '%</td><td>' + (x.deliveryRate != null ? x.deliveryRate + '%' : '—') + '</td></tr>').join('');
   const verdict = g.used ? '<em>(اتختار: ' + g.picked.map((n) => E(n)).join(' + ') + ')</em>' : '<em>(مصر كلها — ' + (g.why === 'FEW_ORDERS' ? 'الأوردرات قليلة' : g.why === 'SPREAD' ? 'موزّعة على محافظات كتير' : g.why === 'ONE_AREA' ? 'محافظة واحدة بس' : 'مفيش تركيز واضح') + ')</em>';
-  const more = g.othersOrders ? '<tr><td>باقي المحافظات</td><td>' + g.othersOrders + '</td><td>' + Math.round(g.othersOrders / g.total * 1000) / 10 + '%</td><td>—</td></tr>' : '';
-  return '<details class="sm-ev" open><summary>📍 المحافظات اللي بتيجي منها أوردرات المنتج · ' + E(g.window || 'آخر 90 يوم') + ' · ' + g.total + ' أوردر ' + verdict + '</summary><table class="sm-tbl"><tr><th>المحافظة</th><th>أوردرات</th><th>% من الكل</th><th>تسليم</th></tr>' + rows + more + '</table><p class="sm-ev-n">' + (g.used ? 'المحافظات المظلّلة (✅) هي اللي فيها ' + E(g.coverage) + '% من أوردراتك الفعلية — اتحطّت في الاستهداف تلقائي، وتقدر تعدّلها من الكوكب. ' : '') + 'المصدر: أوردرات Easy Orders الفعلية للمنتج (مش تقدير). المحافظة اللي تسليمها ضعيف بشكل مثبت (⚠️) مبتتختارش حتى لو أوردراتها كتير.</p></details>';
+  const more = g.othersOrders ? '<tr><td></td><td>باقي المحافظات</td><td>' + g.othersOrders + '</td><td>' + Math.round(g.othersOrders / g.total * 1000) / 10 + '%</td><td>—</td></tr>' : '';
+  return '<details class="sm-ev" open><summary>📍 المحافظات اللي بتيجي منها أوردرات المنتج · ' + E(g.window || 'آخر 90 يوم') + ' · ' + g.total + ' أوردر ' + verdict + '</summary><table class="sm-tbl"><tr><th></th><th>المحافظة</th><th>أوردرات</th><th>% من الكل</th><th>تسليم</th></tr>' + rows + more + '</table><p class="sm-ev-n">' + (g.used ? 'المحافظات المظلّلة هي اللي فيها ' + E(g.coverage) + '% من أوردراتك الفعلية — اتعلّم عليها تلقائي. ' : '') + '<b>علّم ✓ على أي محافظة عايزها (أو شيل العلامة) والاستهداف بيتغيّر فورًا — ولو مفيش ولا علامة بيفضل مصر كلها.</b> ' + 'المصدر: أوردرات Easy Orders الفعلية للمنتج (مش تقدير). المحافظة اللي تسليمها ضعيف بشكل مثبت (⚠️) مبتتختارش حتى لو أوردراتها كتير.</p></details>';
 }
 function smartEnsure() {
   if (!launchState.targeting.interests) launchState.targeting.interests = [];
@@ -6681,7 +6684,7 @@ function smartPanelHtml() {
     + smGovHtml(r)
     + '<div class="sm-f"><label>أفضل الاهتمامات <small>(كلها ليها ID حقيقي في Meta)</small></label><div class="sm-chips" id="smChips">' + (ints || '<span class="sm-none">مفيش اهتمامات متحقق منها — ضيف من البحث تحت.</span>') + '</div>'
     + '<div class="sm-add"><input class="amb-input" id="smIntQ" type="search" placeholder="ضيف اهتمام (ابحث بالإنجليزي: Cooking, Gym…)" autocomplete="off"><div class="sm-results" id="smIntRes" hidden></div></div></div>'
-    + '<div class="sm-f"><label>المحافظات</label><div class="sm-loc">' + ((t.geoRegions || []).length ? t.geoRegions.map((g) => E(g.name)).join(' + ') : 'مصر بالكامل') + ' <small>— عدّلها من الكوكب على الشمال</small></div></div>'
+    + '<div class="sm-f"><label>المحافظات</label><div class="sm-loc" id="smLoc">' + ((t.geoRegions || []).length ? t.geoRegions.map((g) => E(g.name)).join(' + ') : 'مصر بالكامل') + ' <small>— عدّلها من الكوكب على الشمال</small></div></div>'
     + '<details class="sm-why" open><summary>ليه الاختيار ده؟</summary><ul>' + why + intWhy + '</ul></details>'
     + ((r.notes || []).length ? '<ul class="sm-notes">' + r.notes.map((n) => '<li>' + E(n) + '</li>').join('') + '</ul>' : '')
     + (r.advantage ? '<div class="sm-adv">ℹ️ ' + E(r.advantage.text) + '</div>' : '')
@@ -6707,6 +6710,13 @@ function wireSmartPanel(body) {
   body.querySelectorAll('[data-sm-gender]').forEach((b) => { b.onclick = () => { t.genders = b.dataset.smGender; body.querySelectorAll('[data-sm-gender]').forEach((x) => x.classList.toggle('on', x === b)); touch(); }; });
   $('smAgeMin').onchange = (e) => { t.ageMin = Math.min(65, Math.max(18, Number(e.target.value) || 18)); if (t.ageMin > t.ageMax) t.ageMax = t.ageMin; $('smAgeMax').value = t.ageMax; e.target.value = t.ageMin; touch(); };
   $('smAgeMax').onchange = (e) => { t.ageMax = Math.min(65, Math.max(18, Number(e.target.value) || 65)); if (t.ageMax < t.ageMin) t.ageMin = t.ageMax; $('smAgeMin').value = t.ageMin; e.target.value = t.ageMax; touch(); };
+  const locText = () => { const el = $('smLoc'); if (el) el.innerHTML = ((t.geoRegions || []).length ? t.geoRegions.map((g) => E(g.name)).join(' + ') : 'مصر بالكامل') + ' <small>— عدّلها من الكوكب على الشمال</small>'; };
+  body.querySelectorAll('[data-sm-gov]').forEach((cb) => { cb.onchange = async () => { const row = sm.result.evidence.governorates.rows[Number(cb.dataset.smGov)]; if (!row?.en) return; const en = row.en;
+    if (!cb.checked) { t.geoRegions = (t.geoRegions || []).filter((r) => !(/governorate/i.test(r.name || '') && (smSq(r.name).startsWith(smSq(en)) || smSq(r.name).startsWith('al' + smSq(en))))); touch(); locText(); return; }
+    cb.disabled = true;
+    try { const { results } = await api.get('/api/ai-media-buyer/launch/geo-search', { q: en }); const hit = (results || []).find((r) => /governorate/i.test(r.name || '') && (smSq(r.name).startsWith(smSq(en)) || smSq(r.name).startsWith('al' + smSq(en))));
+      if (!hit?.key) { cb.checked = false; UI.toast('Meta ملقيتش «' + row.segment + '» — جرّب من الكوكب.', 'error'); } else { if (!(t.geoRegions || []).some((r) => String(r.key) === String(hit.key))) t.geoRegions = [...(t.geoRegions || []), { key: String(hit.key), name: hit.name }]; touch(); locText(); }
+    } catch (e) { cb.checked = false; UI.toast('تعذّر البحث في Meta: ' + (e.message || ''), 'error'); } finally { cb.disabled = false; } }; });
   const useAge = $('smUseSalesAge'); if (useAge) useAge.onclick = () => { const a = sm.result.alternatives.age; t.ageMin = a.ageMin; t.ageMax = a.ageMax; touch(); renderLaunchStep(); };
   $('smPlacements').onchange = (e) => { t.placementsMode = e.target.value; touch(); };
   body.querySelectorAll('[data-sm-rm]').forEach((b) => { b.onclick = () => { t.interests.splice(Number(b.dataset.smRm), 1); touch(); renderLaunchStep(); }; });
