@@ -35,6 +35,7 @@ button { font-family: inherit; cursor: pointer; }
 .sh-brand-text b { font-size: 15.5px; font-weight: 800; color: #fff; letter-spacing: -.1px; }
 .sh-brand-text small { font-size: 10.5px; color: var(--sh-faint-on-navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-iconbtn { width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--sh-line); background: var(--sh-surface); color: var(--sh-dim); display: inline-flex; align-items: center; justify-content: center; transition: background .15s, color .15s, border-color .15s, transform .15s; flex: 0 0 auto; }
+#shAccess[hidden] { display: none; } /* the owner-only pencil: .sh-iconbtn's display would otherwise override the hidden attribute */
 .sh-iconbtn svg { width: 18px; height: 18px; }
 .sh-iconbtn:hover { color: var(--sh-accent); border-color: color-mix(in srgb, var(--sh-accent) 45%, var(--sh-line)); }
 .sh-iconbtn:active { transform: scale(.94); }

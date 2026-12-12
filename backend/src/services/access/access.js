@@ -14,6 +14,7 @@ export const TAB_GROUPS = [
   { label: 'الرئيسية', tabs: [
     t('dashboard', 'نظرة سريعة', { parts: [
       t('dashboard.accounts', 'الحسابات الإعلانية (الصرف والكوست والرصيد)', { noView: true }),
+      t('dashboard.total', '📊 الإجمالي لكل الحسابات (الصرف والأوردرات والكوست)', { noView: true }),
       t('dashboard.orders', 'أوردرات كل يوم', { noView: true }),
       t('dashboard.buyers', 'اللي اتعمل — حسب الميديا باير', { noView: true }),
       t('dashboard.profit', 'كسبان ولا خسران؟ (الأرباح)', { noView: true }),
@@ -142,4 +143,10 @@ export function checkRequest(user, method, path) {
   if (reading) return !rule.read || levels.some((l) => l !== 'hidden') ? null : { code: 'TAB_HIDDEN', message: ARABIC_HIDDEN };
   if (levels.some((l) => l === 'full')) return null;
   return levels.some((l) => l === 'view') ? { code: 'VIEW_ONLY', message: ARABIC_VIEW } : { code: 'TAB_HIDDEN', message: ARABIC_HIDDEN };
+}
+
+/** The «الإجمالي» bar of the home page: when the owner hid it, its numbers are removed from the answer itself (the input is not modified). The account cards stay. */
+export function redactTotals(user, data) {
+  if (levelFor(user, 'dashboard.total') !== 'hidden' || !data?.total) return data;
+  return { ...data, total: { ...data.total, spend: null, orders: null, cpa: null }, hiddenTotals: ['spend', 'orders', 'cpa'] };
 }

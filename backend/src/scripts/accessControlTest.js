@@ -4,7 +4,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../prisma.js';
-import { checkRequest, levelFor, sanitizeAccess } from '../services/access/access.js';
+import { checkRequest, levelFor, sanitizeAccess, redactTotals } from '../services/access/access.js';
 
 let pass = 0; let fail = 0;
 const ok = (cond, name) => { if (cond) pass++; else { fail++; console.log('  ✗ ' + name); } };
@@ -30,6 +30,14 @@ ok(checkRequest(u({ products: 'hidden' }), 'GET', '/api/products') === null, 'sh
 ok(checkRequest(u({ customers: 'hidden' }), 'GET', '/api/auth/me') === null, 'login/me never restricted');
 ok(levelFor(u({ aimediabuyer: 'view', 'amb:scale': 'full' }), 'amb:scale') === 'view', 'a part is never more open than its tab');
 ok(JSON.stringify(sanitizeAccess({ tabs: { customers: 'hidden', nope: 'hidden', entry: 'full', products: 'x' } })) === '{"tabs":{"customers":"hidden"}}', 'sanitize keeps only real restrictions');
+
+const day = { total: { spend: 100, orders: 4, cpa: 25 }, accounts: [] };
+const cut = redactTotals(u({ 'dashboard.total': 'hidden' }), day);
+ok(cut.total.spend === null && cut.total.orders === null && cut.total.cpa === null && cut.hiddenTotals.length === 3, 'a hidden total is not sent');
+ok(checkRequest(u({ 'dashboard.total': 'hidden' }), 'GET', '/api/ai-media-buyer/accounts-today') === null, 'the account cards stay');
+ok(day.total.spend === 100 && redactTotals(u({}), day) === day, 'other accounts get the same answer, unchanged');
+ok(redactTotals(u({ dashboard: 'hidden' }), day).hiddenTotals.length === 3, 'hiding the tab hides the total');
+ok(redactTotals(u({ 'dashboard.total': 'hidden' }, { is_owner: true }), day) === day, 'the owner sees the total');
 
 // 2) middleware + routes
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';

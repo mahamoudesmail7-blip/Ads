@@ -67,7 +67,8 @@ router.get('/view-accounts', asyncRoute(async (req, res) => {
 // "نظرة سريعة": every ad account for one day (spend / orders / CPA / funds) + the overall total. Read only, cross-account by design (not scoped to the chosen account).
 router.get('/accounts-today', asyncRoute(async (req, res) => {
   const { getAccountsToday } = await import('../services/amb/accountsToday.js');
-  res.json(await getAccountsToday({ date: req.query.date || null, force: req.query.force === '1' }));
+  const { redactTotals } = await import('../services/access/access.js');
+  res.json(redactTotals(req.user, await getAccountsToday({ date: req.query.date || null, force: req.query.force === '1' }))); // «صلاحيات التابات»
 }));
 // مركز التنبيهات: كل اللي محتاج انتباه دلوقتي (أوردرات Easy Orders، مزامنة Meta، CPA، صرف بدون أوردر، مخزون، رصيد الحسابات). Read only.
 router.get('/alerts-center', asyncRoute(async (req, res) => {
