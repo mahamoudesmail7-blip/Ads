@@ -24,6 +24,19 @@ import { loadDemoDay } from './demo-day-scenario.js';
 import { loadPerfTestScenario } from './perf-test-scenario.js';
 import { getWarehouseSummary, getReconciliation } from './inventory-store.js';
 import { api } from './api-client.js';
+import { accessLevel } from './nav-config.js';
+
+// «صلاحيات التابات»: home-page blocks the owner hid for this account (their data is also refused by the server).
+async function hideRestrictedCards() {
+  let user; try { user = await api.get('/api/auth/me'); } catch { return; }
+  const off = (key) => accessLevel(key, user) === 'hidden';
+  const hide = (el) => { if (el) el.style.display = 'none'; };
+  if (off('dashboard.accounts')) { hide(document.getElementById('accountsTodayTitle')?.parentElement); hide(document.getElementById('accountsTodayBody')); }
+  if (off('dashboard.orders')) hide(document.getElementById('monthDaysBody'));
+  if (off('dashboard.accounts') && off('dashboard.orders')) hide(document.getElementById('accountsTodayCard'));
+  if (off('dashboard.buyers')) hide(document.getElementById('buyerActCard'));
+  if (off('dashboard.profit')) hide(document.getElementById('profitCard'));
+}
 
 const state = { asOfDate: A.todayStr() };
 
@@ -33,6 +46,7 @@ let comparisonItems = []; // real products + 🧪 perf-test-scenario demo produc
 let maxUsableDate = A.todayStr(); // latest date with ANY order data (demo or real) — lets 🧪 scenarios dated slightly ahead of "real today" stay reachable
 
 async function init() {
+  await hideRestrictedCards();
   UI.renderSidebar('dashboard');
 
   const picker = document.getElementById('asOfDatePicker');

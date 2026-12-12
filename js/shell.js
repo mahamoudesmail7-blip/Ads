@@ -14,14 +14,22 @@ const norm = (s) => String(s || '').replace(/[ً-ْٰ]/g, '').replace(/[إأآا
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 
 let user = null; let groups = NAV_GROUPS; let current = { file: '', sub: '' };
-const KNOWN = () => new Set([...groups.flatMap((g) => g.items.map((i) => i.href.split('#')[0])), ...Object.keys(PAGE_ALIASES)]);
+const KNOWN = () => new Set([...groups.flatMap((g) => g.items.map((i) => i.href.split('#')[0])), ...Object.entries(PAGE_ALIASES).filter(([, key]) => groups.some((g) => g.items.some((i) => i.key === key))).map(([file]) => file)]);
+// «صلاحيات التابات»: a page / section the owner hid for this account is swapped for the first one it may open.
+function allowed(file, sub) {
+  if (!user) return { file, sub };
+  if (!KNOWN().has(file)) { const first = groups[0]?.items[0]; return first ? allowed(first.href.split('#')[0], '') : { file: 'index.html', sub: '' }; }
+  const item = groups.flatMap((g) => g.items).find((i) => i.href.split('#')[0] === file);
+  if (item?.children && !item.children.some((c) => c.sub === (sub || 'home'))) return { file, sub: item.children[0].sub };
+  return { file, sub };
+}
 
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
   const i = raw.indexOf('#');
   const file = (i < 0 ? raw : raw.slice(0, i)) || 'index.html';
   const sub = i < 0 ? '' : raw.slice(i + 1);
-  return { file: /^[a-z0-9-]+\.html$/i.test(file) && KNOWN().has(file) ? file : 'index.html', sub: /^[a-z0-9_-]*$/i.test(sub) ? sub : '' };
+  return allowed(/^[a-z0-9-]+\.html$/i.test(file) && KNOWN().has(file) ? file : 'index.html', /^[a-z0-9_-]*$/i.test(sub) ? sub : '');
 }
 const routeHref = (file, sub) => `#/${file}${sub ? `#${sub}` : ''}`;
 
@@ -97,6 +105,7 @@ function updateArrows() {
 function frameFile() { try { return frame.contentWindow.location.pathname.split('/').pop(); } catch { return ''; } }
 function navigate() {
   const { file, sub } = parseHash();
+  if (user && location.hash && location.hash !== routeHref(file, sub)) history.replaceState(null, '', routeHref(file, sub)); // the address shows what is really open
   setActive(file, sub);
   const same = frameFile() === file && frame.contentWindow;
   if (same) {
@@ -115,6 +124,8 @@ function onFrameLoad() {
   if (file === 'login.html') { window.location.href = 'login.html'; return; } // the session ended inside the frame → leave the shell
   const sync = () => {
     const sub = (frame.contentWindow.location.hash || '').replace(/^#/, '');
+    const ok = allowed(file, sub);
+    if (ok.file !== file || ok.sub !== sub) { location.hash = routeHref(ok.file, ok.sub); return; } // a link inside a page pointed at something this account may not open
     current = { file, sub };
     const want = routeHref(file, sub);
     if (location.hash !== want) history.replaceState(null, '', want);
@@ -172,6 +183,12 @@ function wire() {
   });
   $('shReload').addEventListener('click', () => { stage.classList.add('loading'); stage.classList.remove('ready'); try { frame.contentWindow.location.reload(); } catch { frame.src = frame.src; } });
   $('shNewTab').addEventListener('click', () => window.open(`${current.file}${current.sub ? `#${current.sub}` : ''}`, '_blank', 'noopener'));
+  $('shAccess').addEventListener('click', async () => {
+    const loc = locate(current.file, current.sub ? `#${current.sub}` : '', groups);
+    const tabKey = loc ? (loc.item.children ? `amb:${current.sub || 'home'}` : loc.item.key) : 'dashboard';
+    const { openAccessPanel } = await import('./access-panel.js');
+    openAccessPanel({ tabKey });
+  });
   $('shTheme').addEventListener('click', () => {
     const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     const next = cur === 'dark' ? 'light' : 'dark';
@@ -189,8 +206,10 @@ function wire() {
 async function boot() {
   try { user = await api.get('/api/auth/me'); groups = visibleGroups(user); } catch { user = null; groups = NAV_GROUPS; } // api-client already sends a logged-out visitor to login.html
   renderNav(); renderUser(); wire(); loadBadges();
+  $('shAccess').hidden = !user?.is_owner;
   if (!location.hash) history.replaceState(null, '', '#/index.html');
   navigate();
+  const landed = current.file ? routeHref(current.file, current.sub) : ''; if (landed && location.hash !== landed) history.replaceState(null, '', landed);
   startBuyerNotify({ user, onOpen: () => { location.hash = routeHref('index.html', ''); } }); // owner only: alerts when a media buyer creates a campaign / acts on his task
 }
 boot();

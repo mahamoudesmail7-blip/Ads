@@ -7,6 +7,7 @@
 // days) — re-checking status on every request closes that gap.
 import jwt from 'jsonwebtoken';
 import { prisma } from '../prisma.js';
+import { checkRequest } from '../services/access/access.js';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -31,6 +32,9 @@ export async function requireAuth(req, res, next) {
       return res.status(401).json({ error: 'ACCOUNT_NOT_ACTIVE', message: 'الحساب مش متاح حاليًا — سجل دخول تاني.' });
     }
     req.user = { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: user.is_owner, permissions: JSON.parse(user.permissions || '{}') };
+    // «صلاحيات التابات»: what the owner hid / made view-only for this account (the owner and unedited accounts are never affected)
+    const denied = checkRequest(req.user, req.method, String(req.originalUrl || '').split('?')[0]);
+    if (denied) return res.status(403).json({ error: denied.code, message: denied.message });
     next();
   } catch (err) {
     next(err);

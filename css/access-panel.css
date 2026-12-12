@@ -1,0 +1,49 @@
+/* «صلاحيات التابات» — the owner's panel (app shell only). Uses the shell's theme variables, so it follows light / dark. */
+.ap-overlay { position: fixed; inset: 0; z-index: 200; background: rgba(8, 14, 40, .55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ap-box { width: min(980px, 100%); height: min(760px, 100%); background: var(--sh-surface); color: var(--sh-ink); border: 1px solid var(--sh-line); border-radius: var(--sh-radius); box-shadow: 0 30px 80px rgba(0, 0, 0, .35); display: flex; flex-direction: column; overflow: hidden; }
+.ap-wait { height: auto; width: min(420px, 100%); padding: 32px; align-items: center; gap: 14px; text-align: center; }
+.ap-box header { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-bottom: 1px solid var(--sh-line); flex-wrap: wrap; }
+.ap-box h2 { font-size: 17px; margin: 0; margin-inline-end: auto; }
+.ap-modes { display: inline-flex; border: 1px solid var(--sh-line); border-radius: 12px; overflow: hidden; }
+.ap-modes button { border: 0; background: transparent; color: var(--sh-dim); padding: 8px 14px; font: 700 13px 'Cairo', sans-serif; }
+.ap-modes button.on { background: var(--sh-grad); color: #fff; }
+.ap-x { border: 0; background: transparent; color: var(--sh-dim); font-size: 16px; padding: 6px 10px; border-radius: 9px; }
+.ap-note { margin: 0; padding: 8px 18px; font-size: 12px; color: var(--sh-dim); background: var(--sh-bg); border-bottom: 1px solid var(--sh-line); }
+.ap-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); }
+.ap-side { overflow-y: auto; border-inline-end: 1px solid var(--sh-line); padding: 10px; }
+.ap-main { overflow-y: auto; padding: 14px 18px 22px; }
+.ap-gname { font-size: 11px; font-weight: 800; color: var(--sh-faint); padding: 10px 8px 4px; }
+.ap-pick { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; background: transparent; color: var(--sh-ink); padding: 8px 10px; border-radius: 10px; font: 700 13px 'Cairo', sans-serif; text-align: start; }
+.ap-pick.sub { padding-inline-start: 24px; font-weight: 600; font-size: 12.5px; color: var(--sh-dim); }
+.ap-pick:hover { background: var(--sh-bg); }
+.ap-pick.on { background: color-mix(in srgb, var(--sh-accent) 14%, transparent); color: var(--sh-accent); }
+.ap-pick i { font-style: normal; font-size: 10.5px; color: var(--sh-faint); white-space: nowrap; }
+.ap-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.ap-title h3 { margin: 0; font-size: 16px; }
+.ap-mini { border: 1px solid var(--sh-line); background: transparent; color: var(--sh-dim); border-radius: 9px; padding: 5px 10px; font: 700 11.5px 'Cairo', sans-serif; margin-inline-start: 6px; }
+.ap-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 2px; border-bottom: 1px solid var(--sh-line); }
+.ap-row.slim { padding: 7px 2px; }
+.ap-row.sub { padding: 6px 2px; padding-inline-start: 22px; }
+.ap-row.sub b { font-weight: 600; color: var(--sh-dim); }
+.ap-who { display: flex; flex-direction: column; min-width: 0; }
+.ap-who b { font-size: 13.5px; }
+.ap-who small { font-size: 11px; color: var(--sh-faint); overflow-wrap: anywhere; }
+.ap-seg { display: inline-flex; border: 1px solid var(--sh-line); border-radius: 11px; overflow: hidden; flex: 0 0 auto; }
+.ap-seg button { border: 0; background: transparent; color: var(--sh-dim); padding: 6px 12px; font: 700 12px 'Cairo', sans-serif; }
+.ap-seg button + button { border-inline-start: 1px solid var(--sh-line); }
+.ap-seg button.on.full { background: #16a34a; color: #fff; }
+.ap-seg button.on.view { background: #d97706; color: #fff; }
+.ap-seg button.on.hidden { background: #dc2626; color: #fff; }
+.ap-locked { font-size: 11.5px; color: var(--sh-faint); }
+.ap-partshead { margin-top: 18px; font-size: 12px; font-weight: 800; color: var(--sh-accent); }
+.ap-main h4 { margin: 14px 0 2px; font-size: 13.5px; }
+.ap-role { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-weight: 800; font-size: 13px; }
+.ap-role select { border: 1px solid var(--sh-line); background: var(--sh-surface); color: var(--sh-ink); border-radius: 10px; padding: 6px 10px; font: 700 13px 'Cairo', sans-serif; }
+.ap-role small { font-weight: 600; color: var(--sh-faint); font-size: 11.5px; }
+.ap-empty { color: var(--sh-faint); }
+.ap-box footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--sh-line); flex-wrap: wrap; }
+.ap-msg { margin-inline-end: auto; font-size: 12.5px; color: var(--sh-dim); }
+.ap-btn { border: 1px solid var(--sh-line); background: transparent; color: var(--sh-ink); border-radius: 11px; padding: 8px 20px; font: 800 13px 'Cairo', sans-serif; }
+.ap-btn.primary { border: 0; background: var(--sh-grad); color: #fff; }
+.ap-btn:disabled { opacity: .45; }
+@media (max-width: 720px) { .ap-overlay { padding: 0; } .ap-box { height: 100%; border-radius: 0; } .ap-body { grid-template-columns: 1fr; grid-template-rows: 34% 1fr; } .ap-side { border-inline-end: 0; border-bottom: 1px solid var(--sh-line); } }
