@@ -95,7 +95,7 @@ function renderReplyHtml(text) {
 // a real, persisted AssistantTask in the /chat response's `task` field, and
 // this renders it as a live card the human must explicitly approve — never
 // two competing "propose a write" mechanisms running side by side.
-const TASK_KIND_LABEL = { BUMP: '⚡ زيادة ميزانية', PAUSE: '⏸️ إيقاف', RESUME: '▶️ استئناف', LAUNCH_CAMPAIGN: '🚀 إطلاق كامبين', SCALE_CAMPAIGN: '📈 سكيل للمنتج الرابح', TEST_CAMPAIGN: '🧪 اختبار مُتحكَّم فيه', PRICE_TEST: '💵 اختبار سعر', SCALE_WINNER: '🚀 اسكيل حملة رابحة' };
+const TASK_KIND_LABEL = { SCALE_ORDER: '📈 أمر اسكيل', BUMP: '⚡ زيادة ميزانية', PAUSE: '⏸️ إيقاف', RESUME: '▶️ استئناف', LAUNCH_CAMPAIGN: '🚀 إطلاق كامبين', SCALE_CAMPAIGN: '📈 سكيل للمنتج الرابح', TEST_CAMPAIGN: '🧪 اختبار مُتحكَّم فيه', PRICE_TEST: '💵 اختبار سعر', SCALE_WINNER: '🚀 اسكيل حملة رابحة' };
 const LAUNCH_KINDS = ['LAUNCH_CAMPAIGN', 'SCALE_CAMPAIGN', 'TEST_CAMPAIGN'];
 const TASK_STATUS_LABEL = {
   PLANNED: 'مخطط', PREPARING: 'جاري التجهيز...', WAITING_FOR_INPUT: 'محتاج بيانات منك',
@@ -171,8 +171,24 @@ function launchCampaignProgressHtml(launchProgress) {
   return `<div class="assistant-task-progress-rows">${rows}</div>`;
 }
 
+/** «نفّذلي اسكيل»: exactly what will be created, with the money — and, once running, one row per campaign. */
+function scaleOrderCardHtml(p, progress) {
+  const money = (v) => `${Math.round(Number(v) || 0).toLocaleString('en-US')} ج`;
+  const when = p.startMode === 'SCHEDULE' ? `يوم ${String(p.startAt || '').slice(8, 10)}-${String(p.startAt || '').slice(5, 7)} الساعة ${String(p.startAt || '').slice(11, 16)} (القاهرة)` : 'دلوقتي أول ما يتعمل';
+  const copies = (p.copies || []).map((c) => `<div>• ${c.count} × ${escapeHtml(c.budgetMode)} — ${money(c.budgetEgp)}${c.budgetMode === 'ABO' ? (c.adSets > 1 ? ` لكل مجموعة × ${c.adSets} مجموعات` : ' (مجموعة إعلانية واحدة)') : ' ميزانية الحملة'}</div>`).join('');
+  const e = p.evidence || {};
+  const rows = progress?.items?.length ? `<div class="assistant-task-progress-rows">${progress.items.map((it, i) => `<div>${it.status === 'DONE' ? '✅' : it.status === 'FAILED' ? '❌' : it.status === 'RUNNING' ? '⏳' : it.status === 'CANCELED' ? '⏹️' : '•'} ${escapeHtml(it.label)}${it.error ? ` — ${escapeHtml(String(it.error).slice(0, 160))}` : ''}</div>`).join('')}</div>` : '';
+  return `<div><b>${escapeHtml(p.product || '')}</b> — ${p.count} اسكيل</div>${copies}
+    <div>إجمالي الصرف اليومي: <b>${money(p.totalDailyEgp)}</b></div>
+    <div>البداية: <b>${escapeHtml(when)}</b></div>
+    <div>من حملة: ${escapeHtml(p.sourceCampaignName || '')} — حساب ${escapeHtml(p.accountName || '')}</div>
+    <div>أرقامها (${escapeHtml(e.window || '')}): ${e.orders ?? '—'} أوردر، كوست ${e.cpa == null ? '—' : money(e.cpa)}، ${e.winningAds ?? '—'} إعلان رابح</div>
+    ${p.alreadyScaled ? '<div class="assistant-task-warning">⚠️ الحملة دي اتعملها اسكيل قبل كده.</div>' : ''}${p.lastAttemptFailed ? '<div class="assistant-task-warning">⚠️ آخر محاولة اسكيل ليها فشلت.</div>' : ''}${rows}`;
+}
+
 function taskCardBodyHtml(task) {
   const p = task.preparedPayload || {};
+  if (task.kind === 'SCALE_ORDER') return scaleOrderCardHtml(p, task.orderProgress);
   if (LAUNCH_KINDS.includes(task.kind)) {
     return launchCampaignPreviewHtml(p) + launchCampaignProgressHtml(task.launchProgress);
   }
@@ -194,7 +210,7 @@ function renderTaskCardHtml(task) {
   let actions = '';
   if (task.status === 'WAITING_FOR_APPROVAL') {
     actions = `<div class="assistant-task-actions">
-      <button type="button" class="assistant-action-btn" data-task-approve="${escapeAttr(task.taskUuid)}" data-approval-hash="${escapeAttr(task.approvalHash || '')}">✅ موافقة وتنفيذ</button>
+      <button type="button" class="assistant-action-btn" data-task-approve="${escapeAttr(task.taskUuid)}" data-approval-hash="${escapeAttr(task.approvalHash || '')}">${task.kind === 'SCALE_ORDER' ? '✅ نفّذ' : '✅ موافقة وتنفيذ'}</button>
       <button type="button" class="assistant-action-btn assistant-action-btn-secondary" data-task-cancel="${escapeAttr(task.taskUuid)}">❌ إلغاء</button>
     </div>`;
   } else if (['PLANNED', 'PREPARING', 'WAITING_FOR_INPUT'].includes(task.status)) {
@@ -215,7 +231,7 @@ function renderTaskCardHtml(task) {
         <div class="assistant-launch-media-list" id="launchMedia-${escapeAttr(task.taskUuid)}"></div>
       </div>`
     : '';
-  return `<div class="assistant-task-card" data-task-uuid="${escapeAttr(task.taskUuid)}">
+  return `<div class="assistant-task-card" data-kind="${escapeAttr(task.kind)}" data-task-uuid="${escapeAttr(task.taskUuid)}">
     <div class="assistant-task-card-head"><b>${escapeHtml(label)}</b><span class="assistant-task-badge assistant-task-badge-${cls}">${escapeHtml(statusLabel)}</span></div>
     <div class="assistant-task-card-body">${taskCardBodyHtml(task)}</div>
     ${noteHtml}${attachHtml}${actions}
@@ -239,6 +255,38 @@ function updateTaskCardInPlace(messagesEl, task) {
   trackTaskOpenState(task);
   const el = messagesEl.querySelector(`.assistant-task-card[data-task-uuid="${task.taskUuid}"]`);
   if (el) el.outerHTML = renderTaskCardHtml(task);
+  announceScaleOrder(messagesEl, task);
+}
+
+const STORAGE_TOLD_KEY = 'amb_assistant_told_orders_v1';
+/** When an order ends the assistant says so itself and asks about a duplicate — once per order. The message goes into the history so «اعمل دبلكيت» has its details. */
+function announceScaleOrder(messagesEl, task) {
+  if (task?.kind !== 'SCALE_ORDER' || !['COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED'].includes(task.status)) return;
+  let told = [];
+  try { told = JSON.parse(localStorage.getItem(STORAGE_TOLD_KEY) || '[]'); } catch { /* storage blocked */ }
+  if (told.includes(task.taskUuid)) return;
+  try { localStorage.setItem(STORAGE_TOLD_KEY, JSON.stringify([...told, task.taskUuid].slice(-50))); } catch { /* storage blocked */ }
+  const p = task.preparedPayload || {};
+  const pr = task.orderProgress || { done: 0, total: p.count || 0 };
+  const detail = `المنتج ${p.product}: ${(p.copies || []).map((c) => `${c.count} ${c.budgetMode} بـ${c.budgetEgp}${c.adSets > 1 ? ` × ${c.adSets} مجموعات` : ''}`).join(' و ')}، البداية ${p.startMode === 'SCHEDULE' ? String(p.startAt).replace('T', ' ') : 'فوري'}، من حملة «${p.sourceCampaignName}».`;
+  const text = task.status === 'COMPLETED'
+    ? `خلصت ✅ اتعمل ${pr.done} من ${pr.total} اسكيل.\n${detail}\nتحب أعمل دبلكيت ولا كده تمام؟`
+    : task.status === 'PARTIALLY_COMPLETED'
+      ? `خلصت بس مش كله ⚠️ اتعمل ${pr.done} من ${pr.total}.\n${detail}\nالسبب: ${task.error || ''}`
+      : `ماقدرتش أنفّذ ❌ ولا اسكيل اتعمل.\n${detail}\nالسبب: ${task.error || ''}`;
+  addMessage(messagesEl, 'assistant', text);
+  const history = loadHistory();
+  history.push({ role: 'assistant', text });
+  saveHistory(history);
+}
+
+/** A newer plan replaces the older one on the server: redraw the older cards so only one «نفّذ» is shown. */
+async function refreshOlderOrderCards(messagesEl, newUuid) {
+  for (const card of messagesEl.querySelectorAll('.assistant-task-card[data-kind="SCALE_ORDER"]')) {
+    const uuid = card.dataset.taskUuid;
+    if (uuid === newUuid || !card.querySelector('[data-task-approve]')) continue;
+    try { const { task } = await api.get(`/api/assistant-tasks/${uuid}`); if (task) updateTaskCardInPlace(messagesEl, task); } catch { /* stays; pressing it shows the real state */ }
+  }
 }
 
 /**
@@ -252,8 +300,9 @@ function updateTaskCardInPlace(messagesEl, task) {
  * polling on page reload as the safety net if this bound is ever exceeded.
  */
 async function pollTaskUntilSettled(messagesEl, taskUuid, kind) {
-  const intervalMs = LAUNCH_KINDS.includes(kind) ? 5000 : 1500;
-  const maxTicks = LAUNCH_KINDS.includes(kind) ? 720 : 20;
+  const slow = LAUNCH_KINDS.includes(kind) || kind === 'SCALE_ORDER';
+  const intervalMs = kind === 'SCALE_ORDER' ? 3000 : slow ? 5000 : 1500;
+  const maxTicks = slow ? 1200 : 20;
   for (let i = 0; i < maxTicks; i++) {
     await new Promise((r) => setTimeout(r, intervalMs));
     let task;
@@ -279,8 +328,11 @@ async function handleTaskApprove(messagesEl, btn) {
       try { const fresh = await api.get(`/api/assistant-tasks/${taskUuid}`); if (fresh.task) updateTaskCardInPlace(messagesEl, fresh.task); } catch { /* leave as-is */ }
     }
   } catch (err) {
-    if (card) card.querySelector('.assistant-error')?.remove();
-    if (card) card.insertAdjacentHTML('beforeend', `<div class="assistant-error">⚠️ ${escapeHtml(err.message || 'فشل التنفيذ')}</div>`);
+    // refused (another scale running on the account, plan changed…): redraw the card with its real state so «نفّذ» can be pressed again, then say why
+    try { const fresh = await api.get(`/api/assistant-tasks/${taskUuid}`); if (fresh.task) updateTaskCardInPlace(messagesEl, fresh.task); } catch { /* keep the card */ }
+    const now = messagesEl.querySelector(`.assistant-task-card[data-task-uuid="${taskUuid}"]`);
+    now?.querySelector('.assistant-error')?.remove();
+    now?.insertAdjacentHTML('beforeend', `<div class="assistant-error">⚠️ ${escapeHtml(err.message || 'فشل التنفيذ')}</div>`);
   }
 }
 
@@ -499,6 +551,9 @@ export function mountAssistantBubble() {
     const text = input.value.trim();
     if (!text) return;
     input.value = '';
+    // typing «نفذ» is the same as pressing the button — only when exactly one scale plan is waiting
+    const waiting = messagesEl.querySelectorAll('.assistant-task-card[data-kind="SCALE_ORDER"] [data-task-approve]');
+    if (/^(يلا |تمام )?نف[ّ]?ذ$/.test(text) && waiting.length === 1) { addMessage(messagesEl, 'user', text); waiting[0].click(); return; }
     const imageToSend = pendingImage;
     pendingImage = null;
     imagePreview.hidden = true;
@@ -528,6 +583,7 @@ export function mountAssistantBubble() {
       if (result.task) {
         trackTaskOpenState(result.task);
         loadingEl.insertAdjacentHTML('afterend', `<div class="assistant-msg assistant-msg-assistant">${renderTaskCardHtml(result.task)}</div>`);
+        if (result.task.kind === 'SCALE_ORDER') refreshOlderOrderCards(messagesEl, result.task.taskUuid);
       }
       scrollToBottom(messagesEl, stick);
 
@@ -565,7 +621,7 @@ function addThinkingMessage(messagesEl) {
 function restoreConversation(messagesEl) {
   const history = loadHistory();
   if (!history.length) {
-    addMessage(messagesEl, 'assistant', 'أهلاً! أنا مساعد الميديا باير 🤖 اسألني عن أي منتج، حملة، أو اطلب مني أفكار تسويقية.');
+    addMessage(messagesEl, 'assistant', 'أهلاً! أنا مساعد الميديا باير 🤖 اسألني عن أي منتج أو حملة، أو قولي مثلًا «اعمل اسكيل على منتج كذا بـ300 CBO الساعة 12 بليل» وأنا أنفّذ.');
     return;
   }
   for (const h of history.slice(-10)) {
@@ -586,6 +642,7 @@ async function restoreOpenTasks(messagesEl) {
     addMessage(messagesEl, 'assistant', '');
     const el = messagesEl.lastElementChild;
     el.innerHTML = renderTaskCardHtml(task);
+    announceScaleOrder(messagesEl, task);
     if (['RUNNING', 'VERIFYING'].includes(task.status)) pollTaskUntilSettled(messagesEl, taskUuid, task.kind);
   }
 }
