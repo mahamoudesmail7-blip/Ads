@@ -7,7 +7,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../prisma.js';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-process.env.MAIL_PROVIDER = 'outbox'; process.env.PUBLIC_BASE_URL = 'https://shop.example.test/';
+process.env.MAIL_PROVIDER = 'outbox';
 const { default: authRoutes } = await import('../routes/auth.js');
 const MAIL = await import('../services/mailer.js');
 
@@ -46,28 +46,46 @@ try {
   ok((await call('/me', { cookie: phone })).status === 401 && (await call('/me', { cookie: laptop })).status === 401, 'every other session is signed out');
   ok((await call('/login', { body: { email, password: 'oldpass11' } })).status === 401 && (await call('/login', { body: { email, password: 'newpass22' } })).status === 200, 'only the new password works');
 
-  // forgot password
+  // forgot password: a 6-digit code by e-mail, then the new password
   const unknown = await call('/forgot-password', { body: { email: `nobody_${stamp}@test.local` } });
   const disabled = await call('/forgot-password', { body: { email: off.email } });
   await wait(300);
   ok(unknown.status === 200 && disabled.status === 200 && MAIL.outbox.length === 0, 'unknown / disabled accounts get the same answer and no mail');
-  const asked = await call('/forgot-password', { body: { email: email.toUpperCase() }, headers: { host: 'evil.example' } });
+  const asked = await call('/forgot-password', { body: { email: email.toUpperCase() } });
   for (let i = 0; i < 50 && !MAIL.outbox.length; i++) await wait(50);
   const mail = MAIL.outbox[0];
   ok(asked.status === 200 && asked.data.message === unknown.data.message && MAIL.outbox.length === 1 && mail.to === email, 'one mail, to the stored address');
-  const link = /(https:\/\/\S+)/.exec(mail?.text || '')?.[1] || '';
-  ok(link.startsWith('https://shop.example.test/reset-password.html#token='), 'the link uses the server setting, not the request host', link.slice(0, 60));
+  const code = /(?<!\d)\d{6}(?!\d)/.exec(mail?.text || '')?.[0] || '';
+  ok(code.length === 6 && !/token=|https?:/.test(mail.text) && !mail.subject.includes(code), 'the mail carries a 6-digit code, no link, and not in the subject');
   await call('/forgot-password', { body: { email } }); await wait(300);
   ok(MAIL.outbox.length === 1, 'a second request inside a minute sends nothing');
-  const token = link.split('#token=')[1];
-  ok((await call('/me', { cookie: `token=${token}` })).status === 401, 'a reset link is not a session');
-  ok((await call('/reset-password', { body: { token: token + 'x', password: 'third333', confirmPassword: 'third333' } })).status === 400, 'a tampered link is refused');
+  const wrongCode = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+  const bad = await call('/verify-code', { body: { email, code: wrongCode } });
+  const nobody = await call('/verify-code', { body: { email: `nobody_${stamp}@test.local`, code } });
+  ok(bad.status === 400 && bad.data.error === 'RESET_CODE_INVALID' && nobody.data.message === bad.data.message, 'a wrong code and an unknown e-mail get the same refusal');
+  ok((await call('/reset-password', { body: { token: code, password: 'third333', confirmPassword: 'third333' } })).status === 400, 'the code alone cannot set a password');
+  const arabic = code.replace(/\d/g, (d) => String.fromCharCode(0x660 + Number(d)));
+  const verified = await call('/verify-code', { body: { email, code: arabic } });
+  ok(verified.status === 200 && !!verified.data.token && !verified.cookie, 'the right code (typed in Arabic digits) gives a ticket, not a session');
+  ok((await call('/verify-code', { body: { email, code } })).status === 400, 'a code works once');
+  const token = verified.data.token;
+  ok((await call('/me', { cookie: `token=${token}` })).status === 401, 'a ticket is not a session');
+  ok((await call('/reset-password', { body: { token: token + 'x', password: 'third333', confirmPassword: 'third333' } })).status === 400, 'a tampered ticket is refused');
   ok((await call('/reset-password', { body: { token, password: 'weak', confirmPassword: 'weak' } })).status === 400, 'weak password refused on reset');
+  ok((await call('/reset-password', { body: { token, password: 'third333', confirmPassword: 'third334' } })).status === 400, 'the two new passwords must match');
   const reset = await call('/reset-password', { body: { token, password: 'third333', confirmPassword: 'third333' } });
   ok(reset.status === 200, 'reset works');
   ok((await call('/me', { cookie: changed.cookie })).status === 401, 'reset signs every session out');
-  ok((await call('/reset-password', { body: { token, password: 'fourth444', confirmPassword: 'fourth444' } })).data?.error === 'RESET_LINK_INVALID', 'the link works once');
+  ok((await call('/reset-password', { body: { token, password: 'fourth444', confirmPassword: 'fourth444' } })).data?.error === 'RESET_LINK_INVALID', 'the ticket works once');
   ok((await call('/login', { body: { email, password: 'third333' } })).status === 200, 'login with the reset password');
+
+  // five wrong guesses kill the code, even for the right one afterwards
+  const guess = await prisma.user.create({ data: { name: 'Guess', email: `g_${stamp}@test.local`, password_hash: await bcrypt.hash('oldpass11', 4), status: 'ACTIVE' } }); made.push(guess.id);
+  await call('/forgot-password', { body: { email: guess.email } });
+  for (let i = 0; i < 50 && MAIL.outbox.length < 2; i++) await wait(50);
+  const second = /(?<!\d)\d{6}(?!\d)/.exec(MAIL.outbox[1]?.text || '')?.[0];
+  for (let i = 1; i <= 5; i++) await call('/verify-code', { body: { email: guess.email, code: String((Number(second) + i) % 1_000_000).padStart(6, '0') } });
+  ok((await call('/verify-code', { body: { email: guess.email, code: second } })).status === 400, 'after five wrong guesses the code is dead');
 
   // abuse and configuration
   let last; for (let i = 0; i < 6; i++) last = await call('/forgot-password', { from: '10.9.9.9', body: { email: `x_${i}@test.local` } });

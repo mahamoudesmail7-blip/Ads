@@ -9,6 +9,7 @@
 // regardless of what the request body contains — a self-registering caller
 // must never be able to grant themselves a role, a status, or permissions.
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
@@ -161,30 +162,41 @@ router.get(
 );
 
 // ───────────── نسيت كلمة السر / تغيير كلمة السر ─────────────
-const RESET_MINUTES = 30;
-const RESET_SECRET = `${JWT_SECRET}:password-reset`; // its own secret: a reset link can never be used as a session
-const RESET_GAP_MS = 60_000; const lastResetMail = new Map(); // user id -> when the last link was sent
-const SENT_MESSAGE = 'لو الإيميل ده مسجل عندنا، هتوصلك رسالة فيها اللينك خلال دقيقة. بص في Spam كمان.'; // the same answer whether the account exists or not
+const CODE_MINUTES = 10; // the e-mailed code, and then the time to type the new password
+const RESET_SECRET = `${JWT_SECRET}:password-reset`; // its own secret: a reset ticket can never be used as a session
+const RESEND_GAP_MS = 60_000; const CODES_PER_HOUR = 5; const TRIES_PER_CODE = 5; // 6 digits: at most 25 guesses an hour per account
+const resetCodes = new Map(); // user id -> { hash, pv, expires, tries } — in memory on purpose: after a restart the user simply asks for a new code
+const sentTimes = new Map(); // user id -> times a code was mailed in the last hour
+const SENT_MESSAGE = 'لو الإيميل ده مسجل عندنا، هيوصلك كود من 6 أرقام خلال دقيقة. بص في Spam كمان.'; // the same answer whether the account exists or not
+const BAD_CODE = 'الكود غلط أو انتهى. لو اتكرر، اطلب كود جديد.';
 const resetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false, handler: (req, res) => res.status(429).json({ error: 'TOO_MANY', message: 'طلبات كتير — استنى ربع ساعة وجرّب تاني.' }) });
 
-// The link's host comes from the server's settings, NEVER from the request (a forged Host header would mail the victim a link to someone else's site).
-const publicBaseUrl = () => String(process.env.PUBLIC_BASE_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : IS_PROD ? '' : `http://localhost:${process.env.PORT || 4000}`)).trim().replace(/\/+$/, '');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const westernDigits = (s) => String(s ?? '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6f0).replace(/\s+/g, ''); // an Arabic keyboard types ١٢٣
+const codeHash = (userId, code) => crypto.createHmac('sha256', RESET_SECRET).update(`${userId}:${code}`).digest();
+const emailSchema = z.string().trim().email();
 const passwordsSchema = z.object({ password: newPassword, confirmPassword: z.string() }).refine((d) => d.password === d.confirmPassword, { message: 'كلمة المرور وتأكيدها مش متطابقين.', path: ['confirmPassword'] });
 const badRequest = (res, message, error = 'VALIDATION_ERROR') => res.status(400).json({ error, message });
 
-async function mailResetLink(email) {
+async function findActiveByEmail(email) {
   let user = await prisma.user.findUnique({ where: { email } });
   if (!user) user = (await prisma.user.findMany({ where: { email: { equals: email, mode: 'insensitive' } }, take: 5 })).find((u) => u.email.toLowerCase() === email.toLowerCase()) || null;
-  if (!user || user.status !== 'ACTIVE' || Date.now() - (lastResetMail.get(user.id) || 0) < RESET_GAP_MS) return;
-  lastResetMail.set(user.id, Date.now());
-  const token = jwt.sign({ id: user.id, pv: passwordStamp(user) }, RESET_SECRET, { expiresIn: `${RESET_MINUTES}m` });
-  const link = `${publicBaseUrl()}/reset-password.html#token=${token}`;
+  return user?.status === 'ACTIVE' ? user : null;
+}
+
+async function mailResetCode(email) {
+  const user = await findActiveByEmail(email);
+  if (!user) return;
+  const recent = (sentTimes.get(user.id) || []).filter((t) => Date.now() - t < 60 * 60 * 1000);
+  if (recent.length >= CODES_PER_HOUR || Date.now() - (recent.at(-1) || 0) < RESEND_GAP_MS) return;
+  sentTimes.set(user.id, [...recent, Date.now()]);
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  resetCodes.set(user.id, { hash: codeHash(user.id, code), pv: passwordStamp(user), expires: Date.now() + CODE_MINUTES * 60 * 1000, tries: 0 }); // a newer code replaces the older one
   await sendMail({
     to: user.email,
-    subject: 'استرجاع كلمة السر — AI Media Buyer',
-    text: `أهلاً ${user.name}،\nاضغط على اللينك ده علشان تعمل كلمة سر جديدة (شغال ${RESET_MINUTES} دقيقة):\n${link}\n\nلو إنت ماطلبتش ده، سيب الرسالة ومفيش حاجة هتتغير.`,
-    html: `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.8"><p>أهلاً ${esc(user.name)}،</p><p>اضغط على الزرار علشان تعمل كلمة سر جديدة. اللينك شغال ${RESET_MINUTES} دقيقة.</p><p><a href="${esc(link)}" style="display:inline-block;background:#f97316;color:#fff;text-decoration:none;padding:11px 26px;border-radius:10px;font-weight:bold">اعمل كلمة سر جديدة</a></p><p style="color:#777;font-size:13px">لو إنت ماطلبتش ده، سيب الرسالة ومفيش حاجة هتتغير.</p></div>`,
+    subject: 'كود استرجاع كلمة السر — AI Media Buyer',
+    text: `أهلاً ${user.name}،\nالكود بتاعك: ${code}\nاكتبه في صفحة استرجاع كلمة السر. شغال ${CODE_MINUTES} دقايق.\n\nلو إنت ماطلبتش ده، سيب الرسالة ومفيش حاجة هتتغير. وماتديش الكود لحد.`,
+    html: `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.8"><p>أهلاً ${esc(user.name)}،</p><p>ده الكود بتاعك. اكتبه في صفحة استرجاع كلمة السر، وهو شغال ${CODE_MINUTES} دقايق.</p><p dir="ltr" style="font-size:34px;font-weight:bold;letter-spacing:8px;background:#f3eefe;color:#5b14d6;border-radius:12px;padding:14px;text-align:center">${code}</p><p style="color:#777;font-size:13px">لو إنت ماطلبتش ده، سيب الرسالة ومفيش حاجة هتتغير. وماتديش الكود لحد.</p></div>`,
   });
 }
 
@@ -192,11 +204,29 @@ router.post(
   '/forgot-password',
   resetLimiter,
   asyncRoute(async (req, res) => {
-    if (!mailerConfigured() || !publicBaseUrl()) return res.status(503).json({ error: 'MAIL_NOT_CONFIGURED', message: 'استرجاع كلمة السر بالإيميل لسه مش متفعّل — كلّم مدير النظام.' });
-    const parsed = z.object({ email: z.string().trim().email() }).safeParse(req.body);
-    if (!parsed.success) return badRequest(res, 'صيغة البريد الإلكتروني غير صحيحة.');
+    if (!mailerConfigured()) return res.status(503).json({ error: 'MAIL_NOT_CONFIGURED', message: 'استرجاع كلمة السر بالإيميل لسه مش متفعّل — كلّم مدير النظام.' });
+    const email = emailSchema.safeParse(req.body?.email);
+    if (!email.success) return badRequest(res, 'صيغة البريد الإلكتروني غير صحيحة.');
     res.json({ ok: true, message: SENT_MESSAGE }); // answered before the lookup, so the timing says nothing either
-    mailResetLink(parsed.data.email).catch((e) => logger.error('PASSWORD_RESET_MAIL_FAILED', { code: e.code, message: e.message }));
+    mailResetCode(email.data).catch((e) => logger.error('PASSWORD_RESET_MAIL_FAILED', { code: e.code, message: e.message }));
+  })
+);
+
+// The right code is exchanged once for a short-lived ticket, which the next step spends on the new password.
+router.post(
+  '/verify-code',
+  authLimiter,
+  asyncRoute(async (req, res) => {
+    const email = emailSchema.safeParse(req.body?.email);
+    const code = westernDigits(req.body?.code);
+    if (!email.success || !/^\d{6}$/.test(code)) return badRequest(res, 'اكتب الكود المكون من 6 أرقام.');
+    const user = await findActiveByEmail(email.data);
+    const entry = user && resetCodes.get(user.id);
+    if (!entry || entry.expires < Date.now() || entry.pv !== passwordStamp(user) || entry.tries >= TRIES_PER_CODE) return badRequest(res, BAD_CODE, 'RESET_CODE_INVALID');
+    entry.tries += 1;
+    if (!crypto.timingSafeEqual(entry.hash, codeHash(user.id, code))) return badRequest(res, BAD_CODE, 'RESET_CODE_INVALID');
+    resetCodes.delete(user.id);
+    res.json({ ok: true, token: jwt.sign({ id: user.id, pv: entry.pv }, RESET_SECRET, { expiresIn: `${CODE_MINUTES}m` }) });
   })
 );
 
@@ -204,14 +234,14 @@ router.post(
   '/reset-password',
   authLimiter,
   asyncRoute(async (req, res) => {
-    const expired = 'اللينك ده انتهى أو اتستخدم قبل كده — اطلب لينك جديد.';
-    let link; try { link = jwt.verify(String(req.body?.token || ''), RESET_SECRET); } catch { return badRequest(res, expired, 'RESET_LINK_INVALID'); }
-    const user = await prisma.user.findUnique({ where: { id: link.id } });
-    if (!user || user.status !== 'ACTIVE' || link.pv !== passwordStamp(user)) return badRequest(res, expired, 'RESET_LINK_INVALID');
+    const expired = 'الوقت انتهى — اطلب كود جديد.';
+    let ticket; try { ticket = jwt.verify(String(req.body?.token || ''), RESET_SECRET); } catch { return badRequest(res, expired, 'RESET_LINK_INVALID'); }
+    const user = await prisma.user.findUnique({ where: { id: ticket.id } });
+    if (!user || user.status !== 'ACTIVE' || ticket.pv !== passwordStamp(user)) return badRequest(res, expired, 'RESET_LINK_INVALID');
     const parsed = passwordsSchema.safeParse(req.body);
     if (!parsed.success) return badRequest(res, parsed.error.issues[0].message);
     const hash = await bcrypt.hash(parsed.data.password, 12);
-    const done = await prisma.user.updateMany({ where: { id: user.id, password_hash: user.password_hash }, data: { password_hash: hash } }); // two clicks on one link: only the first counts
+    const done = await prisma.user.updateMany({ where: { id: user.id, password_hash: user.password_hash }, data: { password_hash: hash } }); // two clicks on one ticket: only the first counts
     if (!done.count) return badRequest(res, expired, 'RESET_LINK_INVALID');
     res.clearCookie('token');
     res.json({ ok: true, message: 'اتغيرت كلمة السر ✅ سجل دخول بيها دلوقتي.' });

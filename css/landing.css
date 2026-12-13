@@ -182,6 +182,10 @@ h1 .l2 { background: linear-gradient(95deg, #8b3dff 0%, #c65bff 45%, #ff6ee4 100
 }
 
 /* a page with only the card (reset-password) */
+.inp.code input { text-align: center; font-size: 26px; font-weight: 800; letter-spacing: .28em; padding: 12px 0; text-indent: .28em; }
+.again { text-align: center; margin-top: 12px; }
+.linkbtn { border: 0; background: none; font: inherit; font-size: 13.5px; font-weight: 700; color: #cf8cff; cursor: pointer; }
+.linkbtn:disabled { color: var(--faint); cursor: default; }
 .solo { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .solo .card { width: 400px; max-width: 100%; }
 .solo .card .brand { display: flex; }
