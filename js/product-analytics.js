@@ -56,9 +56,15 @@ async function load() {
   try {
     if (!state.product) {
       $('#productLabel').textContent = 'كل المنتجات'; $('#productThumb').innerHTML = ic('cube', 18); $('#productThumb').style.backgroundImage = '';
-      const d = await api(`/products?${periodQuery()}`);
+      let d = await api(`/products?${periodQuery()}`);
+      const started = Date.now();
+      while (d.pending && mine === turn) { // first calculation: say so instead of leaving empty boxes
+        $('#view').innerHTML = `<div class="panel empty" style="height:260px;font-size:16px">بنحسب أرقام كل المنتجات… أول مرة ممكن تاخد دقيقة أو اتنين، وبعدها بتفتح على طول.<br><span>${Math.round((Date.now() - started) / 1000) + 15} ثانية</span></div>`;
+        await pause(3000);
+        d = await api(`/products?${periodQuery()}`);
+      }
       if (mine !== turn) return;
-      state.overview = d; drawOverview(); drawSync(d.sync);
+      state.overview = d; drawOverview(); drawAge(d); if (d.refreshing) followRefresh(mine);
     } else {
       const d = await api(`/product/${state.product}?${periodQuery()}&basis=${state.basis}&linked=${state.linked ? 1 : 0}`);
       if (mine !== turn) return;
@@ -68,6 +74,22 @@ async function load() {
     if (mine === turn) $('#view').innerHTML = `<div class="panel empty" style="height:260px">${esc(err.message)}<button class="pbtn" id="retry">حاول تاني</button></div>`;
     $('#retry')?.addEventListener('click', load);
   }
+}
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+// the table on screen is the last calculated one while a newer one is being made: swap the rows in when it is ready
+async function followRefresh(mine) {
+  for (let i = 0; i < 60 && mine === turn; i += 1) {
+    await pause(8000);
+    if (mine !== turn) return;
+    let d; try { d = await api(`/products?${periodQuery()}`); } catch { return; }
+    if (mine !== turn || d.pending) return;
+    if (!d.refreshing) { state.overview = d; fillOverview(); drawAge(d); return; }
+  }
+}
+function drawAge(d) {
+  drawSync(d.sync);
+  if (d.refreshing) $('#sync').textContent = `الأرقام المعروضة محسوبة ${when(d.computedAt)} — بنحدّثها دلوقتي… • ${$('#sync').textContent}`;
+  else if (d.refreshFailed) $('#sync').textContent = `مقدرناش نحدّث الأرقام، المعروض محسوب ${when(d.computedAt)} • ${$('#sync').textContent}`;
 }
 const when = (iso) => (iso ? new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : 'لسه مفيش');
 function drawSync(s) {
@@ -346,7 +368,7 @@ document.addEventListener('click', async (e) => {
     $('#rangeMenu').hidden = true;
     $('#productMenu').hidden = !$('#productMenu').hidden;
     if (!$('#productMenu').hidden) {
-      if (!state.overview) { $('#productList').innerHTML = '<li>بحمّل المنتجات…</li>'; try { state.overview = await api(`/products?${periodQuery()}`); } catch (err) { $('#productList').innerHTML = `<li>${esc(err.message)}</li>`; return; } }
+      if (!state.overview) { $('#productList').innerHTML = '<li>بحمّل المنتجات…</li>'; try { const d = await api(`/products?${periodQuery()}`); if (d.pending) { $('#productList').innerHTML = '<li>بنحسب الأرقام… افتح القائمة تاني بعد دقيقة.</li>'; return; } state.overview = d; } catch (err) { $('#productList').innerHTML = `<li>${esc(err.message)}</li>`; return; } }
       fillProducts(); $('#productSearch').focus();
     }
     return;

@@ -2,6 +2,7 @@
 import { normalizeShipmentStatus as norm, outcomeOf, funnelOf, reasonsOf, profitOf, diagnose, sumAds, adMetrics, NO_REASON } from '../services/amb/productAnalyticsMath.js';
 import { guessMapping, toRecords } from '../services/amb/productAnalyticsSheet.js';
 import { dbStore } from '../services/amb/productAnalyticsStore.js';
+import { createShelf } from '../services/amb/productAnalyticsShelf.js';
 import { checkRequest } from '../services/access/access.js';
 import { accessLevel } from '../../../js/nav-config.js';
 
@@ -101,6 +102,34 @@ for (const k of ['dashboard.profit', 'dashboard.orders', 'dashboard.total', 'das
 is('view only cannot save', checkRequest(staff({ productanalytics: 'view' }), 'POST', '/api/product-analytics/costs/1')?.code, 'VIEW_ONLY');
 is('the owner is never restricted', checkRequest({ is_owner: true, ...staff({ 'dashboard.profit': 'hidden' }) }, 'GET', '/api/product-analytics/products'), null);
 is('the sidebar follows the same rule', [accessLevel('productanalytics', staff({ 'dashboard.total': 'hidden' })), accessLevel('productanalytics', staff({}))], ['hidden', 'full']);
+
+// the kept answer: never an unanswered request, never a blank after the first calculation
+const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+const shelf = createShelf({ waitMs: 20, retryMs: 60_000 });
+let builds = 0, kept = null;
+const g1 = gate();
+const opts = (g) => ({ build: async () => { builds += 1; await g.p; return { n: builds }; }, save: async (a) => { kept = a; }, load: async () => null });
+is('a slow first calculation says so', (await shelf.get('k', opts(g1))).pending, true);
+is('asking again does not start a second one', [(await shelf.get('k', opts(g1))).pending, builds], [true, 1]);
+g1.open(); await new Promise((r) => setTimeout(r, 30));
+const ready = await shelf.get('k', opts(g1));
+is('then the answer, saved', [ready.n, ready.refreshing, kept.data.n, builds], [1, false, 1, 1]);
+shelf.markStale();
+const g2 = gate();
+const old = await shelf.get('k', opts(g2));
+is('after a change the old answer shows while recalculating', [old.n, old.refreshing], [1, true]);
+g2.open(); await new Promise((r) => setTimeout(r, 30));
+is('and then the new one', (await shelf.get('k', opts(g2))).n, 2);
+const restarted = createShelf({ waitMs: 20 });
+const g3 = gate();
+const fromDisk = await restarted.get('k', { build: async () => { await g3.p; return { n: 9 }; }, load: async () => ({ data: { n: 7 }, at: Date.now() - 3_600_000 }) });
+is('after a restart the saved answer shows at once', [fromDisk.n, fromDisk.refreshing], [7, true]);
+g3.open(); await new Promise((r) => setTimeout(r, 30));
+restarted.markStale();
+await restarted.get('k', { build: async () => { throw new Error('db down'); } }); await new Promise((r) => setTimeout(r, 30));
+const afterFail = await restarted.get('k', { build: async () => ({ n: 100 }) });
+is('a failed recalculation keeps the last answer and backs off', [afterFail.n, afterFail.refreshFailed, afterFail.refreshing], [9, true, false]);
+is('with nothing to show a failure is reported', await createShelf({ waitMs: 50 }).get('x', { build: async () => { throw new Error('boom'); } }).catch((e) => e.message), 'boom');
 
 console.log(`productAnalyticsTest: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

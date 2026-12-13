@@ -63,15 +63,15 @@ export async function loadDirectory({ force = false } = {}) {
       SELECT c.acct, (SELECT s.campaign_id FROM "meta_performance_snapshots" s WHERE s.ad_account_id = c.acct AND s.level = 'campaign' AND s.campaign_id > c.cid ORDER BY s.campaign_id LIMIT 1)
       FROM camps c WHERE c.cid IS NOT NULL
     )
-    SELECT c.cid AS campaign_id, c.acct AS ad_account_id, l.campaign_name
+    SELECT c.cid AS campaign_id, c.acct AS ad_account_id, l.campaign_name, l.date_start, l.campaign_status, l.snapshot_at
     FROM camps c CROSS JOIN LATERAL (
-      SELECT s.campaign_name FROM "meta_performance_snapshots" s
+      SELECT s.campaign_name, s.date_start, s.campaign_status, s.snapshot_at FROM "meta_performance_snapshots" s
       WHERE s.ad_account_id = c.acct AND s.level = 'campaign' AND s.campaign_id = c.cid
       ORDER BY s.date_start DESC, s.snapshot_at DESC LIMIT 1
     ) l
     WHERE c.cid IS NOT NULL
   `, { ttlMs: 10 * 60_000, force });
-  return new Map(rows.map((r) => [r.campaign_id, { id: r.campaign_id, accountId: r.ad_account_id, name: r.campaign_name || r.campaign_id }]));
+  return new Map(rows.map((r) => [r.campaign_id, { id: r.campaign_id, accountId: r.ad_account_id, name: r.campaign_name || r.campaign_id, lastDate: r.date_start, status: r.campaign_status, seenAt: r.snapshot_at }]));
 }
 
 /** The latest synced row of each picked campaign and day — one indexed read for all accounts (never every campaign of every account). */

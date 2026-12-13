@@ -10,6 +10,7 @@ import { getAmbSettings } from './settings.js';
 import { listViewAccounts } from './viewAccounts.js';
 import { cachedMetaFetch } from '../metaAssetCache.js';
 import { TenantMap } from '../../tenancy/tenantCollections.js';
+import { createShelf } from './productAnalyticsShelf.js';
 import { normalizeEgyptianPhone } from '../phoneNormalize.js';
 import { readSheet, guessMapping, toRecords, FIELDS } from './productAnalyticsSheet.js';
 import { outcomeOf, funnelOf, reasonsOf, profitOf, sumAds, adMetrics, actionsOf, diagnose, pctChange, normalizeShipmentStatus, cleanCosts } from './productAnalyticsMath.js';
@@ -111,7 +112,7 @@ export async function mergeProducts(id, { otherId, otherKey, undo }, { store }) 
     if (main.key === other.key) throw fail('دول نفس المنتج بالفعل.');
     await store.saveAlias(other.key, main.key);
   }
-  answers.clear();
+  tables.markStale();
   return { ok: true };
 }
 const costsFor = (product, saved) => ({ ...product.systemCosts, ...cleanCosts(saved?.[product.key] || {}) });
@@ -124,7 +125,7 @@ export async function getCosts(id, { store }) {
 export async function saveCosts(id, input, { store }) {
   const p = findIn(await indexFor(store), id);
   await store.saveCosts(p.key, cleanCosts(input));
-  answers.clear();
+  tables.markStale();
   return getCosts(id, { store });
 }
 
@@ -163,17 +164,8 @@ async function inBatches(items, size, fn) {
   for (let i = 0; i < items.length; i += size) out.push(...await Promise.all(items.slice(i, i + size).map(fn)));
   return out;
 }
-/** Answers are kept for a few minutes: the ad data only changes when a sync runs. Costs / sheet changes clear it. */
-const answers = new TenantMap(); // one bucket per workspace
-const ANSWER_TTL_MS = 3 * 60_000;
-async function remember(key, fn) {
-  const hit = answers.get(key);
-  if (hit && Date.now() - hit.at < ANSWER_TTL_MS) return hit.value;
-  const value = fn();
-  answers.set(key, { at: Date.now(), value });
-  if (answers.size > 60) answers.delete(answers.keys().next().value);
-  try { return await value; } catch (err) { answers.delete(key); throw err; }
-}
+/** The table of all products takes long on a cold database: the last answer is shown at once and recalculated behind it (see the shelf). */
+const tables = createShelf({ buckets: new TenantMap() }); // one bucket per workspace
 /**
  * Latest synced row per campaign and day. The snapshot table holds millions of rows (one per entity per sync), so this PROBES the
  * (ad_account_id, level, campaign_id, date_start, snapshot_at) index once per campaign and day instead of reading every sync and sorting.
@@ -202,7 +194,7 @@ async function loadLatestState(campaigns) {
     CROSS JOIN LATERAL (SELECT campaign_status, campaign_name, campaign_budget, snapshot_at, date_start FROM "meta_performance_snapshots" s
       WHERE s.ad_account_id = c.acct AND s.level = 'campaign' AND s.campaign_id = c.id ORDER BY s.date_start DESC, s.snapshot_at DESC LIMIT 1) l
     LEFT JOIN LATERAL (SELECT campaign_status FROM "meta_performance_snapshots" s
-      WHERE l.campaign_status IS NULL AND s.ad_account_id = c.acct AND s.level = 'campaign' AND s.campaign_id = c.id AND s.campaign_status IS NOT NULL ORDER BY s.date_start DESC, s.snapshot_at DESC LIMIT 1) k ON TRUE`;
+      WHERE l.campaign_status IS NULL AND s.date_start >= ${addDaysISO(todayISO(), -7)} AND s.ad_account_id = c.acct AND s.level = 'campaign' AND s.campaign_id = c.id AND s.campaign_status IS NOT NULL ORDER BY s.date_start DESC, s.snapshot_at DESC LIMIT 1) k ON TRUE`;
   return new Map(rows.map((r) => [r.campaign_id, r]));
 }
 
@@ -337,13 +329,24 @@ export async function getCampaignBreakdown({ campaignId, preset, from, to }) {
 
 // ---------------------------------------------------------------- all products
 export async function getOverview({ preset, from, to, store }) {
-  return remember(`overview|${preset}|${from}|${to}`, () => buildOverview({ preset, from, to, store }));
-}
-async function buildOverview({ preset, from, to, store }) {
   const win = windowOf({ preset, from, to });
-  const ix = await indexFor(store);
-  const [world, saved, shipments] = await Promise.all([campaignWorld(ix.canon), store.getCosts(), store.getShipments()]);
-  const t0 = Date.now();
+  const key = preset === 'custom' ? `custom|${from}|${to}` : preset || 'last30';
+  const kept = preset !== 'custom'; // the fixed periods survive a restart
+  return tables.get(key, {
+    build: () => buildOverview({ preset, from, to, store }),
+    load: kept ? () => store.getView(key) : null,
+    save: kept ? (answer) => store.saveView(key, answer) : null,
+    matches: (data) => data.window.from === win.from && data.window.to === win.to,
+  });
+}
+// time spent in each step, written to the server log (to see which one is slow on the real system)
+const lapsOf = () => { const laps = {}; return { laps, timed: async (name, work) => { const s = Date.now(); try { return await work; } finally { laps[name] = Date.now() - s; } } }; };
+
+async function buildOverview({ preset, from, to, store }) {
+  const started = Date.now(), { laps, timed } = lapsOf();
+  const win = windowOf({ preset, from, to });
+  const ix = await timed('products', indexFor(store));
+  const [world, saved, shipments] = await Promise.all([timed('campaigns', campaignWorld(ix.canon)), store.getCosts(), store.getShipments()]);
   // campaign -> one product: its link wins; an unlinked campaign goes to the product that owns its name family (or its store page)
   const owner = new Map();
   const fams = groupFamilies(world.directory);
@@ -359,14 +362,17 @@ async function buildOverview({ preset, from, to, store }) {
   for (const [cid, l] of world.links) owner.set(cid, l.productKey);
   const dir = new Map(world.directory.map((c) => [c.id, c]));
   const owned = [...owner.keys()].map((id) => dir.get(id)).filter(Boolean);
-  const [orderRows, state] = await Promise.all([loadOrders(null, win.from, win.to), loadLatestState(owned)]);
-  const adRows = await loadAdDays(owned.filter((c) => (state.get(c.id)?.date_start || '') >= win.from), win.from, win.to);
+  // the directory already carries each campaign's last row; the slower status look-up is only for recently synced ones that came without a status
+  const recent = owned.filter((c) => c.seenAt && Date.now() - new Date(c.seenAt).getTime() < 36 * 3600_000);
+  const [orderRows, state] = await Promise.all([timed('orders', loadOrders(null, win.from, win.to)), timed('state', loadLatestState(recent.filter((c) => !c.status)))]);
+  const probed = owned.filter((c) => (c.lastDate || '') >= win.from);
+  const adRows = await timed('adDays', loadAdDays(probed, win.from, win.to));
   const orders = attach(foldOrders(orderRows, ix.keyOfId), shipments);
-  logger.info('[productAnalytics] overview loaded', { campaigns: owned.length, adRows: adRows.length, orderRows: orderRows.length, ms: Date.now() - t0 });
+  logger.info('[productAnalytics] overview loaded', { campaigns: owned.length, probed: probed.length, adRows: adRows.length, orderRows: orderRows.length, ms: Date.now() - started, laps });
   const group = (list, keyFn) => { const m = new Map(); for (const x of list) { const k = keyFn(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
   const ordersBy = group(orders, (o) => o.key), adsBy = group(adRows, (r) => owner.get(r.campaignId));
   const activeBy = new Map();
-  for (const [cid, s] of state) if (s.campaign_status === 'ACTIVE' && Date.now() - new Date(s.snapshot_at).getTime() < 36 * 3600_000) activeBy.set(owner.get(cid), (activeBy.get(owner.get(cid)) || 0) + 1);
+  for (const c of recent) if ((c.status || state.get(c.id)?.campaign_status) === 'ACTIVE') activeBy.set(owner.get(c.id), (activeBy.get(owner.get(c.id)) || 0) + 1);
 
   const rows = [];
   for (const key of new Set([...ordersBy.keys(), ...adsBy.keys()])) {
@@ -421,7 +427,7 @@ export async function importShipments(rows, { store, dryRun = false }) {
     report.matched += 1;
   }
   if (report.delivered >= 20 && report.notDelivered === 0) report.warning = 'الملف ده فيه شحنات متسلمة بس. صدّر كمان المرتجع والملغي من شركة الشحن، وإلا نسبة الاستلام هتطلع أعلى من الحقيقة.';
-  if (report.matched && !dryRun) { await store.addShipmentEvents(events); answers.clear(); }
+  if (report.matched && !dryRun) { await store.addShipmentEvents(events); tables.markStale(); }
   return report;
 }
 /** The uploaded file itself: read it, guess the columns (the owner may correct them), then count (dryRun) or save. */
@@ -436,5 +442,5 @@ export async function importSheet({ fileBase64, name, mapping, dryRun = true }, 
   if (missing.length) return { ...base, missing, report: null };
   return { ...base, missing, report: await importShipments(toRecords(sheet.rows, map), { store, dryRun }), saved: !dryRun };
 }
-export async function clearShipments({ store }) { await store.clearShipments(); answers.clear(); return { cleared: true }; }
+export async function clearShipments({ store }) { await store.clearShipments(); tables.markStale(); return { cleared: true }; }
 export { familyOf };

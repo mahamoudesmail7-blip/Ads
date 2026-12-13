@@ -20,7 +20,7 @@ function aliasChange(aliases, other, main) {
   aliases[other] = target;
 }
 
-const COST = 'pa:cost:', SHIP = 'pa:ship:', ALIASES = 'pa:aliases';
+const COST = 'pa:cost:', SHIP = 'pa:ship:', ALIASES = 'pa:aliases', VIEW = 'pa:view:';
 const parse = (row) => { try { return row ? JSON.parse(row.data) : null; } catch { return null; } };
 export function dbStore(prisma) {
   const put = (id, value) => prisma.settings.upsert({ where: { id }, create: { id, data: JSON.stringify(value) }, update: { data: JSON.stringify(value) } });
@@ -47,14 +47,16 @@ export function dbStore(prisma) {
       }
     },
     clearShipments: () => prisma.settings.deleteMany({ where: { id: { startsWith: SHIP } } }),
+    getView: async (key) => parse(await prisma.settings.findUnique({ where: { id: VIEW + key } })),
+    saveView: (key, answer) => put(VIEW + key, answer),
   };
 }
 
 export function fileStore(file) {
   let chain = Promise.resolve();
   const read = async () => {
-    try { const d = JSON.parse(await fs.readFile(file, 'utf8')); return { costs: d.costs || {}, shipments: d.shipments || {}, aliases: d.aliases || {} }; }
-    catch (err) { if (err.code === 'ENOENT') return { costs: {}, shipments: {}, aliases: {} }; throw err; } // a damaged file must not be silently overwritten
+    try { const d = JSON.parse(await fs.readFile(file, 'utf8')); return { costs: d.costs || {}, shipments: d.shipments || {}, aliases: d.aliases || {}, views: d.views || {} }; }
+    catch (err) { if (err.code === 'ENOENT') return { costs: {}, shipments: {}, aliases: {}, views: {} }; throw err; } // a damaged file must not be silently overwritten
   };
   const write = (change) => (chain = chain.catch(() => {}).then(async () => {
     const data = await read();
@@ -64,6 +66,8 @@ export function fileStore(file) {
     await fs.rename(`${file}.tmp`, file);
   }));
   return {
+    getView: async (key) => (await read()).views[key] || null,
+    saveView: (key, answer) => write((d) => { d.views[key] = answer; }),
     getCosts: async () => (await read()).costs,
     saveCosts: (key, costs) => write((d) => { d.costs[key] = costs; }),
     getShipments: async () => (await read()).shipments,
