@@ -4,7 +4,7 @@ import * as UI from './ui-common.js';
 
 const API = '/api/daily-tasks/products';
 const E = UI.escapeHtml;
-const st = { preset: 'last30', scope: 'all', who: 'ALL', q: '', counts: {}, data: null, timer: null, loading: false };
+const st = { preset: 'last30', scope: 'all', who: 'ALL', q: '', counts: {}, data: null, timer: null, loading: false, sel: new Set() };
 const num = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
 const money = (n) => (n === null || n === undefined ? '—' : `${num(n)} ج`);
 const PERIODS = [['today', 'النهارده'], ['last7', 'آخر 7 أيام'], ['last30', 'آخر 30 يوم']];
@@ -12,7 +12,9 @@ const opts = (list, sel) => list.map(([v, l]) => `<option value="${E(v)}" ${v ==
 
 /** Running = it has a campaign switched on now (or spend, when Meta could not be asked). */
 const running = (r) => (r.activeCampaigns === null ? r.spend > 0 : r.activeCampaigns > 0);
-const scoped = () => st.data.rows.filter((r) => st.scope === 'all' || running(r));
+const scoped = () => st.data.rows.filter((r) => (st.scope === 'out' ? r.out : !r.out && (st.scope === 'all' || running(r))));
+/** The ticked products that are on screen — the bulk buttons act on these only. */
+const ticked = () => listed().filter((r) => st.sel.has(r.key)).map((r) => r.key);
 const listed = () => scoped().filter((r) => (st.who === 'ALL' || (st.who === 'NONE' ? !r.ownerId : r.ownerId === st.who)) && (!st.q || `${r.name} ${r.id}`.toLowerCase().includes(st.q.toLowerCase())));
 
 export function paintProducts(body) {
@@ -38,7 +40,7 @@ async function load(root) {
 const totals = (rows) => { const spend = rows.reduce((s, r) => s + r.spend, 0), orders = rows.reduce((s, r) => s + r.orders, 0); return { spend, orders, cpa: orders && spend ? spend / orders : null }; };
 
 function splitCard(d) {
-  const all = scoped(), free = all.filter((r) => !r.ownerId).length;
+  const all = st.data.rows.filter((r) => !r.out && (st.scope !== 'running' || running(r))), free = all.filter((r) => !r.ownerId).length;
   const have = (id) => all.filter((r) => r.ownerId === id).length;
   const typed = d.members.reduce((s, m) => s + (Number(st.counts[m.id] ?? have(m.id)) || 0), 0);
   return `<div class="dx-card po-split"><header><h3>كل ميديا باير مسؤول عن كام منتج؟</h3><span class="po-hint">${num(all.length)} منتج معروض · ${num(free)} من غير مسؤول</span></header>
@@ -56,23 +58,36 @@ function render(root) {
   const whoOpts = [['ALL', 'كل المسؤولين'], ['NONE', 'من غير مسؤول'], ...d.members.map((m) => [m.id, m.name])];
   const tiles = [['عدد المنتجات', num(rows.length)], ['صرف الإعلانات', money(t.spend)], ['الأوردرات', num(t.orders)], ['CPA', money(t.cpa)]];
   const keepQ = document.activeElement && document.activeElement.id === 'poQ'; const caret = keepQ ? document.activeElement.selectionStart : 0;
+  const outCount = d.rows.filter((r) => r.out).length, on = ticked();
+  const scopes = [['all', 'كل المنتجات اللي عليها حركة'], ['running', 'الشغالة دلوقتي بس'], ...(d.admin ? [['out', `اللي خلصت / برّه التوزيع (${outCount})`]] : [])];
+  const bulk = !d.admin ? '' : `<div class="po-bulk"><span>علّم على المنتجات، وبعدين: <b id="poTicked">${num(on.length)}</b> متعلّم</span>
+      ${st.scope === 'out' ? '<button class="dx-btn primary" data-po="back" data-bulk>رجّعها للتوزيع</button>' : '<button class="dx-btn danger" data-po="out" data-bulk>خلصت، شيلها من التوزيع</button>'}
+      <select data-po-give data-bulk>${opts([['', 'سلّمها لـ…'], ...d.members.map((m) => [m.id, m.name])], '')}</select></div>`;
   root.innerHTML = `${d.admin ? splitCard(d) : ''}
     <div class="po-tiles">${tiles.map(([l, v]) => `<div class="dx-card"><small>${l}</small><b>${v}</b></div>`).join('')}</div>
     <div class="dx-card"><div class="po-tools">
       <input id="poQ" placeholder="ابحث باسم المنتج أو رقمه…" value="${E(st.q)}">
       <select data-po-sel="preset">${opts(PERIODS, st.preset)}</select>
-      <select data-po-sel="scope">${opts([['all', 'كل المنتجات اللي عليها حركة'], ['running', 'الشغالة دلوقتي بس']], st.scope)}</select>
+      <select data-po-sel="scope">${opts(scopes, st.scope)}</select>
       ${d.admin ? `<select data-po-sel="who">${opts(whoOpts, st.who)}</select>` : ''}
-    </div>
-    ${rows.length ? `<div class="po-scroll"><table class="po-table"><thead><tr><th>المنتج</th><th>ID</th><th>صرف</th><th>أوردرات</th><th>CPA</th><th>حملات نشطة</th>${d.admin ? '<th>المسؤول</th>' : ''}</tr></thead><tbody>
-      ${rows.map((r) => `<tr><td class="po-name" title="${E(r.name)}">${E(r.name)}</td><td>${E(String(r.id ?? '—'))}</td><td>${money(r.spend)}</td><td>${num(r.orders)}</td><td>${money(r.cpa)}</td><td>${r.activeCampaigns === null ? '—' : num(r.activeCampaigns)}</td>
+    </div>${bulk}
+    ${rows.length ? `<div class="po-scroll"><table class="po-table"><thead><tr>${d.admin ? `<th><input type="checkbox" data-po-all title="علّم على الكل" ${on.length && on.length === rows.length ? 'checked' : ''}></th>` : ''}<th>المنتج</th><th>ID</th><th>صرف</th><th>أوردرات</th><th>CPA</th><th>حملات نشطة</th>${d.admin ? '<th>المسؤول</th>' : ''}</tr></thead><tbody>
+      ${rows.map((r) => `<tr>${d.admin ? `<td><input type="checkbox" data-po-tick="${E(r.key)}" ${st.sel.has(r.key) ? 'checked' : ''}></td>` : ''}<td class="po-name" title="${E(r.name)}">${E(r.name)}</td><td>${E(String(r.id ?? '—'))}</td><td>${money(r.spend)}</td><td>${num(r.orders)}</td><td>${money(r.cpa)}</td><td>${r.activeCampaigns === null ? '—' : num(r.activeCampaigns)}</td>
         ${d.admin ? `<td><select data-po-owner="${E(r.key)}" class="${r.ownerId ? '' : 'none'}">${opts([['', '— من غير مسؤول —'], ...d.members.map((m) => [m.id, nameOf.get(m.id)])], r.ownerId || '')}</select></td>` : ''}</tr>`).join('')}
     </tbody></table></div>` : `<div class="dtk-empty">${d.admin ? 'مفيش منتجات بالفلتر ده.' : 'لسه مفيش منتجات متسلّمالك.'}</div>`}</div>`;
+  syncBulk(root);
   if (keepQ) { const q = root.querySelector('#poQ'); q.focus(); try { q.setSelectionRange(caret, caret); } catch { /* ignore */ } }
 }
 
+/** Ticking does not redraw the list (the page would jump): only the counter and the buttons follow. */
+function syncBulk(root) {
+  const n = ticked().length, out = root.querySelector('#poTicked');
+  if (out) out.textContent = num(n);
+  root.querySelectorAll('[data-bulk]').forEach((el) => { el.disabled = !n; });
+}
+
 async function save(root, path, body, okMsg) {
-  try { const r = await api.post(`${API}/${path}`, body); UI.toast(okMsg(r)); st.counts = {}; st.data = await api.get(API, { preset: st.preset }); }
+  try { const r = await api.post(`${API}/${path}`, body); UI.toast(okMsg(r)); st.counts = {}; st.sel.clear(); st.data = await api.get(API, { preset: st.preset }); }
   catch (e) { UI.toast(e.message || 'حصلت مشكلة', 'error'); }
   render(root);
 }
@@ -81,6 +96,11 @@ function wire(root) {
   root.addEventListener('click', (e) => {
     const b = e.target.closest('[data-po]'); if (!b) return;
     const d = st.data;
+    if (b.dataset.po === 'out' || b.dataset.po === 'back') {
+      const keys = ticked(), out = b.dataset.po === 'out';
+      if (!keys.length || (out && !confirm(`تشيل ${keys.length} منتج من التوزيع؟\nهيتشالوا من المسؤولين عنهم، وتقدر ترجّعهم في أي وقت.`))) return;
+      return save(root, 'out', { keys, out }, (r) => (out ? `${r.changed} منتج برّه التوزيع` : `${r.changed} منتج رجع`));
+    }
     if (b.dataset.po === 'even') {
       const n = scoped().length, each = Math.floor(n / d.members.length), extra = n % d.members.length;
       st.counts = Object.fromEntries(d.members.map((m, i) => [m.id, each + (i < extra ? 1 : 0)])); return render(root);
@@ -91,6 +111,15 @@ function wire(root) {
     save(root, 'split', { keys, counts }, (r) => `اتوزّع ${r.assigned} منتج${r.left ? ` وفاضل ${r.left} من غير مسؤول` : ''}`);
   });
   root.addEventListener('change', (e) => {
+    const tick = e.target.closest('[data-po-tick]');
+    if (tick) { st.sel[tick.checked ? 'add' : 'delete'](tick.dataset.poTick); return syncBulk(root); }
+    if (e.target.closest('[data-po-all]')) { const all = e.target.checked; for (const r of listed()) st.sel[all ? 'add' : 'delete'](r.key); root.querySelectorAll('[data-po-tick]').forEach((c) => { c.checked = all; }); return syncBulk(root); }
+    const give = e.target.closest('[data-po-give]');
+    if (give) {
+      const keys = ticked(), who = st.data.members.find((m) => m.id === give.value);
+      if (!who || !keys.length || !confirm(`تسلّم ${keys.length} منتج لـ ${who.name}؟`)) { give.value = ''; return; }
+      return save(root, 'owner', { keys, memberId: who.id }, (r) => `${r.changed} منتج مع ${who.name}`);
+    }
     const sel = e.target.closest('[data-po-sel]');
     if (sel) { st[sel.dataset.poSel] = sel.value; if (sel.dataset.poSel === 'preset') { st.data = null; st.counts = {}; return load(root); } if (sel.dataset.poSel === 'scope') st.counts = {}; return render(root); }
     const own = e.target.closest('[data-po-owner]');

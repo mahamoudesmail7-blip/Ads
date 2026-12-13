@@ -262,6 +262,10 @@ body.dx-lock { overflow: hidden; }
 .po-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
 .po-tiles small { color: var(--x-dim); display: block; } .po-tiles b { font-size: 20px; }
 .po-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; } .po-tools input { flex: 1 1 200px; }
+.po-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; } .po-bulk span { margin-inline-end: auto; }
+.po-bulk select { background: transparent; color: inherit; border: 1px solid var(--x-line); border-radius: 10px; padding: 7px 10px; font: inherit; width: auto; margin: 0; } .po-bulk select option { color: #111; }
+.po-bulk [data-bulk]:disabled { opacity: .45; cursor: default; }
+.po-table input[type=checkbox] { width: 17px; height: 17px; margin: 0; cursor: pointer; }
 .po-scroll { overflow-x: auto; }
 .po-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .po-table th, .po-table td { padding: 8px 10px; border-bottom: 1px solid var(--x-line); text-align: start; white-space: nowrap; }

@@ -92,11 +92,12 @@ export async function productsView(user, { preset = 'last30', deps = {} } = {}) 
   const team = cfg.team.filter((m) => m.active !== false);
   const known = new Set(team.map((m) => m.id));
   const owners = canonical(await S.loadOwners(), lk.canon);
-  const ownerOf = (key) => (known.has(owners.get(key)) ? owners.get(key) : null);
-  let rows = overview.rows.map((r) => ({ key: r.key, id: r.id, name: r.name, spend: r.spend, orders: r.orders, cpa: r.cpa, activeCampaigns: r.activeCampaigns, ownerId: ownerOf(r.key) }));
+  const gone = new Set((await S.loadOut()).map(lk.canon)); // taken out of the distribution
+  const ownerOf = (key) => (!gone.has(key) && known.has(owners.get(key)) ? owners.get(key) : null);
+  let rows = overview.rows.map((r) => ({ key: r.key, id: r.id, name: r.name, spend: r.spend, orders: r.orders, cpa: r.cpa, activeCampaigns: r.activeCampaigns, ownerId: ownerOf(r.key), out: gone.has(r.key) }));
   const seen = new Set(rows.map((r) => r.key));
-  // a product with no movement in this period still belongs to its owner
-  for (const key of owners.keys()) if (!seen.has(key) && ownerOf(key) && lk.has(key)) rows.push({ key, id: lk.idOf(key), name: lk.nameOf(key), spend: 0, orders: 0, cpa: null, activeCampaigns: overview.activeKnown ? 0 : null, ownerId: ownerOf(key) });
+  // a product with no movement in this period still belongs to its owner (and a taken-out one must stay reachable to bring back)
+  for (const key of new Set([...owners.keys(), ...gone])) if (!seen.has(key) && (ownerOf(key) || gone.has(key)) && lk.has(key)) rows.push({ key, id: lk.idOf(key), name: lk.nameOf(key), spend: 0, orders: 0, cpa: null, activeCampaigns: overview.activeKnown ? 0 : null, ownerId: ownerOf(key), out: gone.has(key) });
   if (!admin) rows = rows.filter((r) => r.ownerId === me.id);
   const view = (m) => ({ id: m.id, name: m.name, linked: !!m.userId });
   return { ...head, me: me?.id || null, window: overview.window, activeKnown: !!overview.activeKnown, members: (admin ? team : [me]).map(view), rows };
@@ -122,6 +123,15 @@ export async function setOwner({ keys, memberId }, { deps = {} } = {}) {
     if (memberId) for (const k of list) owners[k] = memberId;
     return owners;
   });
+  if (memberId) await S.updateOut((out) => out.filter((k) => !list.includes(lk.canon(k)))); // handing it to someone brings it back
+  return { ok: true, changed: list.length };
+}
+
+/** «خلصت»: the product leaves the distribution (and its owner) until the manager brings it back. */
+export async function setOut({ keys, out }, { deps = {} } = {}) {
+  const { lk, list } = await knownKeys(keys, deps);
+  await S.updateOut((cur) => { const rest = cur.filter((k) => !list.includes(lk.canon(k))); return out ? [...rest, ...list] : rest; });
+  if (out) await S.updateOwners((owners) => { for (const old of Object.keys(owners)) if (list.includes(lk.canon(old))) delete owners[old]; return owners; });
   return { ok: true, changed: list.length };
 }
 
@@ -134,7 +144,9 @@ export async function splitProducts({ keys, counts }, { deps = {} } = {}) {
     await checkMember(id); want[id] = num;
   }
   if (!Object.keys(want).length) throw bad('اكتب عدد المنتجات لكل ميديا باير.');
-  const { lk, list } = await knownKeys(keys, deps);
+  const { lk, list: asked } = await knownKeys(keys, deps);
+  const gone = new Set((await S.loadOut()).map(lk.canon));
+  const list = asked.filter((k) => !gone.has(k));
   let result = {};
   await S.updateOwners((owners) => {
     const now = Object.fromEntries(canonical(owners, lk.canon));

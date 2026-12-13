@@ -41,6 +41,11 @@ const OWNERS = 'dtk:owners';
 export async function loadOwners() { const row = await prisma.settings.findUnique({ where: { id: OWNERS } }); const v = parse(row?.data); return v && typeof v === 'object' ? v : {}; }
 export const updateOwners = (fn) => withLock(OWNERS, async () => { const next = fn(await loadOwners()); const data = JSON.stringify(next); await prisma.settings.upsert({ where: { id: OWNERS }, create: { id: OWNERS, data }, update: { data } }); return next; });
 
+// Products the manager took out of the distribution (sold out…): `dtk:out` = [productKey]
+const OUT = 'dtk:out';
+export async function loadOut() { const row = await prisma.settings.findUnique({ where: { id: OUT } }); const v = parse(row?.data); return Array.isArray(v) ? v : []; }
+export const updateOut = (fn) => withLock(OUT, async () => { const next = fn(await loadOut()); const data = JSON.stringify(next); await prisma.settings.upsert({ where: { id: OUT }, create: { id: OUT, data }, update: { data } }); return next; });
+
 // Proof images: one settings row per task (`dtk:proof:<taskId>` = [{ name, type, data(base64) }]) so the day row never grows by megabytes.
 const PROOF = 'dtk:proof:';
 export async function saveProofFiles(taskId, files) { const data = JSON.stringify(files); await prisma.settings.upsert({ where: { id: PROOF + taskId }, create: { id: PROOF + taskId, data }, update: { data } }); }

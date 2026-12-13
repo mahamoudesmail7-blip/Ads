@@ -455,6 +455,15 @@ console.log('\n9. product ownership — one buyer answers for a product; its tas
   ok('an account that is no media buyer sees no product at all', stranger.rows.length === 0 && stranger.linked === false);
   ok('a made-up member or product is refused', (await rejects(() => O.setOwner({ keys: ['k1'], memberId: 'nobody' }, { deps })))?.status === 404 && (await rejects(() => O.setOwner({ keys: ['zzz'], memberId: a.id }, { deps })))?.status === 400);
   ok('a count must be a whole number', (await rejects(() => O.splitProducts({ keys: ['k1'], counts: { [a.id]: 1.5 } }, { deps })))?.status === 400);
+  await O.setOut({ keys: ['k1'], out: true }, { deps });
+  const gone = await O.productsView({ id: 501, role: 'ADMIN' }, { deps });
+  ok('a sold-out product leaves its owner', gone.rows.every((r) => r.key !== 'k1') && !JSON.parse(mem.get('dtk:owners')).k1);
+  const sp = await O.splitProducts({ keys: ['k1', 'k2'], counts: { [a.id]: 5 } }, { deps });
+  ok('…and is never handed out again by a split', sp.assigned === 1 && !JSON.parse(mem.get('dtk:owners')).k1, JSON.stringify(sp));
+  await O.setOut({ keys: ['k1'], out: false }, { deps });
+  ok('…until it is brought back', JSON.parse(mem.get('dtk:out')).length === 0);
+  await O.setOut({ keys: ['k1'], out: true }, { deps }); await O.setOwner({ keys: ['k1'], memberId: a.id }, { deps });
+  ok('handing a taken-out product to someone brings it back too', JSON.parse(mem.get('dtk:out')).length === 0 && JSON.parse(mem.get('dtk:owners')).k1 === a.id);
   await E.removeMember(b.id, { name: 'admin' });
   ok('removing a buyer frees their products', !Object.values(JSON.parse(mem.get('dtk:owners'))).includes(b.id));
 }

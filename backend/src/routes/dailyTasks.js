@@ -31,6 +31,7 @@ router.get('/day', asyncRoute(async (req, res) => {
 // product ownership: everyone reads (a buyer gets only their own products); only the owner account changes it, and today's not-started tasks follow
 router.get('/products', asyncRoute(async (req, res) => res.json(await O.productsView(req.user, { preset: String(req.query.preset || '') }))));
 router.post('/products/owner', mgr, asyncRoute(async (req, res) => { const out = await O.setOwner(req.body || {}); O.applySoon(cairoDate(), req.user); res.json(out); }));
+router.post('/products/out', mgr, asyncRoute(async (req, res) => { const out = await O.setOut(req.body || {}); O.applySoon(cairoDate(), req.user); res.json(out); }));
 router.post('/products/split', mgr, asyncRoute(async (req, res) => { const out = await O.splitProducts(req.body || {}); O.applySoon(cairoDate(), req.user); res.json(out); }));
 
 router.post('/generate', mgr, asyncRoute(async (req, res) => { const date = dateOf(req); await E.generateDay(date, { actor: req.user }); res.json(await E.getDayView(date, req.user)); }));
