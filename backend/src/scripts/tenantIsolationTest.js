@@ -98,7 +98,10 @@ try {
   const ownerLogin = await call(OWN, 'POST', '/api/auth/login', { email: OWNER_EMAIL, password: OWNER_PW });
   ok('the platform owner logs in exactly as before (token carries workspace 1)', ownerLogin.status === 200 && ownerLogin.body.workspace?.isOwnerWorkspace === true && ownerLogin.body.workspace?.platformAdmin === true, ownerLogin.text);
   { const legacy = jwt.sign({ id: 1, email: OWNER_EMAIL, name: 'x', role: 'ADMIN' }, process.env.JWT_SECRET, { expiresIn: '1h' }); // a token issued BEFORE multi-tenancy (no ws claim)
-    const r = await call({ cookie: `token=${legacy}` }, 'GET', '/api/auth/me'); ok('an old session (no ws claim) keeps working and means the owner workspace', r.status === 200 && r.body.workspace?.id === 1, r.text); }
+    const r = await call({ cookie: `token=${legacy}` }, 'GET', '/api/auth/me'); ok('a session from before the password stamp ends once', r.status === 401 && r.body.error === 'SESSION_ENDED', r.text);
+    const { passwordStamp } = await imp('../middleware/auth.js'); const me = await basePrisma.user.findUnique({ where: { id: 1 } });
+    const noWs = jwt.sign({ id: 1, email: OWNER_EMAIL, name: 'x', role: 'ADMIN', pv: passwordStamp(me) }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const r2 = await call({ cookie: `token=${noWs}` }, 'GET', '/api/auth/me'); ok('a session with no ws claim means the owner workspace', r2.status === 200 && r2.body.workspace?.id === 1, r2.text); }
 
   console.log('\n1. Sign-up creates an EMPTY, separate workspace per company');
   { const a = await signup(A, reg({ name: 'Owner A', email: 'a@iso.test', company: 'Company A' }));
@@ -509,6 +512,35 @@ try {
     ok('no route file outside the public allow-list lacks requireAuth', open.length === 0, open.join()); }
   { const srv = fs.readFileSync(join(__dirname, '../server.js'), 'utf8'); const sched = fs.readdirSync(join(__dirname, '../services'), { recursive: true }).filter((f) => /[sS]cheduler\.js$/.test(String(f)));
     ok('background schedulers are NOT workspace-aware yet and so run ONLY for the platform owner workspace (no tenant data is ever touched by them)', sched.every((f) => !/runInWorkspace/.test(fs.readFileSync(join(__dirname, '../services', String(f)), 'utf8'))) && /startDailyTasksScheduler\(\)/.test(srv)); }
+  console.log('\nPasswords stay inside their own company');
+  {
+    process.env.MAIL_PROVIDER = 'outbox'; process.env.SIGNUP_EMAIL_VERIFICATION = '0';
+    await basePrisma.$executeRawUnsafe('DELETE FROM platform.rate_events').catch(() => {});
+    const P1 = jar(), Q1 = jar();
+    await call(P1, 'POST', '/api/auth/register', reg({ name: 'Pia', email: 'pia@iso.test', company: 'Pia Co' }));
+    await call(Q1, 'POST', '/api/auth/register', reg({ name: 'Quin', email: 'quin@iso.test', company: 'Quin Co' }));
+    const wsOf = async (who) => (await call(who, 'GET', '/api/auth/me')).body.workspace?.id;
+    const pWs = await wsOf(P1), qWs = await wsOf(Q1);
+    ok('two new companies, two different workspaces (their first user has the same number in each)', pWs > 1 && qWs > 1 && pWs !== qWs, pWs + '/' + qWs);
+    const next = 'Changed-12345';
+    const ch = await call(P1, 'POST', '/api/auth/change-password', { current_password: PW, password: next, confirmPassword: next });
+    ok('changing the password keeps the user in THEIR OWN company', ch.status === 200 && (await wsOf(P1)) === pWs, ch.text);
+    const before = (await PLAT.outboxList(null, 1))[0]?.id || 0;
+    await call(null, 'POST', '/api/auth/forgot-password', { email: 'quin@iso.test' });
+    let mail; for (let i = 0; i < 60 && !mail; i++) { await new Promise((r) => setTimeout(r, 100)); const m = (await PLAT.outboxList('quin@iso.test', 1))[0]; if (m && m.id > before) mail = m; }
+    const code = /(?<![0-9])[0-9]{6}(?![0-9])/.exec(mail?.body || '')?.[0];
+    ok('a customer gets a reset code for the account in their own company', !!code);
+    const cross = await call(null, 'POST', '/api/auth/verify-code', { email: 'pia@iso.test', code });
+    ok("one company's code is useless for another company's user with the same number", cross.status === 400, cross.text);
+    const v = await call(null, 'POST', '/api/auth/verify-code', { email: 'quin@iso.test', code });
+    const reset = await call(null, 'POST', '/api/auth/reset-password', { token: v.body?.token, password: next, confirmPassword: next });
+    ok('the reset changes the right account', v.status === 200 && reset.status === 200, v.text + reset.text);
+    const L = jar(); const li = await call(L, 'POST', '/api/auth/login', { email: 'quin@iso.test', password: next });
+    ok('and the new password signs into that company', li.status === 200 && (await wsOf(L)) === qWs, li.text);
+    const ownerStill = await call(jar(), 'POST', '/api/auth/login', { email: OWNER_EMAIL, password: OWNER_PW });
+    ok("the platform owner's password was never touched", ownerStill.status === 200, ownerStill.text);
+  }
+
 } finally {
   server.close();
   for (const s of createdSchemas) { await CL.disconnectTenant(s).catch(() => {}); await PROV.dropWorkspaceSchema(s).catch(() => {}); }

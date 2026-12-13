@@ -35,6 +35,7 @@ button { font-family: inherit; cursor: pointer; }
 .sh-brand-text b { font-size: 15.5px; font-weight: 800; color: #fff; letter-spacing: -.1px; }
 .sh-brand-text small { font-size: 10.5px; color: var(--sh-faint-on-navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-iconbtn { width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--sh-line); background: var(--sh-surface); color: var(--sh-dim); display: inline-flex; align-items: center; justify-content: center; transition: background .15s, color .15s, border-color .15s, transform .15s; flex: 0 0 auto; }
+#shAccess[hidden] { display: none; } /* the owner-only pencil: .sh-iconbtn's display would otherwise override the hidden attribute */
 .sh-iconbtn svg { width: 18px; height: 18px; }
 .sh-iconbtn:hover { color: var(--sh-accent); border-color: color-mix(in srgb, var(--sh-accent) 45%, var(--sh-line)); }
 .sh-iconbtn:active { transform: scale(.94); }
@@ -162,3 +163,17 @@ button { font-family: inherit; cursor: pointer; }
 .sh-setup[hidden] { display: none; }
 .sh-setup-go { flex: 0 0 auto; background: #fff; color: #4a12b8; border-radius: 10px; padding: 7px 18px; font-weight: 800; text-decoration: none; }
 .sh-setup-go:hover { filter: brightness(.95); }
+
+/* windows and messages the shell itself opens (sign-out question, change password): the shell does not load style.css */
+.confirm-modal-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(8, 12, 28, .55); }
+.confirm-modal-card { width: 390px; max-width: 100%; max-height: 100%; overflow: auto; background: var(--sh-surface); color: var(--sh-ink); border: 1px solid var(--sh-line); border-radius: 18px; padding: 22px; box-shadow: 0 24px 60px rgba(8, 12, 28, .35); }
+.confirm-modal-card .section-title { font-size: 17px; font-weight: 800; margin: 0 0 8px; }
+.confirm-modal-card p { color: var(--sh-dim); font-size: 13px; }
+.confirm-modal-card label { display: block; font-size: 12.5px; color: var(--sh-dim); margin-bottom: 4px; }
+.confirm-modal-card input { width: 100%; box-sizing: border-box; direction: ltr; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--sh-line); background: var(--sh-bg); color: var(--sh-ink); font: inherit; }
+.confirm-modal-card .toolbar { display: flex; gap: 8px; justify-content: flex-end; }
+.confirm-modal-card .btn { border: 0; border-radius: 10px; padding: 9px 22px; font: inherit; font-weight: 700; cursor: pointer; background: var(--sh-grad); color: #fff; }
+.confirm-modal-card .btn.secondary { background: transparent; color: var(--sh-dim); border: 1px solid var(--sh-line); }
+.confirm-modal-card .btn.danger { background: #e5484d; }
+.confirm-modal-card .btn:disabled { opacity: .6; cursor: default; }
+.toast { position: fixed; z-index: 1100; bottom: 22px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 11px 20px; border-radius: 12px; background: #111a37; color: #fff; font-size: 13.5px; box-shadow: 0 12px 30px rgba(8, 12, 28, .35); }

@@ -40,6 +40,7 @@ import taskRoutes from './routes/tasks.js';
 import inventoryRoutes from './routes/inventory.js';
 import adminRoutes from './routes/admin.js';
 import usersRoutes from './routes/users.js';
+import accessRoutes from './routes/access.js';
 import webhookRoutes from './routes/webhooks.js';
 import inventoryWebhookRoutes from './routes/inventoryWebhook.js';
 import easyOrdersRoutes from './routes/easyorders.js';
@@ -131,6 +132,7 @@ app.use('/api/assignments', assignmentRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/users', usersRoutes);
+app.use('/api/access', accessRoutes); // «صلاحيات التابات» (owner only)
 app.use('/api/admin', adminRoutes);
 if (multiTenantEnabled()) app.use('/api/webhooks/w/:token', workspaceWebhookRoutes); // each customer's own webhook address (token selects the workspace) — must come BEFORE the owner's bare routes
 app.use('/api/webhooks', webhookRoutes); // public — authenticated via the `secret` header EasyOrders sends, not a user session

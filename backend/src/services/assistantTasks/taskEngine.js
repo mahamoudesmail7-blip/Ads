@@ -229,8 +229,16 @@ export async function resolveTaskStatus({ taskId }) {
     }
   }
 
+  // a chat scale order («نفّذلي اسكيل») runs in the bulk sequencer: follow it and close the task with what really happened
+  let orderProgress = null;
+  if (task.kind === 'SCALE_ORDER') {
+    const { refreshScaleOrder } = await import('./scaleOrder.js');
+    const r = await refreshScaleOrder(task);
+    task = { ...task, ...r.task }; orderProgress = r.orderProgress;
+  }
+
   const timeline = await buildTaskTimeline(task).catch(() => []);
-  return { ok: true, task: serializeTask(task, { launchProgress, timeline, createdByName: task.user?.name || null, approvedByName: task.approved_by?.name || null }) };
+  return { ok: true, task: serializeTask(task, { orderProgress, launchProgress, timeline, createdByName: task.user?.name || null, approvedByName: task.approved_by?.name || null }) };
 }
 
 export async function listRecentTasksForUser({ userId, limit = 5 }) {
@@ -322,6 +330,7 @@ export async function approveTask({ taskId, userId, approvalHash }) {
   if (['LAUNCH_CAMPAIGN', 'SCALE_CAMPAIGN', 'TEST_CAMPAIGN'].includes(task.kind)) return approveLaunchCampaignTask({ task, userId, approvalHash });
   if (task.kind === 'PRICE_TEST') return approvePriceTestTask({ task, userId, approvalHash });
   if (task.kind === 'SCALE_WINNER') return approveScaleWinnerTask({ task, userId, approvalHash });
+  if (task.kind === 'SCALE_ORDER') return (await import('./scaleOrder.js')).approveScaleOrder({ task, userId, approvalHash });
 
   const { approveAndExecute } = await import('../amb/executor.js');
 

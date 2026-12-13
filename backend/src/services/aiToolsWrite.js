@@ -44,6 +44,7 @@ export const WRITE_TOOL_META = {
   prepare_test: { tier: 'PREPARE', requiresApproval: true, writesToMeta: false },
   prepare_price_test: { tier: 'PREPARE', requiresApproval: true, writesToMeta: false },
   prepare_scale_winner: { tier: 'PREPARE', requiresApproval: true, writesToMeta: true },
+  prepare_scale_order: { tier: 'PREPARE', requiresApproval: true, writesToMeta: true },
   get_scale_winners: { tier: 'READ', requiresApproval: false, writesToMeta: false },
   generate_campaign_copy: { tier: 'READ', requiresApproval: false, writesToMeta: false },
   get_my_recent_tasks: { tier: 'READ', requiresApproval: false, writesToMeta: false },
@@ -822,6 +823,16 @@ export async function prepare_scale_winner({ sourceCampaignId, campaignName, pro
   }
 }
 
+/** «نفّذلي اسكيل» — N copies of the product's winner in one plan; see services/assistantTasks/scaleOrder.js. */
+export async function prepare_scale_order(input = {}) {
+  try {
+    const { prepareScaleOrder } = await import('./assistantTasks/scaleOrder.js');
+    return await prepareScaleOrder(input);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 /** [قراءة فقط] الحملات الحقيقية الجاهزة للاسكيل الآن — نفس البيانات بالظبط اللي شاشة "🚀 جاهزة للاسكيل" بتعرضها. */
 export async function get_scale_winners({ window } = {}) {
   try {
@@ -1122,6 +1133,24 @@ export const WRITE_TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'prepare_scale_order',
+    description: 'الأداة الأساسية لأي أمر «اعمل اسكيل / كبّر / دبلكيت» لمنتج أو حملة. بتختار الحملة الرابحة بنفسها من كل الحسابات وتجهّز خطة بزرار «نفّذ». ابعت اللي المستخدم قاله بس: لو ماقالش عدد الاسكيلات ماتبعتش copies (الأداة هترجع السؤال)، ولو ماقالش الميعاد ماتبعتش startMode/startTime. ماتخمنش أي رقم.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        product: { type: 'string', description: 'اسم المنتج أو الحملة زي ما المستخدم كتبه' },
+        copies: { type: 'array', description: 'بس لما المستخدم يحدد العدد صراحة. «2 واحد CBO وواحد ABO كل واحد 300» = [{budgetMode:"CBO",budgetEgp:300,count:1},{budgetMode:"ABO",budgetEgp:300,count:1}]', items: { type: 'object', properties: { budgetMode: { type: 'string', enum: ['CBO', 'ABO'] }, budgetEgp: { type: 'number', description: 'الميزانية اليومية بالجنيه (في ABO: لكل مجموعة)' }, count: { type: 'number' }, adSetsCount: { type: 'number', description: 'ABO فقط: عدد المجموعات لو المستخدم طلب أكتر من واحدة' } } } },
+        budgetMode: { type: 'string', enum: ['CBO', 'ABO'], description: 'لو قال النوع قبل ما يحدد العدد' },
+        budgetEgp: { type: 'number', description: 'لو قال الميزانية قبل ما يحدد العدد' },
+        startMode: { type: 'string', enum: ['RUN_NOW', 'SCHEDULE'] },
+        startTime: { type: 'string', description: 'HH:MM بتوقيت القاهرة. «12 بليل» = "00:00"' },
+        startDate: { type: 'string', description: 'YYYY-MM-DD بس لو المستخدم حدد يوم بعينه' },
+        accountName: { type: 'string', description: 'بس لو المستخدم حدد حساب إعلاني بالاسم' },
+      },
+      required: ['product'],
+    },
+  },
+  {
     name: 'get_scale_winners',
     description: '[🚀 قراءة فقط] القائمة الحقيقية والحية للحملات الجاهزة للاسكيل الآن — بالظبط نفس البيانات اللي شاشة "🚀 جاهزة للاسكيل" في الرئيسية بتعرضها (طلب ≥ 1 و CPA ≤ الحد المسموح). استخدمها إجباريًا لما المستخدم يقول "عايز اعمل اسكيل" من غير ما يحدد حملة بعينها — اعرض القائمة بالاسم الحقيقي، ممنوع تخترع أو تفترض حملة.',
     input_schema: {
@@ -1200,4 +1229,4 @@ export const WRITE_TOOL_DEFINITIONS = [
   },
 ];
 
-export const WRITE_TOOL_IMPLS = { prepare_bump, prepare_pause, prepare_resume, prepare_campaign, prepare_scale, prepare_test, prepare_price_test, prepare_scale_winner, get_scale_winners, generate_campaign_copy, get_my_recent_tasks, get_task_progress, retry_task, cancel_task };
+export const WRITE_TOOL_IMPLS = { prepare_bump, prepare_pause, prepare_resume, prepare_campaign, prepare_scale, prepare_test, prepare_price_test, prepare_scale_winner, prepare_scale_order, get_scale_winners, generate_campaign_copy, get_my_recent_tasks, get_task_progress, retry_task, cancel_task };

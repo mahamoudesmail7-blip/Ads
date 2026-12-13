@@ -1,28 +1,44 @@
-// Platform mailer (verification e-mails). The provider and its key are SERVER configuration the platform owner enters himself — never anything a customer sends.
-//   MAIL_PROVIDER=resend   MAIL_API_KEY=…   MAIL_FROM="AI Media Buyer <no-reply@yourdomain>"     → https://resend.com HTTP API
-//   MAIL_PROVIDER=outbox                                                                         → messages are stored in platform.outbox (local development / tests ONLY)
-//   (unset in production)                                                                        → sending is impossible, so sign-up is closed with a clear message
-// No provider is ever called with a customer's data other than the address + the one-time link being delivered to that very address.
+// System e-mail (the password-reset link). The provider and its key are SERVER settings the owner puts in the host's variables:
+//   MAIL_PROVIDER=brevo   MAIL_API_KEY=…   MAIL_FROM="AI Media Buyer <you@gmail.com>"       → https://brevo.com (one verified sender address is enough, no domain needed)
+//   MAIL_PROVIDER=resend  MAIL_API_KEY=…   MAIL_FROM="AI Media Buyer <no-reply@yourdomain>" → https://resend.com (needs a verified domain)
+//   MAIL_PROVIDER=outbox                                                                    → kept in memory (development / tests ONLY)
+// Both providers are called over HTTPS (hosts such as Railway block the SMTP ports). The key is never logged or returned.
 import { logger } from '../logger.js';
-import { outboxAdd } from '../tenancy/platform.js';
+import { multiTenantEnabled } from '../tenancy/context.js';
 
-export const mailProvider = () => {
-  const p = String(process.env.MAIL_PROVIDER || '').trim().toLowerCase();
-  if (p) return p;
-  return process.env.NODE_ENV === 'production' ? 'none' : 'outbox';
-};
-export const mailerConfigured = () => ['resend', 'outbox'].includes(mailProvider()) && (mailProvider() !== 'resend' || (!!String(process.env.MAIL_API_KEY || '').trim() && !!String(process.env.MAIL_FROM || '').trim())); // Resend needs BOTH the key and an explicit sender — no silent fallback to the sandbox sender
+export const outbox = []; // development / tests only
 
-export async function sendMail({ to, subject, text, fetchImpl = fetch }) {
+const env = (name) => String(process.env[name] || '').trim();
+export const mailProvider = () => env('MAIL_PROVIDER').toLowerCase() || (process.env.NODE_ENV === 'production' ? 'none' : 'outbox');
+export function mailerConfigured() {
+  const p = mailProvider();
+  if (p === 'outbox') return process.env.NODE_ENV !== 'production';
+  return (p === 'brevo' || p === 'resend') && !!env('MAIL_API_KEY') && !!env('MAIL_FROM');
+}
+
+/** «Name <a@b.com>» or «a@b.com» → { name, email }. Pure. */
+export function parseSender(from) {
+  const m = /^\s*(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$/.exec(String(from || ''));
+  if (m) return { name: m[1].replace(/^"|"$/g, '') || 'AI Media Buyer', email: m[2] };
+  return { name: 'AI Media Buyer', email: String(from || '').trim() };
+}
+
+export async function sendMail({ to, subject, text, html, fetchImpl = fetch }) {
   const provider = mailProvider();
-  if (provider === 'outbox') { await outboxAdd(to, subject, text); return { provider, delivered: true }; }
-  if (provider === 'resend') {
-    const key = String(process.env.MAIL_API_KEY || '').trim(); if (!key) throw Object.assign(new Error('MAIL_API_KEY missing'), { code: 'MAIL_NOT_CONFIGURED' });
-    const res = await fetchImpl('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: process.env.MAIL_FROM || 'AI Media Buyer <onboarding@resend.dev>', to: [to], subject, text }), signal: AbortSignal.timeout(15000) });
-    if (!res.ok) { logger.error('MAIL_SEND_FAILED', { status: res.status }); throw Object.assign(new Error(`mail provider error ${res.status}`), { code: 'MAIL_SEND_FAILED' }); }
+  if (!mailerConfigured()) throw Object.assign(new Error('no mail provider configured'), { code: 'MAIL_NOT_CONFIGURED' });
+  if (provider === 'outbox') {
+    outbox.push({ to, subject, text, html }); if (outbox.length > 50) outbox.shift();
+    if (multiTenantEnabled()) await (await import('../tenancy/platform.js')).outboxAdd(to, subject, text); // the platform keeps local test mails in the database too
     return { provider, delivered: true };
   }
-  throw Object.assign(new Error('no mail provider configured'), { code: 'MAIL_NOT_CONFIGURED' });
+  const key = env('MAIL_API_KEY');
+  const request = provider === 'brevo'
+    ? ['https://api.brevo.com/v3/smtp/email', { 'api-key': key }, { sender: parseSender(env('MAIL_FROM')), to: [{ email: to }], subject, textContent: text, htmlContent: html }]
+    : ['https://api.resend.com/emails', { Authorization: `Bearer ${key}` }, { from: env('MAIL_FROM'), to: [to], subject, text, html }];
+  const [url, auth, body] = request;
+  const res = await fetchImpl(url, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) { logger.error('MAIL_SEND_FAILED', { provider, status: res.status }); throw Object.assign(new Error(`mail provider error ${res.status}`), { code: 'MAIL_SEND_FAILED' }); }
+  return { provider, delivered: true };
 }
 
 const fromAddress = () => String(process.env.MAIL_FROM || '').trim();
@@ -36,7 +52,11 @@ export async function mailStatus({ fetchImpl = fetch } = {}) {
   const provider = mailProvider(); const from = fromAddress(); const domain = fromDomain(from); const problems = [];
   const out = { provider, configured: false, from: from || null, fromDomain: domain || null, domains: [], fromDomainVerified: null, problems };
   if (provider === 'outbox') { problems.push(process.env.NODE_ENV === 'production' ? 'MAIL_PROVIDER=outbox stores mails in the database instead of sending them — never use it in production (set MAIL_PROVIDER=resend + MAIL_API_KEY + MAIL_FROM)' : 'development outbox: mails are stored in platform.outbox, nothing is sent'); out.configured = process.env.NODE_ENV !== 'production'; return out; }
-  if (provider !== 'resend') { problems.push('no mail provider: set MAIL_PROVIDER=resend + MAIL_API_KEY + MAIL_FROM'); return out; }
+  if (provider === 'brevo') { // one verified sender address is enough; nothing more can be checked without sending
+    if (!env('MAIL_API_KEY')) problems.push('MAIL_API_KEY is missing'); if (!from) problems.push('MAIL_FROM is missing');
+    out.configured = !problems.length; return out;
+  }
+  if (provider !== 'resend') { problems.push('no mail provider: set MAIL_PROVIDER=resend (or brevo) + MAIL_API_KEY + MAIL_FROM'); return out; }
   const key = String(process.env.MAIL_API_KEY || '').trim();
   if (!key) problems.push('MAIL_API_KEY is missing');
   if (!from) problems.push('MAIL_FROM is missing (e.g. "AI Media Buyer <no-reply@yourdomain.com>")');

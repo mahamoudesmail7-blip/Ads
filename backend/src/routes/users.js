@@ -20,6 +20,16 @@ function requireOwner(req, res, next) {
 
 router.use(requireAuth, requireOwner);
 
+// The checkbox screen sends only its own keys: everything else stored on the account (tab access, operator grants) is kept.
+function mergePermissions(stored, incoming) {
+  let cur = {};
+  try { cur = JSON.parse(stored || '{}') || {}; } catch { /* start clean */ }
+  const next = { ...cur, ...incoming };
+  if (cur.access) next.access = cur.access; // tab access changes only through /api/access
+  else delete next.access;
+  return JSON.stringify(next);
+}
+
 function publicUser(u) {
   return {
     id: u.id,
@@ -79,7 +89,7 @@ router.post(
       data: {
         status: 'ACTIVE',
         role: role && ['ADMIN', 'MANAGER', 'EMPLOYEE'].includes(role) ? role : target.role,
-        permissions: permissions ? JSON.stringify(permissions) : target.permissions,
+        permissions: permissions ? mergePermissions(target.permissions, permissions) : target.permissions,
       },
     });
     res.json(publicUser(updated));
@@ -129,7 +139,7 @@ router.patch(
       }
       data.role = role;
     }
-    if (permissions) data.permissions = JSON.stringify(permissions);
+    if (permissions) data.permissions = mergePermissions(target.permissions, permissions);
     const updated = await prisma.user.update({ where: { id: target.id }, data });
     res.json(publicUser(updated));
   })

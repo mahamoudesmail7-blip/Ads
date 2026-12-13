@@ -4,8 +4,6 @@
 // page (register.html) — every new signup is PENDING until the Owner
 // approves it, so login.html no longer has a "first user becomes Admin"
 // bootstrap path (that already happened once, for real, and won't recur).
-import { mountThemeToggle } from './theme.js';
-
 const params = new URLSearchParams(location.search);
 // Everything now opens inside the app shell (app.html). A «next» that points at one of the pages goes to its shell route; anything that is not a plain
 // same-site page name is ignored (no open redirect) and the shell home is used.
@@ -13,16 +11,33 @@ function safeNext(raw) {
   const m = /^\/?([a-z0-9-]+\.html)(?:\?[^#]*)?(#.*)?$/i.exec(String(raw || ''));
   if (!m) return 'app.html';
   const file = m[1].toLowerCase();
-  if (file === 'login.html' || file === 'register.html') return 'app.html';
+  if (file === 'login.html' || file === 'register.html' || file === 'reset-password.html') return 'app.html';
   if (file === 'app.html') return m[2] && /^#\/[a-z0-9-]+\.html(#[a-z0-9_-]+)?$/i.test(m[2]) ? `app.html${m[2]}` : 'app.html'; // keep the shell route the session expired on
   return `app.html#/${file}${m[2] || ''}`;
 }
 const next = safeNext(params.get('next'));
 
+// «افتكر إيميلي» keeps only the e-mail address on this device (never the password).
+const REMEMBER_KEY = 'login.email';
+const remembered = { get() { try { return localStorage.getItem(REMEMBER_KEY) || ''; } catch { return ''; } }, set(v) { try { if (v) localStorage.setItem(REMEMBER_KEY, v); else localStorage.removeItem(REMEMBER_KEY); } catch { /* storage off */ } } };
+
+function wirePage() {
+  const email = document.getElementById('fEmail'); const password = document.getElementById('fPassword');
+  email.value = remembered.get();
+  document.getElementById('fRemember').checked = !!email.value;
+  document.getElementById('btnEye').addEventListener('click', (e) => {
+    const show = password.type === 'password';
+    password.type = show ? 'text' : 'password';
+    e.currentTarget.setAttribute('aria-pressed', String(show));
+    e.currentTarget.setAttribute('aria-label', show ? 'إخفاء كلمة السر' : 'إظهار كلمة السر');
+  });
+  document.getElementById('btnStart').addEventListener('click', () => setTimeout(() => email.focus({ preventScroll: true }), 350));
+}
+
 async function init() {
-  mountThemeToggle();
+  wirePage();
   document.getElementById('btnLogin').onclick = submit;
-  document.getElementById('fPassword').addEventListener('keydown', (e) => {
+  for (const id of ['fEmail', 'fPassword']) document.getElementById(id).addEventListener('keydown', (e) => {
     if (e.key === 'Enter') submit();
   });
 
@@ -69,6 +84,7 @@ async function submit() {
       btn.disabled = false;
       return;
     }
+    remembered.set(document.getElementById('fRemember').checked ? email : '');
     location.href = next;
   } catch {
     errEl.textContent = 'مقدرش أوصل للسيرفر. اتأكد إن السيرفر شغال.';

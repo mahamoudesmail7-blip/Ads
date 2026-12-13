@@ -24,6 +24,19 @@ import { loadDemoDay } from './demo-day-scenario.js';
 import { loadPerfTestScenario } from './perf-test-scenario.js';
 import { getWarehouseSummary, getReconciliation } from './inventory-store.js';
 import { api } from './api-client.js';
+import { accessLevel } from './nav-config.js';
+
+// «صلاحيات التابات»: home-page blocks the owner hid for this account (their data is also refused by the server).
+async function hideRestrictedCards() {
+  let user; try { user = await api.get('/api/auth/me'); } catch { return; }
+  const off = (key) => accessLevel(key, user) === 'hidden';
+  const hide = (el) => { if (el) el.style.display = 'none'; };
+  if (off('dashboard.accounts')) { hide(document.getElementById('accountsTodayTitle')?.parentElement); hide(document.getElementById('accountsTodayBody')); }
+  if (off('dashboard.orders')) hide(document.getElementById('monthDaysBody'));
+  if (off('dashboard.accounts') && off('dashboard.orders')) hide(document.getElementById('accountsTodayCard'));
+  if (off('dashboard.buyers')) hide(document.getElementById('buyerActCard'));
+  if (off('dashboard.profit')) hide(document.getElementById('profitCard'));
+}
 
 const state = { asOfDate: A.todayStr() };
 
@@ -33,6 +46,7 @@ let comparisonItems = []; // real products + 🧪 perf-test-scenario demo produc
 let maxUsableDate = A.todayStr(); // latest date with ANY order data (demo or real) — lets 🧪 scenarios dated slightly ahead of "real today" stay reachable
 
 async function init() {
+  await hideRestrictedCards();
   UI.renderSidebar('dashboard');
 
   const picker = document.getElementById('asOfDatePicker');
@@ -297,6 +311,8 @@ async function renderAccountsToday(force) {
   };
 
   const total = r.total || { spend: 0, orders: 0, cpa: null };
+  const hiddenTotals = new Set(r.hiddenTotals || []); // the owner hid these numbers for this account (the server does not send them)
+  const totalStats = [['spend', 'إجمالي الصرف', 'money'], ['orders', 'إجمالي الأوردرات', 'int'], ['cpa', 'الكوست أوفر رول', 'money']].filter(([k]) => !hiddenTotals.has(k));
   const cards = r.accounts.map((a, i) => {
     const share = total.spend > 0 && a.spend ? Math.min(100, (a.spend / total.spend) * 100) : 0;
     const initial = UI.escapeHtml((a.name || '?').trim().charAt(0).toUpperCase());
@@ -308,10 +324,10 @@ async function renderAccountsToday(force) {
         ${a.funds?.low ? '<span class="atd-chip warn">⚠️ فاند منخفض</span>' : a.active === false ? '<span class="atd-chip off">غير نشط</span>' : a.isPrimary ? '<span class="atd-chip">★ الأساسي</span>' : ''}
       </div>
       ${a.hasData ? `
-      <div class="atd-share">
+      ${hiddenTotals.has('spend') ? '' : `<div class="atd-share">
         <div class="atd-share-row"><span>حصته من الصرف</span><b>${UI.fmtNum(Math.round(share))}%</b></div>
         <div class="atd-bar"><i data-w="${share.toFixed(1)}"></i></div>
-      </div>
+      </div>`}
       <div class="atd-kpis">
         <div class="atd-kpi"><div class="l">الصرف</div><div class="v">${num(a.spend, 'money')}</div></div>
         <div class="atd-kpi"><div class="l">الأوردرات</div><div class="v">${num(a.orders ?? 0, 'int')}</div></div>
@@ -333,14 +349,12 @@ async function renderAccountsToday(force) {
         <button class="atd-nav atd-next" type="button" aria-label="التالي">‹</button>
       </div>
       <div class="atd-dots">${r.accounts.map((_, i) => `<button class="atd-dot${i === 0 ? ' on' : ''}" type="button" aria-label="حساب ${i + 1}"></button>`).join('')}</div>
-      <section class="atd-total">
+      ${totalStats.length ? `<section class="atd-total">
         <div class="ttl">📊 الإجمالي <em>${r.accounts.length} حسابات</em></div>
         <div class="stats">
-          <div class="s"><div class="l">إجمالي الصرف</div><div class="v">${num(total.spend, 'money')}</div></div>
-          <div class="s"><div class="l">إجمالي الأوردرات</div><div class="v">${num(total.orders, 'int')}</div></div>
-          <div class="s"><div class="l">الكوست أوفر رول</div><div class="v">${num(total.cpa, 'money')}</div></div>
+          ${totalStats.map(([k, label, kind]) => `<div class="s"><div class="l">${label}</div><div class="v">${num(total[k], kind)}</div></div>`).join('')}
         </div>
-      </section>
+      </section>` : ''}
       <div class="atd-note">${UI.escapeHtml(r.note || '')}</div>
     </div>`;
 

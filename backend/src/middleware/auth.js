@@ -6,12 +6,20 @@
 // would have no effect until that user's token naturally expired (up to 7
 // days) — re-checking status on every request closes that gap.
 import jwt from 'jsonwebtoken';
+import crypto from 'node:crypto';
 import { prisma } from '../prisma.js';
 import { multiTenantEnabled, runInWorkspace, OWNER_WORKSPACE_ID } from '../tenancy/context.js';
 import { getWorkspace } from '../tenancy/platform.js';
 import { ensureWorkspaceStoresLoaded } from '../services/easyOrdersDbStores.js';
+import { checkRequest } from '../services/access/access.js';
 
 const JWT_SECRET = process.env.JWT_SECRET;
+
+/** A short stamp of the CURRENT password. It travels inside the session (and the reset link), so changing the password ends every other session and spends the link. */
+export const passwordStamp = (user) => crypto.createHmac('sha256', String(process.env.JWT_SECRET)).update(String(user.password_hash)).digest('base64url').slice(0, 16);
+
+// A sign-in carries the e-mail; one without the stamp is from before the stamp existed and ends here, once.
+const staleSession = (payload, user) => (payload.pv ? payload.pv !== passwordStamp(user) : !!payload.email);
 
 export async function requireAuth(req, res, next) {
   const token = req.cookies?.token;
@@ -48,7 +56,11 @@ async function loadUser(payload, req, res, next, ws) {
     if (ws && user.email.toLowerCase() !== String(payload.email || '').toLowerCase()) {
       return res.status(401).json({ error: 'INVALID_TOKEN', message: 'جلسة غير صالحة — سجل دخول تاني.' }); // a token of another account that happens to share a numeric id
     }
+    if (staleSession(payload, user)) return res.status(401).json({ error: 'SESSION_ENDED', message: 'انتهت الجلسة — سجل دخول تاني.' });
     req.user = { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: user.is_owner, permissions: JSON.parse(user.permissions || '{}') };
+    // «صلاحيات التابات»: what the owner hid / made view-only for this account (the owner and unedited accounts are never affected)
+    const denied = checkRequest(req.user, req.method, String(req.originalUrl || '').split('?')[0]);
+    if (denied) return res.status(403).json({ error: denied.code, message: denied.message });
     if (ws) { req.workspace = ws; await ensureWorkspaceStoresLoaded(); }
     next();
   } catch (err) {

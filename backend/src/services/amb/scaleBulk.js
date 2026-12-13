@@ -58,11 +58,11 @@ export function normaliseItem(raw, i) {
 }
 
 /** Cairo local "YYYY-MM-DDTHH:MM" → epoch ms (Egypt is UTC+2 / +3 with DST — the real conversion is done by executeScale; this is only the "is it still in the future for the LAST campaign" guard). */
-export function validatePlan({ items, startMode, startAt, gapSeconds }, { now = Date.now(), toUtc = null } = {}) {
+export function validatePlan({ items, startMode, startAt, gapSeconds }, { now = Date.now(), toUtc = null, allowRepeat = false } = {}) { // allowRepeat: a chat order for N copies of one winner (server code only, never from a request body)
   if (!Array.isArray(items) || !items.length) throw bad('اختار كامبين واحد على الأقل للاسكيل.');
   if (items.length > MAX_ITEMS) throw bad(`الحد الأقصى ${MAX_ITEMS} كامبينات في المرة الواحدة.`);
   const ids = items.map((x) => String(x?.sourceCampaignId || ''));
-  if (new Set(ids).size !== ids.length) throw bad('في كامبين متكرر في الاختيار.');
+  if (!allowRepeat && new Set(ids).size !== ids.length) throw bad('في كامبين متكرر في الاختيار.');
   const gap = Math.round(num(gapSeconds) || DEFAULT_GAP_S);
   if (gap < MIN_GAP_S || gap > MAX_GAP_S) throw bad(`الفاصل بين الكامبينات لازم بين ${MIN_GAP_S} و ${MAX_GAP_S} ثانية.`);
   const mode = startMode === 'SCHEDULE' ? 'SCHEDULE' : 'RUN_NOW';
@@ -130,11 +130,11 @@ export function cancelBatch(id) {
  * Start a bulk scale. `exec` = executeScale (injected for tests), `sleep(ms, wake)` resolves early when cancelled.
  * Returns immediately with the queued batch; the work continues in the background.
  */
-export function startBulk({ items, startMode, startAt, gapSeconds, windowName = 'today', userId, adAccountId = null }, { exec, skip = null, sleep = null, now = () => Date.now(), toUtc = null } = {}) {
+export function startBulk({ items, startMode, startAt, gapSeconds, windowName = 'today', userId, adAccountId = null }, { exec, skip = null, sleep = null, now = () => Date.now(), toUtc = null, allowRepeat = false } = {}) {
   if (typeof exec !== 'function') throw new Error('exec required');
   const accountKey = accountKeyOf(adAccountId);
   if (runningOf(accountKey)) throw bad('في اسكيل مجمّع شغال على الحساب ده دلوقتي — استنى لحد ما يخلص أو وقّفه (الحسابات التانية تقدر تسكيل في نفس الوقت).', 409);
-  const plan = validatePlan({ items, startMode, startAt, gapSeconds }, { now: now(), toUtc });
+  const plan = validatePlan({ items, startMode, startAt, gapSeconds }, { now: now(), toUtc, allowRepeat });
   const id = crypto.randomBytes(6).toString('hex');
   const b = {
     id, accountKey, status: 'RUNNING', startedAt: now(), finishedAt: null, gapSeconds: plan.gapSeconds, startMode: plan.startMode, startAt: plan.startAt, nextAt: null, cancel: false, wake: null,

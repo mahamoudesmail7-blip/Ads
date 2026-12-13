@@ -65,10 +65,22 @@ export const ROLE_REQUIREMENT = {
 };
 export const OWNER_ONLY = new Set(['users']);
 
+// «صلاحيات التابات»: what the owner chose for this account ('hidden' | 'view' | 'full'). The server enforces the same choice; this only shapes the screen.
+export function accessLevel(key, user) {
+  if (!user || user.is_owner) return 'full';
+  const tabs = user.permissions?.access?.tabs || {};
+  const own = tabs[key] || 'full';
+  const parent = key.startsWith('amb:') ? 'aimediabuyer' : key.startsWith('dashboard.') ? 'dashboard' : null;
+  const up = parent ? (tabs[parent] || 'full') : 'full';
+  const rank = { full: 0, view: 1, hidden: 2 };
+  return rank[own] >= rank[up] ? own : up;
+}
+
 export function canSee(entry, user) {
   if (user && entry.key === 'setup') return !!user.workspace && user.role === 'ADMIN';
   if (user && entry.key === 'platformadmin') return !!user.workspace?.platformAdmin;
   if (!user) return true;
+  if (accessLevel(entry.key, user) === 'hidden') return false;
   if (OWNER_ONLY.has(entry.key)) return !!user.is_owner;
   const roles = ROLE_REQUIREMENT[entry.key];
   return !roles || roles.includes(user.role);
@@ -77,7 +89,7 @@ export function canSee(entry, user) {
 /** The groups with only what this user may see (empty groups dropped). */
 export function visibleGroups(user) {
   return NAV_GROUPS
-    .map((g) => ({ ...g, items: g.items.filter((i) => canSee(i, user)) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => canSee(i, user)).map((i) => (i.children ? { ...i, children: i.children.filter((c) => accessLevel(c.key, user) !== 'hidden') } : i)).filter((i) => !i.children || i.children.length) }))
     .filter((g) => g.items.length > 0);
 }
 
