@@ -266,9 +266,16 @@ function drawOverview() {
   $('#view').innerHTML = `<section class="panel"><div class="all-bar"><input type="search" id="allSearch" placeholder="ابحث باسم المنتج…" value="${esc(state.search)}" />
     <label>ترتيب <select id="allSort">${sorts.map(([k, dir, label]) => `<option value="${k}:${dir}" ${state.sort[0] === k ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
     <label>فلتر <select id="allFilter"><option value="all">كل المنتجات</option><option value="active">ليها حملات نشطة</option><option value="review">محتاجة مراجعة</option></select></label><span id="allCount" class="sync" style="margin:0"></span></div>
-    <div class="all-wrap"><table class="all"><thead><tr>${COLUMNS.map(([k, label]) => `<th data-sort="${k}">${label}</th>`).join('')}</tr></thead><tbody id="allRows"></tbody></table></div></section>`;
+    ${unlinkedNote()}<div class="all-wrap"><table class="all"><thead><tr>${COLUMNS.map(([k, label]) => `<th data-sort="${k}">${label}</th>`).join('')}</tr></thead><tbody id="allRows"></tbody></table></div></section>`;
   $('#allFilter').value = state.filter;
   fillOverview();
+}
+// ad money that no row shows, said out loud so the table's spend is never read as the whole spend
+function unlinkedNote() {
+  const d = state.overview;
+  if (!d.unlinked || d.unlinked.spend < 1) return '';
+  const top = d.unlinked.campaigns.map((c) => `${c.name}: ${Math.round(c.spend).toLocaleString('en-US')} ج`).join(' • ');
+  return `<p class="sync" style="margin:0 0 8px;color:#ffb648" data-tip="${esc(top)}">⚠️ من ${money(d.totalSpend)} صرف في الفترة، فيه ${money(d.unlinked.spend)} (${Math.round((d.unlinked.spend / d.totalSpend) * 100)}%) على حملات مش مربوطة بأي منتج ومش ظاهرة في الجدول.</p>`;
 }
 function fillOverview() {
   const [key, dir] = state.sort;

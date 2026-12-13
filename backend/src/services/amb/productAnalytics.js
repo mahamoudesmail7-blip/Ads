@@ -8,12 +8,14 @@ import { loadDirectory, loadLinks, loadStorePages } from './productProfit.js';
 import { selectCampaigns, sameProductKey, storePageKeys, familyOf, groupFamilies, familyOwnership, pageMatchKey, OWN_SHARE_MIN } from './productCampaignSet.js';
 import { getAmbSettings } from './settings.js';
 import { listViewAccounts } from './viewAccounts.js';
+import { getDecryptedToken } from '../metaAuth.js';
+import { graphList } from '../metaGraphClient.js';
 import { cachedMetaFetch } from '../metaAssetCache.js';
 import { TenantMap } from '../../tenancy/tenantCollections.js';
 import { createShelf } from './productAnalyticsShelf.js';
 import { normalizeEgyptianPhone } from '../phoneNormalize.js';
 import { readSheet, guessMapping, toRecords, FIELDS } from './productAnalyticsSheet.js';
-import { outcomeOf, funnelOf, reasonsOf, profitOf, sumAds, adMetrics, actionsOf, diagnose, pctChange, normalizeShipmentStatus, cleanCosts } from './productAnalyticsMath.js';
+import { outcomeOf, funnelOf, reasonsOf, profitOf, sumAds, adMetrics, actionsOf, diagnose, pctChange, normalizeShipmentStatus, cleanCosts, campaignState } from './productAnalyticsMath.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -131,17 +133,22 @@ export async function saveCosts(id, input, { store }) {
 
 // ---------------------------------------------------------------- orders
 /** One row per (order, product): value = this product's share of the order's total by number of pieces. */
+// Easy Orders keeps an order's day in universal time, so anything that arrived between midnight and 02:00 Cairo sat on the day before and did
+// not line up with the ad spend. The day is taken from the arrival time in Cairo (an import whose arrival time is not its order time keeps its day).
 async function loadOrders(ids, from, to) {
-  const rows = ids === null
-    ? await prisma.$queryRaw`
-        WITH w AS (SELECT order_id, short_id, date, status, raw_status, product_id, quantity, order_cost, shipping_cost, total_cost FROM "easyorders_orders" WHERE date >= ${from} AND date <= ${to}),
+  const before = addDaysISO(from, -1); // the kept day is the Cairo day or the one before it
+  return ids === null
+    ? prisma.$queryRaw`
+        WITH w AS (SELECT * FROM (SELECT order_id, short_id, status, raw_status, product_id, quantity, order_cost, shipping_cost, total_cost,
+                 CASE WHEN to_char(created_at, 'YYYY-MM-DD') = date THEN to_char((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Cairo', 'YYYY-MM-DD') ELSE date END AS date
+               FROM "easyorders_orders" WHERE date >= ${before} AND date <= ${to}) x WHERE x.date >= ${from} AND x.date <= ${to}),
              t AS (SELECT order_id, sum(quantity)::int AS total_qty FROM w GROUP BY order_id)
         SELECT w.*, t.total_qty FROM w JOIN t USING (order_id)`
-    : await prisma.$queryRaw`
-        SELECT o.order_id, o.short_id, o.date, o.status, o.raw_status, o.product_id, o.quantity, o.order_cost, o.shipping_cost, o.total_cost,
+    : prisma.$queryRaw`
+        SELECT * FROM (SELECT o.order_id, o.short_id, o.status, o.raw_status, o.product_id, o.quantity, o.order_cost, o.shipping_cost, o.total_cost,
+               CASE WHEN to_char(o.created_at, 'YYYY-MM-DD') = o.date THEN to_char((o.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Africa/Cairo', 'YYYY-MM-DD') ELSE o.date END AS date,
                (SELECT sum(x.quantity)::int FROM "easyorders_orders" x WHERE x.order_id = o.order_id) AS total_qty
-        FROM "easyorders_orders" o WHERE o.product_id = ANY(${ids}) AND o.date >= ${from} AND o.date <= ${to}`;
-  return rows;
+        FROM "easyorders_orders" o WHERE o.product_id = ANY(${ids}) AND o.date >= ${before} AND o.date <= ${to}) y WHERE y.date >= ${from} AND y.date <= ${to}`;
 }
 function foldOrders(rows, keyOfId) {
   const map = new Map();
@@ -209,6 +216,23 @@ const selectFor = (world, key, linkedOnly) => {
   const sel = selectCampaigns({ directory: world.directory, links: world.links, ownKey: key, pageKeys: storePageKeys(world.pages, key) });
   return linkedOnly ? sel.campaigns.filter((c) => c.via === 'LINK') : sel.campaigns;
 };
+/** The campaigns switched on right now in every account, asked from Meta (ids only, kept 5 minutes). An account that does not answer is left out of `known`. */
+async function liveCampaigns() {
+  const on = new Set(), known = new Set();
+  try {
+    const token = await getDecryptedToken();
+    const { accounts } = await cachedMetaFetch('paAccounts', listViewAccounts, { ttlMs: 10 * 60_000 });
+    await inBatches(accounts, 3, async (a) => { // a few at a time, each tried twice
+      const read = () => cachedMetaFetch(`paActive:${a.id}`, async () => (await graphList(`/${a.id}/campaigns`, { fields: 'id', effective_status: ['ACTIVE'] }, token, { maxPages: 10 })).map((c) => c.id), { ttlMs: 5 * 60_000 });
+      try {
+        const ids = await read().catch(() => read());
+        for (const id of ids) on.add(id);
+        known.add(a.id);
+      } catch (err) { logger.warn('[productAnalytics] active campaigns not read', { adAccountId: a.id, message: err.message, cause: err.cause?.code || err.cause?.message }); }
+    });
+  } catch (err) { logger.warn('[productAnalytics] Meta not reachable for campaign states', { message: err.message }); }
+  return { on, known };
+}
 async function accountNames() {
   try { const v = await cachedMetaFetch('paAccounts', listViewAccounts, { ttlMs: 10 * 60_000 }); return new Map(v.accounts.map((a) => [a.id, (a.name || a.id).trim()])); }
   catch { return new Map(); }
@@ -233,10 +257,11 @@ export async function getProductDetail({ id, preset, from, to, basis = 'cohort',
   const costs = costsFor(product, saved);
   const campaigns = selectFor(world, product.key, linkedOnly);
   const today = todayISO();
-  const [adRows, orderRows, state] = await Promise.all([
+  const [adRows, orderRows, state, live] = await Promise.all([
     loadAdDays(campaigns, win.prev.from, today),
     loadOrders(product.ids, cash ? addDaysISO(win.from, -60) : win.prev.from, win.to),
     loadLatestState(campaigns),
+    liveCampaigns(),
   ]);
   const inWin = (d, w) => d >= w.from && d <= w.to;
   const all = attach(foldOrders(orderRows, ix.keyOfId), shipments);
@@ -250,7 +275,7 @@ export async function getProductDetail({ id, preset, from, to, basis = 'cohort',
   const profit = profitOf({ orders, spend: now.spend, costs, basis });
   const prevProfit = profitOf({ orders: prevOrders, spend: prev.spend, costs, basis: 'cohort' });
   const value = (list) => r2(list.reduce((s, o) => s + o.value, 0));
-  const cpa = (s, n) => (n > 0 ? r2(s / n) : null);
+  const cpa = (s, n) => (n > 0 && s > 0 ? r2(s / n) : null); // no ad money on the product = no cost per order, not 0
 
   const kpi = (val, before, extra) => ({ value: val, prev: before, change: pctChange(val, before), ...extra });
   const kpis = {
@@ -285,7 +310,7 @@ export async function getProductDetail({ id, preset, from, to, basis = 'cohort',
     const s = state.get(c.id);
     const m = adMetrics(sumAds(perCampaign.get(c.id) || []));
     const fresh = s?.snapshot_at && Date.now() - new Date(s.snapshot_at).getTime() < 36 * 3600_000; // a campaign that stopped syncing is not «running»
-    return { id: c.id, name: s?.campaign_name || c.name, accountId: c.accountId, account: names.get(c.accountId) || c.accountId, via: c.via, status: s?.campaign_status || null, active: s?.campaign_status === 'ACTIVE' && !!fresh, today: todayBy.get(c.id) || { spend: 0, purchases: 0 }, ...m };
+    return { id: c.id, name: s?.campaign_name || c.name, accountId: c.accountId, account: names.get(c.accountId) || c.accountId, via: c.via, ...campaignState({ id: c.id, accountId: c.accountId, live, syncedStatus: s?.campaign_status || null, syncedFresh: !!fresh }), today: todayBy.get(c.id) || { spend: 0, purchases: 0 }, ...m };
   }).filter((c) => c.spend > 0 || c.active || c.today.spend > 0).sort((a, b) => b.spend - a.spend);
 
   const ceiling = Number(product.targetCpa) || Number(settings.ambTopProductsMaxCpa) || 150;
@@ -293,7 +318,8 @@ export async function getProductDetail({ id, preset, from, to, basis = 'cohort',
   const analysis = diagnose({ now, prev, orders: cohort.length, funnel, profit, campaigns: table, ceiling, nameShare: now.spend > 0 ? nameSpend / now.spend : 0 });
   const similar = similarNames(product, ix.list);
   if (similar.length) {
-    const counts = await prisma.$queryRaw`SELECT product_id, count(DISTINCT order_id)::int AS n FROM "easyorders_orders" WHERE product_id = ANY(${similar.flatMap((x) => x.ids)}) AND date >= ${win.from} AND date <= ${win.to} GROUP BY 1`;
+    const near = await loadOrders(similar.flatMap((x) => x.ids), win.from, win.to);
+    const counts = [...new Set(near.map((o) => `${o.product_id}|${o.order_id}`))].map((k) => ({ product_id: Number(k.split('|')[0]), n: 1 }));
     for (const x of similar) x.orders = counts.filter((c) => x.ids.includes(c.product_id)).reduce((s, c) => s + c.n, 0);
   }
 
@@ -362,17 +388,19 @@ async function buildOverview({ preset, from, to, store }) {
   for (const [cid, l] of world.links) owner.set(cid, l.productKey);
   const dir = new Map(world.directory.map((c) => [c.id, c]));
   const owned = [...owner.keys()].map((id) => dir.get(id)).filter(Boolean);
-  // the directory already carries each campaign's last row; the slower status look-up is only for recently synced ones that came without a status
+  // the directory already carries each campaign's last row; the slower status look-up is only for accounts Meta did not answer for
   const recent = owned.filter((c) => c.seenAt && Date.now() - new Date(c.seenAt).getTime() < 36 * 3600_000);
-  const [orderRows, state] = await Promise.all([timed('orders', loadOrders(null, win.from, win.to)), timed('state', loadLatestState(recent.filter((c) => !c.status)))]);
-  const probed = owned.filter((c) => (c.lastDate || '') >= win.from);
+  const [orderRows, live] = await Promise.all([timed('orders', loadOrders(null, win.from, win.to)), timed('live', liveCampaigns())]);
+  const state = await timed('state', loadLatestState(recent.filter((c) => !c.status && !live.known.has(c.accountId))));
+  const probed = world.directory.filter((c) => (c.lastDate || '') >= win.from); // every campaign with data, so spend that belongs to no product is counted too
   const adRows = await timed('adDays', loadAdDays(probed, win.from, win.to));
   const orders = attach(foldOrders(orderRows, ix.keyOfId), shipments);
   logger.info('[productAnalytics] overview loaded', { campaigns: owned.length, probed: probed.length, adRows: adRows.length, orderRows: orderRows.length, ms: Date.now() - started, laps });
   const group = (list, keyFn) => { const m = new Map(); for (const x of list) { const k = keyFn(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
   const ordersBy = group(orders, (o) => o.key), adsBy = group(adRows, (r) => owner.get(r.campaignId));
   const activeBy = new Map();
-  for (const c of recent) if ((c.status || state.get(c.id)?.campaign_status) === 'ACTIVE') activeBy.set(owner.get(c.id), (activeBy.get(owner.get(c.id)) || 0) + 1);
+  const freshIds = new Set(recent.map((c) => c.id));
+  for (const c of owned) if (campaignState({ id: c.id, accountId: c.accountId, live, syncedStatus: c.status || state.get(c.id)?.campaign_status || null, syncedFresh: freshIds.has(c.id) }).active) activeBy.set(owner.get(c.id), (activeBy.get(owner.get(c.id)) || 0) + 1);
 
   const rows = [];
   for (const key of new Set([...ordersBy.keys(), ...adsBy.keys()])) {
@@ -380,12 +408,18 @@ async function buildOverview({ preset, from, to, store }) {
     if (!p) continue;
     const list = ordersBy.get(key) || [], ads = sumAds(adsBy.get(key) || []);
     const f = funnelOf(list), pr = profitOf({ orders: list, spend: ads.spend, costs: costsFor(p, saved) });
-    const ceiling = Number(p.targetCpa) || 150, cpa = list.length ? ads.spend / list.length : null;
+    const ceiling = Number(p.targetCpa) || 150, cpa = list.length && ads.spend > 0 ? ads.spend / list.length : null; // no ad money on the product = no cost per order to show, not 0
     const health = pr.state !== 'INCOMPLETE' ? (pr.net > 0 ? 'good' : 'bad') : cpa !== null && ads.spend > 0 ? (cpa <= ceiling ? 'ok' : 'review') : ads.spend > 0 ? 'review' : 'idle';
-    rows.push({ id: p.id, name: p.name, image: p.image, activeCampaigns: activeBy.get(key) || 0, spend: r2(ads.spend), orders: list.length, cpa: cpa === null ? null : r2(cpa), confirmed: f.confirmed, delivered: f.delivered, cancelRate: f.cancelRate, returnRate: f.returnRate, deliveryRate: f.deliveryRate, cpaDelivered: f.delivered > 0 ? r2(ads.spend / f.delivered) : null, revenue: r2(list.reduce((s, o) => s + o.value, 0)), profit: pr.net, margin: pr.margin, profitState: pr.state, health });
+    rows.push({ id: p.id, name: p.name, image: p.image, activeCampaigns: live.known.size ? activeBy.get(key) || 0 : null, spend: r2(ads.spend), orders: list.length, cpa: cpa === null ? null : r2(cpa), confirmed: f.confirmed, delivered: f.delivered, cancelRate: f.cancelRate, returnRate: f.returnRate, deliveryRate: f.deliveryRate, cpaDelivered: f.delivered > 0 && ads.spend > 0 ? r2(ads.spend / f.delivered) : null, revenue: r2(list.reduce((s, o) => s + o.value, 0)), profit: pr.net, margin: pr.margin, profitState: pr.state, health });
   }
   rows.sort((a, b) => b.spend - a.spend || b.orders - a.orders);
-  return { window: win, rows, sync: await syncInfo(shipments) };
+  // ad money that is in no row of the table: campaigns tied to no product
+  const totalSpend = r2(adRows.reduce((s, r) => s + r.spend, 0));
+  const lost = new Map();
+  for (const r of adRows) if (!ix.byKey.has(owner.get(r.campaignId))) lost.set(r.campaignId, (lost.get(r.campaignId) || 0) + r.spend);
+  const nameOf = new Map(world.directory.map((c) => [c.id, c.name]));
+  const unlinked = { spend: r2([...lost.values()].reduce((s, v) => s + v, 0)), campaigns: [...lost.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([cid, spend]) => ({ name: nameOf.get(cid) || cid, spend: r2(spend) })) };
+  return { window: win, rows, totalSpend, unlinked, activeKnown: live.known.size > 0, sync: await syncInfo(shipments) };
 }
 
 // ---------------------------------------------------------------- shipment import

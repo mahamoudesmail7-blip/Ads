@@ -3,6 +3,7 @@ import { normalizeShipmentStatus as norm, outcomeOf, funnelOf, reasonsOf, profit
 import { guessMapping, toRecords } from '../services/amb/productAnalyticsSheet.js';
 import { dbStore } from '../services/amb/productAnalyticsStore.js';
 import { createShelf } from '../services/amb/productAnalyticsShelf.js';
+import { campaignState, cairoDay } from '../services/amb/productAnalyticsMath.js';
 import { checkRequest } from '../services/access/access.js';
 import { accessLevel } from '../../../js/nav-config.js';
 
@@ -130,6 +131,16 @@ await restarted.get('k', { build: async () => { throw new Error('db down'); } })
 const afterFail = await restarted.get('k', { build: async () => ({ n: 100 }) });
 is('a failed recalculation keeps the last answer and backs off', [afterFail.n, afterFail.refreshFailed, afterFail.refreshing], [9, true, false]);
 is('with nothing to show a failure is reported', await createShelf({ waitMs: 50 }).get('x', { build: async () => { throw new Error('boom'); } }).catch((e) => e.message), 'boom');
+
+// running or not: Meta's live answer beats a synced row without a status
+const live = { on: new Set(['a', 'b']), known: new Set(['act1']) };
+is('switched on at Meta, no synced status', campaignState({ id: 'a', accountId: 'act1', live }), { active: true, status: 'ACTIVE' });
+is('synced says ACTIVE but Meta says off', campaignState({ id: 'z', accountId: 'act1', live, syncedStatus: 'ACTIVE', syncedFresh: true }), { active: false, status: 'PAUSED' });
+is('account did not answer: the synced row, only when fresh', [campaignState({ id: 'a', accountId: 'act2', live, syncedStatus: 'ACTIVE', syncedFresh: true }).active, campaignState({ id: 'a', accountId: 'act2', live, syncedStatus: 'ACTIVE' }).active], [true, false]);
+// the order day is the Cairo day (winter: UTC+2)
+is('an order at 23:30 universal time is the next Cairo day', cairoDay('2026-12-12', '2026-12-12T23:30:00Z'), '2026-12-13');
+is('midday stays', cairoDay('2026-12-12', '2026-12-12T12:00:00Z'), '2026-12-12');
+is('an import keeps its own day', cairoDay('2026-11-01', '2026-12-12T23:30:00Z'), '2026-11-01');
 
 console.log(`productAnalyticsTest: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

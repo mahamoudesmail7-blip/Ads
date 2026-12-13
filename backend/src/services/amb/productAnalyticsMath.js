@@ -12,6 +12,25 @@ export const STATUS = ['NEW', 'CONFIRMED', 'SHIPPED', 'IN_TRANSIT', 'FAILED_ATTE
 export const STATUS_AR = { NEW: 'جديد', CONFIRMED: 'مؤكد', SHIPPED: 'اتشحن', IN_TRANSIT: 'في الطريق', FAILED_ATTEMPT: 'محاولة تسليم فاشلة', POSTPONED: 'متأجل', REJECTED: 'رفض استلام', DELIVERED: 'اتسلم', PARTIAL_DELIVERED: 'اتسلم جزئي', RETURNED: 'مرتجع', RETURNED_AFTER_DELIVERY: 'مرتجع بعد التسليم', REFUNDED: 'استرداد فلوس', CANCELLED: 'ملغي', UNKNOWN: 'غير معروف' };
 
 /** Raw courier / store status (Arabic or English) → one of STATUS. The raw value is always kept beside it. Order of the rules matters. */
+/**
+ * Is a campaign running? Meta's live answer decides when the account could be asked (known); the synced rows very often arrive without a status,
+ * so on their own they undercount. live = { on: Set of campaign ids switched on, known: Set of account ids that answered }.
+ */
+export function campaignState({ id, accountId, live, syncedStatus = null, syncedFresh = false }) {
+  if (live.known.has(accountId)) {
+    const active = live.on.has(id);
+    return { active, status: active ? 'ACTIVE' : syncedStatus && syncedStatus !== 'ACTIVE' ? syncedStatus : 'PAUSED' };
+  }
+  return { active: syncedStatus === 'ACTIVE' && syncedFresh, status: syncedStatus };
+}
+
+/** An order's day in Cairo from the day and arrival time kept for it: the kept day is universal time, ads are counted by Cairo days. Pure twin of the SQL. */
+export function cairoDay(date, createdAt) {
+  const at = createdAt ? new Date(createdAt) : null;
+  if (!at || Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== date) return date; // an imported order whose arrival time is not its order time keeps its day
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(at);
+}
+
 export function normalizeShipmentStatus(raw) {
   const s = String(raw ?? '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[_\-]+/g, ' ');
   if (!s) return 'UNKNOWN';
