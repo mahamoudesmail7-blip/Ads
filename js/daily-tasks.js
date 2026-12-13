@@ -53,7 +53,7 @@ function paint() {
   document.querySelector('.dx-title h1').textContent = S.tab === 'products' ? (S.mgr ? 'مسؤولية المنتجات' : 'منتجاتي') : S.mgr || S.tab !== 'day' ? 'توزيع المهام' : 'مهامي اليوم';
   document.querySelectorAll('#dtkTabs button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === S.tab); const l = b.querySelector('span'); if (l && b.dataset.tab === 'day') l.textContent = S.mgr ? 'التوزيع' : 'مهامي'; if (l && b.dataset.tab === 'products') l.textContent = S.mgr ? 'المنتجات' : 'منتجاتي'; });
   $('dtkActions').style.display = S.tab === 'day' && S.mgr ? '' : 'none';
-  if (S.tab === 'day') paintDay(); else if (S.tab === 'products') paintProducts($('dtkBody')); else if (S.tab === 'follow') paintFollow(); else if (S.tab === 'team') paintTeam(); else paintSettings();
+  if (S.tab === 'day') paintDay(); else if (S.tab === 'products') paintProducts($('dtkBody'), { onTeamChange: () => load({ quiet: true }) }); else if (S.tab === 'follow') paintFollow(); else if (S.tab === 'team') paintTeam(); else paintSettings();
   paintDrawer();
 }
 

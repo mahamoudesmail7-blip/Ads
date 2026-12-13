@@ -135,7 +135,8 @@ export async function setOut({ keys, out }, { deps = {} } = {}) {
   return { ok: true, changed: list.length };
 }
 
-export async function splitProducts({ keys, counts }, { deps = {} } = {}) {
+/** `exclude` given = the manager ticked `keys` as THE products to hand out: those come back if they were out, and the excluded ones leave the distribution. */
+export async function splitProducts({ keys, counts, exclude }, { deps = {} } = {}) {
   const want = {};
   for (const [id, n] of Object.entries(counts || {})) {
     const num = Number(n);
@@ -145,6 +146,12 @@ export async function splitProducts({ keys, counts }, { deps = {} } = {}) {
   }
   if (!Object.keys(want).length) throw bad('اكتب عدد المنتجات لكل ميديا باير.');
   const { lk, list: asked } = await knownKeys(keys, deps);
+  const chosen = Array.isArray(exclude);
+  const rest = chosen ? [...new Set(exclude.map((k) => lk.canon(String(k))))].filter((k) => lk.has(k) && !asked.includes(k)) : [];
+  if (chosen) {
+    await S.updateOut((cur) => [...cur.filter((k) => !asked.includes(lk.canon(k)) && !rest.includes(lk.canon(k))), ...rest]);
+    await S.updateOwners((owners) => { for (const old of Object.keys(owners)) if (rest.includes(lk.canon(old))) delete owners[old]; return owners; });
+  }
   const gone = new Set((await S.loadOut()).map(lk.canon));
   const list = asked.filter((k) => !gone.has(k));
   let result = {};
@@ -153,7 +160,7 @@ export async function splitProducts({ keys, counts }, { deps = {} } = {}) {
     result = splitByCounts({ keys: list, owners: now, counts: want });
     return result;
   });
-  return { ok: true, assigned: list.filter((k) => result[k]).length, left: list.filter((k) => !result[k]).length };
+  return { ok: true, assigned: list.filter((k) => result[k]).length, left: list.filter((k) => !result[k]).length, excluded: rest.length };
 }
 
 export const applySoon = (date, actor) => { applyToDay(date, actor).catch((e) => logger.warn('[dailyTasks] owners not applied to the day', { message: e.message })); };

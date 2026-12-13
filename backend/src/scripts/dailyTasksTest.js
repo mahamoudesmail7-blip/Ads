@@ -464,6 +464,11 @@ console.log('\n9. product ownership — one buyer answers for a product; its tas
   ok('…until it is brought back', JSON.parse(mem.get('dtk:out')).length === 0);
   await O.setOut({ keys: ['k1'], out: true }, { deps }); await O.setOwner({ keys: ['k1'], memberId: a.id }, { deps });
   ok('handing a taken-out product to someone brings it back too', JSON.parse(mem.get('dtk:out')).length === 0 && JSON.parse(mem.get('dtk:owners')).k1 === a.id);
+  await O.setOut({ keys: ['k2'], out: true }, { deps });
+  const only = await O.splitProducts({ keys: ['k2', 'k3'], counts: { [a.id]: 2 }, exclude: ['k1'] }, { deps });
+  const own = JSON.parse(mem.get('dtk:owners')), outNow = JSON.parse(mem.get('dtk:out'));
+  ok('ticked products are the ones handed out (a taken-out one comes back); the rest leave the distribution', only.assigned === 2 && only.excluded === 1 && own.k2 === a.id && own.k3 === a.id && !own.k1 && outNow.join() === 'k1', JSON.stringify({ only, own, outNow }));
+  ok('a bad count changes nothing, not even the exclusions', (await rejects(() => O.splitProducts({ keys: ['k1'], counts: { [a.id]: -1 }, exclude: ['k2'] }, { deps })))?.status === 400 && JSON.parse(mem.get('dtk:out')).join() === 'k1');
   await E.removeMember(b.id, { name: 'admin' });
   ok('removing a buyer frees their products', !Object.values(JSON.parse(mem.get('dtk:owners'))).includes(b.id));
 }
