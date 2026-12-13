@@ -171,8 +171,32 @@ try {
   ok('a history longer than 400 days: totals cover all of it, the chart keeps the latest 400 days and still ends today', long.totals.orders === 12 && long.window.days === 501 && long.daily.length === 400 && long.daily[399].date === cairo(0), JSON.stringify([long.totals, long.window, long.daily.length]));
   const broke = await q({ productId: R.p.id, period: 'all', deps: { discover: async () => { throw new Error('throttled'); }, fetchHistory: async () => [] } });
   ok('if Meta refuses that search the card still answers and says which accounts are incomplete', broke.totals.spend === 650 && broke.history.incomplete.length >= 1, JSON.stringify(broke.history));
+
+  console.log('\n5. Every store product is offered; one with no linked campaign finds them through its store page');
+  const rows = (list) => list.map(([slug, productKey, orders]) => ({ slug, productKey, orders }));
+  const pk = CS.storePageKeys(rows([['Zz-Lamp', 'lamp', 60], ['Zz-Lamp', 'cross', 10], ['zz-lamp-2', 'lamp', 5], ['Zz-Tie', 'lamp', 20], ['Zz-Tie', 'cross', 15], ['Zz-Few', 'lamp', 4], ['Zz-Theirs', 'cross', 50], ['Zz-Theirs', 'lamp', 6], ['%D9%85%D8%B5%D8%A8%D8%A7%D8%AD', 'lamp', 9], ['ab', 'lamp', 99]]), 'lamp');
+  ok('a page is the product\'s when it leads it clearly: cross-sells ignored; a near tie, too few orders, another product\'s page and a too-short name are not', JSON.stringify([...pk].sort()) === JSON.stringify(['zzlamp', 'مصباح'].sort()), JSON.stringify([...pk]));
+  const L = await prisma.product.create({ data: { product_name: 'PP Zz مصباح حائط' } }); made.products.push(L.id);
+  const order = (n, productId, page) => prisma.easyOrdersOrder.create({ data: { order_id: `pp_o_${n}`, cart_item_id: `pp_i_${n}`, product_id: productId, date: cairo(0), status: 'PENDING', tracking_json: JSON.stringify({ referrer: 'facebook.com', pages_visited: [page, '/thanks'] }) } });
+  for (let i = 0; i < 6; i++) await order(i, L.id, '/products/Zzlamp');
+  await order(6, R.p.id, '/products/Zzlamp'); // a cross-sell bought from the lamp page
+  for (let i = 7; i < 13; i++) await order(i, L.id, '/products/Zzradio'); // lamp orders on a page whose campaigns are linked to the radio
+  for (let i = 13; i < 40; i++) await order(i, L.id, '/thanks'); // not a product page
+  await snapN(HADY, 'pp_l1', 'Zzlamp _ scale 1', 400, 8);
+  await snapN(YASSER, 'pp_l2', 'ZzLamp - Scale (APO)', 100, 2);
+  const offered = await PP.listProfitProducts();
+  ok('the selector offers every active store product, with or without linked campaigns', offered.some((p) => p.productId === L.id) && offered.some((p) => p.productId === P3.id) && offered.filter((p) => CS.sameProductKey(p.name) === 'pp zz radio').length === 1, JSON.stringify(offered.filter((p) => /pp/i.test(p.name)).map((p) => p.name)));
+  const lamp = await q({ productId: L.id });
+  const chip = lamp.families.find((f) => f.key === 'zzlamp');
+  ok('a product with no link counts the campaigns named like its store page, in every account: 500 / 10', lamp.totals.spend === 500 && lamp.totals.orders === 10 && lamp.linkedCampaigns === 0 && lamp.namedCampaigns === 2 && chip && chip.selected === true && chip.fromPage === true, JSON.stringify([lamp.totals, lamp.families]));
+  const theirs = lamp.families.find((f) => f.key === 'zzradio');
+  ok('a page whose campaigns are linked to another product is offered unticked and not counted', theirs && theirs.selected === false && !!theirs.otherProduct && !lamp.campaigns.some((c) => c.id.startsWith('pp_r')), JSON.stringify(lamp.families));
+  const unticked = await q({ productId: L.id, exclude: ['zzlamp'] });
+  ok('unticking the store-page name removes its campaigns', unticked.totals.spend === 0 && unticked.totals.orders === 0, JSON.stringify(unticked.totals));
+  ok('the cross-sell does not give the lamp page to the radio: the radio keeps its own numbers', (await q({ productId: R.p.id })).totals.spend === 650);
   await prisma.metaConnection.update({ where: { id: conn.id }, data: { status: prevStatus } });
 } finally {
+  await prisma.easyOrdersOrder.deleteMany({ where: { order_id: { startsWith: 'pp_o_' } } }).catch(() => {});
   if (conn) await prisma.metaConnection.update({ where: { id: conn.id }, data: { selected_ad_account_id: prevAcc ?? null } }).catch(() => {});
   await prisma.ambProductCampaignMap.deleteMany({ where: { campaign_id: { startsWith: 'pp_' } } }).catch(() => {});
   await prisma.metaPerformanceSnapshot.deleteMany({ where: { campaign_id: { startsWith: 'pp_' } } }).catch(() => {});

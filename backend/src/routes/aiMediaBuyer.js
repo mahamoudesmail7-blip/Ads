@@ -13,7 +13,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/errorHandler.js';
 import { prisma } from '../prisma.js';
 import { getConnection } from '../services/metaAuth.js';
-import { getAmbSettings, saveAmbSettings, AMB_DEFAULT_SETTINGS } from '../services/amb/settings.js';
+import { getAmbSettings, saveAmbSettings, AMB_DEFAULT_SETTINGS, ambDefaults } from '../services/amb/settings.js';
 import { runSnapshotSync, getSyncStatus } from '../services/amb/snapshotSync.js';
 import { resolveWindow } from '../services/amb/metricsEngine.js';
 import { buildHierarchy } from '../services/amb/hierarchyAnalysis.js';
@@ -1120,7 +1120,7 @@ router.post('/launch/jobs/:jobId/campaigns/:campaignIndex/retry-now', requireRol
 // ---------------------------------------------------------------------------
 // Settings — ADMIN only for writes.
 // ---------------------------------------------------------------------------
-router.get('/settings', asyncRoute(async (req, res) => res.json({ settings: await getAmbSettings(), defaults: AMB_DEFAULT_SETTINGS })));
+router.get('/settings', asyncRoute(async (req, res) => res.json({ settings: await getAmbSettings(), defaults: ambDefaults() })));
 router.put('/settings', requireRole('ADMIN'), asyncRoute(async (req, res) => res.json({ settings: await saveAmbSettings(req.body || {}) })));
 
 // ---------------------------------------------------------------------------

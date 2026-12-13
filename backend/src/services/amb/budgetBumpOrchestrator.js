@@ -7,6 +7,7 @@
 // action types executor.js's approve/revalidate/execute/H6-H12-H24 pipeline
 // already knows how to run. Zero new execution code; this file only ever
 // reads Meta data and writes an AmbRecommendation row, never Meta itself.
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getConnection } from '../metaAuth.js';
@@ -168,8 +169,8 @@ let timer = null;
 export function startBudgetBumpScheduler() {
   if (timer) return;
   const EVERY_MS = 30 * 60 * 1000;
-  timer = setInterval(() => {
-    runBudgetBumpAnalysis().catch((err) => logger.error('Budget bump scheduler tick failed', { message: err.message }))
+  timer = tenantInterval('budgetBump', 'automation', () => {
+    return runBudgetBumpAnalysis().catch((err) => logger.error('Budget bump scheduler tick failed', { message: err.message }))
       .then(() => import('./operatorAccounts.js').then((m) => m.forEachOperatorAccount(() => runBudgetBumpAnalysis()))) // the other accounts, when the owner switched "Operator on every account" on
       .catch((err) => logger.error('Budget bump scheduler (other accounts) failed', { message: err.message }));
   }, EVERY_MS);

@@ -1,0 +1,26 @@
+/* Setup wizard + platform admin — same look as the rest of the system (tokens come from css/style.css). */
+.sw-progress { height: 10px; border-radius: 99px; background: var(--border, #2a2f3a); overflow: hidden; margin: 8px 0 4px; }
+.sw-progress > i { display: block; height: 100%; background: linear-gradient(90deg, #6d8cff, #34d399); border-radius: 99px; transition: width .4s ease; }
+.sw-step { display: flex; gap: 14px; align-items: flex-start; padding: 16px; margin-bottom: 12px; }
+.sw-num { flex: 0 0 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--border, #2a2f3a); color: var(--text, #e8eaf0); }
+.sw-step.done .sw-num { background: #16a34a; color: #fff; }
+.sw-body { flex: 1; min-width: 0; }
+.sw-title { font-weight: 700; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sw-detail { font-size: 12.5px; opacity: .75; margin-top: 4px; line-height: 1.7; }
+.sw-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.sw-msg { margin-top: 8px; font-size: 12.5px; }
+.sw-code { direction: ltr; unicode-bidi: plaintext; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; padding: 6px 8px; border-radius: 8px; background: var(--card-2, rgba(127,127,127,.12)); display: inline-block; max-width: 100%; }
+.sw-ready { padding: 16px; border-radius: 12px; background: rgba(22,163,74,.12); border: 1px solid rgba(22,163,74,.4); margin-bottom: 14px; }
+.sw-ai { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+.sw-ai > div { padding: 10px; border-radius: 10px; background: var(--card-2, rgba(127,127,127,.12)); }
+.sw-ai b { display: block; font-size: 17px; margin-top: 2px; }
+@media (max-width: 560px) { .sw-step { flex-direction: column; } }
+
+/* platform admin */
+.pa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.pa-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.pa-table th, .pa-table td { padding: 8px 10px; border-bottom: 1px solid var(--border, #2a2f3a); text-align: start; vertical-align: top; }
+.pa-table-wrap { overflow-x: auto; }
+.pa-edit { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }
+.pa-edit label { font-size: 11.5px; opacity: .75; display: block; margin-bottom: 3px; }
+.pa-edit input, .pa-edit select { width: 100%; }

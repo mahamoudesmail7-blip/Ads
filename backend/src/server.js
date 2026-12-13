@@ -9,6 +9,7 @@ import morgan from 'morgan';
 
 import { logger } from './logger.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { serveFrontend } from './middleware/frontendFiles.js';
 
 // Node's default behavior on an unhandled promise rejection is to crash the
 // entire process — meaning a single overlooked `.catch()` anywhere (a
@@ -62,6 +63,15 @@ import dailyTasksRoutes from './routes/dailyTasks.js';
 import productStrategyRoutes from './routes/productStrategy.js';
 import { startDailyTasksScheduler } from './services/dailyTasks/scheduler.js';
 import productMarketingRoutes from './routes/productMarketing.js';
+import storeSetupRoutes from './routes/storeSetup.js';
+import workspaceRoutes from './routes/workspace.js';
+import platformRoutes from './routes/platform.js';
+import workspaceWebhookRoutes from './routes/workspaceWebhooks.js';
+import { multiTenantEnabled } from './tenancy/context.js';
+import { ensurePlatformSchema } from './tenancy/platform.js';
+import { startLeadership } from './tenancy/leader.js';
+import { connectionPlan } from './tenancy/clients.js';
+import { loadDbStores } from './services/easyOrdersDbStores.js';
 import aiUsageRoutes from './routes/aiUsage.js';
 import metaUsageRoutes from './routes/metaUsage.js';
 import autoScaleRoutes from './routes/autoScale.js';
@@ -122,6 +132,7 @@ app.use('/api/tasks', taskRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/admin', adminRoutes);
+if (multiTenantEnabled()) app.use('/api/webhooks/w/:token', workspaceWebhookRoutes); // each customer's own webhook address (token selects the workspace) — must come BEFORE the owner's bare routes
 app.use('/api/webhooks', webhookRoutes); // public — authenticated via the `secret` header EasyOrders sends, not a user session
 app.use('/api/easyorders', easyOrdersRoutes);
 app.use('/api/easyorders/import', easyOrdersImportRoutes);
@@ -142,6 +153,9 @@ app.use('/api/daily-tasks', dailyTasksRoutes); // تاسكات اليوم — da
 app.use('/api/amb-tiktok', ambTiktokRoutes); // TikTok campaigns (wizard → launch), ADMIN only
 app.use('/api/amb-media', ambMediaRoutes); // AMB smart media tools for the launch wizard (provider keys now; finder/AI later)
 app.use('/api/creative-factory', creativeFactoryRoutes); // AI Creative Factory — AI product-image creation (see routes/creativeFactory.js)
+app.use('/api/workspace', workspaceRoutes); // the setup wizard / connections / team invite / AI usage of the caller's own workspace
+if (multiTenantEnabled()) app.use('/api/platform', platformRoutes); // platform-owner admin panel (customers, plans, AI) — platform owner only
+app.use('/api/store-setup', storeSetupRoutes); // connect an Easy Orders store from the screen (ADMIN) — for a separate installation without server access
 app.use('/api/product-marketing', productMarketingRoutes); // AI Product Marketing Center — "مركز التسويق الذكي للمنتج" (see routes/productMarketing.js)
 app.use('/api/auto-scale', autoScaleRoutes); // daily automatic scale across the ad accounts (OFF until the owner switches it on)
 app.use('/api/meta-usage', metaUsageRoutes); // who uses Meta's quota (ADMIN, read only)
@@ -152,13 +166,9 @@ app.use('/api/product-research', productResearchRoutes);
 app.use('/api/winner-products', winnerProductsRoutes); // Winner Products Discovery Engine — "🔥 منتجات وينر" (see routes/winnerProducts.js)
 
 // Serve the existing static frontend (order-monitor/) from this same
-// service, so there's a single public URL. `backend/`, `.env`, and `.git`
-// must never be reachable as static files even though they live inside the
-// same parent folder — blocked before express.static ever sees the request.
-app.use((req, res, next) => {
-  if (/^\/(backend|\.git|\.env)/i.test(req.path)) return res.status(404).end();
-  next();
-});
+// service, so there's a single public URL. The backend, documents and every
+// other file in that folder are private: serveFrontend (below) hands out the
+// frontend only.
 // no-store (not just no-cache): during active development the browser was
 // observed serving a stale cached module/stylesheet even right after a
 // fresh navigation — same issue already hit once with server.ps1's static
@@ -171,11 +181,14 @@ app.use((req, res, next) => {
   next();
 });
 app.get('/', (req, res) => res.redirect(302, '/app.html')); // the app shell is the front door — every page opens inside it
-app.use(express.static(FRONTEND_ROOT, { extensions: ['html'], cacheControl: false }));
+app.use(serveFrontend(FRONTEND_ROOT)); // allow list: root pages + js/ css/ vendor/ — see middleware/frontendFiles.js
 
 app.use((req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
 app.use(errorHandler);
 
+if (multiTenantEnabled()) await ensurePlatformSchema().catch((e) => logger.error('PLATFORM_SCHEMA_FAILED', { message: e.message })); // multi-tenant catalogue (idempotent)
+if (multiTenantEnabled()) { await startLeadership().catch((e) => logger.warn('SCHEDULER_LEADERSHIP_FAILED', { message: e.message })); const cp = connectionPlan(); if (!cp.ok) logger.warn('DB_CONNECTION_BUDGET_EXCEEDED', cp); else logger.info('DB connection budget', cp); }
+await loadDbStores().catch((e) => logger.warn('EO_DB_STORES_LOAD_FAILED', { message: e.message })); // stores connected from the UI (empty on the main installation)
 app.listen(PORT, () => {
   logger.info(`Order Monitor backend listening on http://localhost:${PORT}`, { frontendRoot: FRONTEND_ROOT });
 });

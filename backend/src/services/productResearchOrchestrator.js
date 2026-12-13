@@ -13,13 +13,14 @@ import { runProviderSearch, isAnyProviderConfigured } from './searchProviders/in
 import { normalizeResult, deduplicateResults } from './productResearchNormalize.js';
 import * as apifyProvider from './searchProviders/apifyMetaAdLibraryProvider.js';
 import { runStagedSearch } from './searchProviders/metaAdLibraryProvider.js';
+import { TenantMap } from '../tenancy/tenantCollections.js';
 
 const PLATFORMS = ['instagram', 'facebook', 'tiktok', 'youtube', 'META_AD_LIBRARY'];
 
 // Step 21 — lightweight in-memory cache (normalized query+platform+country -> results), no new infra.
 // Cleared on process restart; that's an acceptable trade-off for a first
 // implementation, called out explicitly rather than pretending it's durable.
-const searchCache = new Map();
+const searchCache = new TenantMap();
 function cacheKey(platform, query, country) {
   return `${platform}::${query.toLowerCase().trim()}::${country}`;
 }

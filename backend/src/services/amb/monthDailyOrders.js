@@ -5,11 +5,12 @@ import { logger } from '../../logger.js';
 import { loadSnapshots, latestPerDayPerEntity, aggregateRows, todayISO } from './metricsEngine.js';
 import { listViewAccounts } from './viewAccounts.js';
 import { loadCampaignLinks, groupCampaigns } from './accountProductsToday.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const CONCURRENCY = 4;
 const CACHE_MS = 2 * 60_000;
-const cache = new Map(); // month -> { at, data }
+const cache = new TenantMap(); // month -> { at, data }
 
 export const validMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
 export function daysInMonth(month) { const [y, m] = month.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); }

@@ -1,6 +1,7 @@
 // 🛡️ Pause policy widened to the four AUTOMATIC products (442 · 1391 · 159 · 424): the scope grows, every protection stays exactly as it is.
 //   Pure test (no database, no Meta): decidePause is the one function the engine asks «may this campaign be paused?».
 //   node src/scripts/pauseScopeFourProductsTest.js
+import './_testGuard.js'; // the isolated-test-database guard must be the FIRST import (see testGuardTest)
 import { decidePause, normalizePause, validatePause, pausePolicyActive } from '../services/amb/pausePolicy.js';
 let pass = 0, fail = 0;
 const ok = (label, cond, detail = '') => { if (cond) { pass++; console.log(`  ✓ ${label}`); } else { fail++; console.log(`  ✗ ${label}${detail ? ' — ' + String(detail).slice(0, 300) : ''}`); } };

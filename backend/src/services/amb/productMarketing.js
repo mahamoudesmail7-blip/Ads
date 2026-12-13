@@ -14,6 +14,7 @@
 //   Angle Discovery -> Creative Intelligence -> AI Recommendations ->
 //   User Approval -> Creative Factory handoff -> Learning Memory.
 import { prisma } from '../../prisma.js';
+import { envForWorkspace } from '../../tenancy/context.js';
 import { logger } from '../../logger.js';
 import { getConnection, getDecryptedToken } from '../metaAuth.js';
 import { getAmbSettings } from './settings.js';
@@ -33,6 +34,7 @@ import { computeOpportunityScore, computeDiagnosis, rankLocations, matchCampaign
 import { assembleNeedsAttention, assembleWinningComponents, labelCreativeIdeas, labelPostCopy, assembleDataCompleteness } from './productMarketingAssemblers.js';
 import * as PMAI from './productMarketingAI.js';
 import { mapProductByName } from '../../../../js/product-mapping.js';
+import { TenantSet } from '../../tenancy/tenantCollections.js';
 
 // Informative-only confidence numbers for the UI — never used to
 // auto-decide anything; the admin's checkbox + explicit "تأكيد الربط" click
@@ -250,7 +252,7 @@ export async function backfillProductEasyOrdersUuids(storeId = defaultStoreId(),
 // true cross-process/horizontal-scale race is not fully closable here; a
 // real DB-level uniqueness guarantee would need a migration, which is
 // explicitly out of scope for this feature.
-const namesBeingCreated = new Set();
+const namesBeingCreated = new TenantSet();
 
 /**
  * Creates internal Product rows for a batch of EasyOrders catalog items —
@@ -1371,7 +1373,7 @@ export async function recoverHistoricalProduct({ storeId, productName, dryRun = 
 // genuinely just hasn't sold anything yet. Confirmed in production: this
 // was Trendy Storeee's exact real state.
 function isOrderIngestionConfigured(storeId) {
-  if (storeId === defaultStoreId() && (process.env.EASYORDERS_WEBHOOK_SECRET || process.env.EASYORDERS_STATUS_WEBHOOK_SECRET)) return true;
+  if (storeId === defaultStoreId() && (envForWorkspace().EASYORDERS_WEBHOOK_SECRET || envForWorkspace().EASYORDERS_STATUS_WEBHOOK_SECRET)) return true;
   const diag = storeConfigDiagnosticsImpl().find((d) => d.id === storeId);
   return !!diag?.webhookSecretConfigured;
 }

@@ -27,7 +27,7 @@ const waitFor = async (expr, ms = Number(process.env.OPX_WAIT_MS) || 15000) => {
 await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
 try {
   await send('Page.navigate', { url: `${BASE}/login.html` }); await sleep(1200);
-  await js(`localStorage.setItem('noShell','1')`); const login = await js(`fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'test-owner@example.invalid',password:'Test-Owner-Only-2026!'})}).then(r=>r.status)`);
+  await js(`localStorage.setItem('noShell','1'); localStorage.setItem('opx.simple','0'); localStorage.setItem('opx.homeSeen','1')`); /* these suites were written for the FULL view; the simplified view became the default later (cc77474) and keeps «عرض كامل» as exactly the old screen */ const login = await js(`fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'test-owner@example.invalid',password:'Test-Owner-Only-2026!'})}).then(r=>r.status)`);
   if (login !== 200) { console.log('login failed (is the server running on the TEST database?) — stopping'); process.exit(2); }
 
   console.log('\n1. Shell: sidebar, workspaces, remembered workspace');
@@ -932,11 +932,11 @@ try {
     ok('saving a wrong form is refused and NOTHING is written (cost still not entered)', (await board()).find((p) => p.name === 'UIPEC Alpha').economics.cost.entered === false);
     await setIn('pl', 'scale', '120'); await setIn('pl', 'minBudget', '200'); await setIn('pl', 'maxBudget', '600'); await setIn('pl', 'dailySpendCap', '2100'); await setIn('ec', 'currentStock', '150'); await setIn('ec', 'minimumStock', '30'); await setIn('cl', 'target', '120'); await setIn('cl', 'hardStop', '220');
     await waitFor('!!document.querySelector("#peLive .opx2-kv") && !document.querySelector("#peLive .opx2-banner.bad")', 15000); await js('document.querySelector("#peSave").click(); true');
-    await waitFor('/✅[^\n]*اقتصاديات/.test(document.querySelector("#peReady").innerText)', 20000); // the checklist is replaced by the SAVED card's readiness
+    await waitFor('/✅[^\n]*حدود الـCPA/.test(document.querySelector("#peReady").innerText)', 20000); // the checklist is replaced by the SAVED card's readiness
     const alpha = (await board()).find((p) => p.name === 'UIPEC Alpha');
     ok('saved: cost 400 · shipping 60 · packaging 40 · stock 150 / min 30 · CPA 120 / 200 / 220 — and the economics are now COMPLETE with a real margin of 500', alpha.economics.cost.value === 400 && alpha.economics.shipping.value === 60 && alpha.economics.complete === true && alpha.profit.unitMargin === 500 && alpha.stock.manualCurrent === 150 && alpha.cpa.target === 120 && alpha.cpa.max === 200 && alpha.cpa.hardStop === 220, JSON.stringify(alpha.economics));
     ok('the policy is only a DRAFT (AUTOMATIC intent) — nothing active', alpha.policy.status === 'DRAFT' && alpha.policy.mode === 'AUTOMATIC' && alpha.policy.active === null);
-    ok('the checklist now shows economics / spend limits / CPA limits as ✅ and the missing campaign mapping as ❌ (honest)', await js('(()=>{ const t = document.querySelector("#peReady").innerText; return /✅[^\\n]*اقتصاديات/.test(t) && /✅[^\\n]*حدود الصرف/.test(t) && /✅[^\\n]*حدود الـCPA/.test(t) && /❌[^\\n]*مربوطة/.test(t); })()'));
+    ok('the checklist shows spend limits / CPA limits as ✅ and the missing campaign mapping as ❌ (honest); product economics are OPTIONAL by the owner decision of 2026-10-24 (ad1e46e): not a required item, never shown as a blocking ❌', await js('(()=>{ const t = document.querySelector("#peReady").innerText; return /✅[^\\n]*حدود الصرف/.test(t) && /✅[^\\n]*حدود الـCPA/.test(t) && /❌[^\\n]*مربوطة/.test(t) && !/❌[^\\n]*اقتصاديات/.test(t); })()'));
     ok('«اعتماد وتفعيل AUTOMATIC» stays DISABLED while anything is missing', await js('document.querySelector("#peAct").disabled === true'));
     await js('document.querySelector("#peCheck").click(); true'); await waitFor('/ناقص:/.test(document.querySelector("#peReady").innerText)', 15000);
     ok('«فحص الجاهزية» states what is still missing and keeps activation closed', await js('/ناقص:/.test(document.querySelector("#peReady").innerText) && document.querySelector("#peAct").disabled === true'));

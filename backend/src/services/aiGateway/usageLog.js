@@ -3,6 +3,7 @@
 // the actual AI feature it's recording (best-effort, caught + warned).
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
+import { currentWorkspace } from '../../tenancy/context.js';
 
 export async function logUsage({ feature, tier, model, promptVersion, status, cached, inputTokens, cachedInputTokens, outputTokens, imageCount, imageGenerationType, imageSize, estimatedCostUsd, requestId, error, productId, userId, durationMs }) {
   try {
@@ -16,6 +17,8 @@ export async function logUsage({ feature, tier, model, promptVersion, status, ca
         product_id: productId ?? null, user_id: userId ?? null, duration_ms: durationMs ?? null,
       },
     });
+    const ws = currentWorkspace();
+    if (ws) { const { addAiUsage } = await import('../../tenancy/platform.js'); await addAiUsage(ws.id, { calls: status === 'BLOCKED_BUDGET' ? 0 : 1, inputTokens: inputTokens || 0, outputTokens: outputTokens || 0, costUsd: estimatedCostUsd || 0, blocked: status === 'BLOCKED_BUDGET' ? 1 : 0 }).catch(() => {}); }
   } catch (err) {
     logger.warn('AI_USAGE_LOG_WRITE_FAILED', { message: err.message });
   }
@@ -71,6 +74,28 @@ export async function usageSummary() {
     mostExpensiveFeature: mostExpensiveFeature ? { feature: mostExpensiveFeature.feature, costUsd: Math.round((mostExpensiveFeature._sum.estimated_cost_usd || 0) * 1000) / 1000 } : null,
     mostExpensiveModel: mostExpensiveModel ? { model: mostExpensiveModel.model, costUsd: Math.round((mostExpensiveModel._sum.estimated_cost_usd || 0) * 1000) / 1000 } : null,
   };
+}
+
+/**
+ * Spend used for a CUSTOMER workspace's ceilings. Real recorded cost + a conservative per-call allowance for every successful, non-cached call whose price
+ * is unknown (rates are env-configured, so an unconfigured rate must never mean "unlimited"). Used for limiting only — the dashboards keep showing real numbers.
+ */
+export async function protectedCostSince(from) {
+  const [known, unknown] = await Promise.all([
+    prisma.aiUsageLog.aggregate({ where: { created_at: { gte: from } }, _sum: { estimated_cost_usd: true } }),
+    prisma.aiUsageLog.count({ where: { created_at: { gte: from }, estimated_cost_usd: null, status: 'SUCCESS', cached: false } }),
+  ]);
+  const per = Number(process.env.AI_TENANT_FALLBACK_COST_PER_CALL_USD); const fallback = Number.isFinite(per) && per >= 0 ? per : 0.01;
+  return (known._sum.estimated_cost_usd || 0) + unknown * fallback;
+}
+export const startOfDayUtc = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
+export const startOfMonthUtcExport = () => startOfMonthUtc();
+
+/** Today's (UTC) spend — the per-workspace DAILY ceiling reads this. */
+export async function todayCostUsd() {
+  const d = new Date(); const start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const agg = await prisma.aiUsageLog.aggregate({ where: { created_at: { gte: start } }, _sum: { estimated_cost_usd: true } });
+  return agg._sum.estimated_cost_usd || 0;
 }
 
 /** Month-to-date spend used by the budget guard — pure sum, no caching (call frequency is bounded by real AI calls, never hammered). */

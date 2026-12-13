@@ -12,6 +12,7 @@ import * as SC from './schema.js';
 import * as PR from './prompts.js';
 import { auditPage } from './pageAudit.js';
 import * as IP from './interestsPrompt.js';
+import { TenantMap } from '../../../tenancy/tenantCollections.js';
 
 export class StrategyError extends Error { constructor(message, status = 400, code = 'BAD_REQUEST') { super(message); this.status = status; this.code = code; } }
 const bad = (m, s = 400, c) => new StrategyError(m, s, c);
@@ -21,7 +22,7 @@ const BLOB = (id, slot) => `ps/${id}/${slot}`;
 const pid = (v) => { const n = Number(v); if (!Number.isInteger(n) || n === 0) throw bad('معرّف المنتج غير صالح.'); return n; }; // negative = a «new product» draft (see below)
 
 // ───────────── storage ─────────────
-const chains = new Map();
+const chains = new TenantMap();
 const withLock = (k, fn) => { const prev = chains.get(k) || Promise.resolve(); const run = prev.catch(() => {}).then(fn); chains.set(k, run.catch(() => {})); return run; };
 const emptyState = (productId) => ({ productId, createdAt: now(), updatedAt: now(), images: {}, commercial: { link: null, confirmed: {} }, analysis: null, targeting: null, posts: null, page: null, interests: null });
 export async function loadState(productId) {

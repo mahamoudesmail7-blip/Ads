@@ -9,12 +9,13 @@ import { addDays, cairoDate } from './dailyPlanTime.js';
 import { loadCampaignLinks } from './accountProductsToday.js';
 import { listViewAccounts } from './viewAccounts.js';
 import { logger } from '../../logger.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 import { mergeCampaigns, groupByPerson, loadAliases, systemRecords, metaEvents, sumResults, range } from './buyerActivity.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const EV_KEY = 'ba:ev:'; const CACHE_MS = { yesterday: 90_000, month: 5 * 60_000 }; const BUDGET_MS = 14_000; const CONCURRENCY = 3;
-const cache = new Map(); // mode|today -> { at, data }
-const building = new Map(); // mode|today -> { promise, progress }
+const cache = new TenantMap(); // mode|today -> { at, data }
+const building = new TenantMap(); // mode|today -> { promise, progress }
 
 // ───────────── pure ─────────────
 /** Pure: one person's campaigns → one row per PRODUCT (best first): campaigns, tests, scales, orders, spend, cost per order. A campaign with no snapshot yet adds nothing (never a fake zero); a product where NO campaign has data shows «—». */

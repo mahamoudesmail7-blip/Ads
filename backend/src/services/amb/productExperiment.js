@@ -15,6 +15,7 @@
 // IMPROVED|NO_CHANGE|WORSE|INCONCLUSIVE vocabulary, exactly as this
 // session's own Phase 1 plan called for ("reuse AmbActionResult as-is; only
 // expose its vocabulary differently").
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getProductPerformance } from './productPerformance.js';
@@ -162,8 +163,8 @@ let timer = null;
 export function startProductExperimentScheduler() {
   if (timer) return;
   const EVERY_MS = 10 * 60 * 1000;
-  timer = setInterval(() => {
-    evaluateProductExperiments().catch((err) => logger.error('Product experiment scheduler tick failed', { message: err.message }));
+  timer = tenantInterval('productExperiment', 'internal', () => {
+    return evaluateProductExperiments().catch((err) => logger.error('Product experiment scheduler tick failed', { message: err.message }));
   }, EVERY_MS);
   logger.info('Product experiment evaluation scheduler started (10m)');
 }

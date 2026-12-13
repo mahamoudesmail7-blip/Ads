@@ -1,15 +1,18 @@
 // Daily Tasks scheduler — makes sure every day's tasks are READY before anyone opens the app: builds the day once the Cairo clock passes the configured time, then refreshes it
 // (new problems get a task, vanished problems are marked auto-resolved) every `refreshMinutes`. Reads + writes only its own settings rows; never touches Meta.
+import { schedulerGate } from '../../tenancy/leader.js';
+import { tenantInterval } from '../../tenancy/scheduling.js';
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { logger } from '../../logger.js';
 import { cairoParts } from '../amb/dailyPlanTime.js';
 import { getConfig, generateDay } from './engine.js';
 import { loadDay } from './store.js';
 
-let timer = null; let busy = false;
+let timer = null; const busySlot = new TenantSlot(); // per workspace
 
 export async function tick({ now = new Date(), gen = generateDay } = {}) {
-  if (busy) return { skipped: 'busy' };
-  busy = true;
+  if (busySlot.get()) return { skipped: 'busy' };
+  busySlot.set(true);
   try {
     const cfg = await getConfig(); const o = cfg.options;
     if (!o.autoGenerate) return { skipped: 'off' };
@@ -19,12 +22,12 @@ export async function tick({ now = new Date(), gen = generateDay } = {}) {
     if (age >= o.refreshMinutes) { await gen(p.date, { now }); return { refreshed: p.date }; }
     return { skipped: 'fresh' };
   } catch (e) { logger.warn('[dailyTasks] scheduler tick failed', { message: e.message }); return { error: e.message }; }
-  finally { busy = false; }
+  finally { busySlot.clear(); }
 }
 
 export function startDailyTasksScheduler() {
   if (timer || process.env.NODE_ENV === 'test') return;
-  setTimeout(() => tick().catch(() => {}), 90_000); // shortly after boot — a restart at 9am must not leave the day empty
-  timer = setInterval(() => tick().catch(() => {}), 5 * 60_000);
+  setTimeout(schedulerGate(() => tick().catch(() => {})), 90_000); // shortly after boot — a restart at 9am must not leave the day empty
+  timer = tenantInterval('dailyTasks', 'internal', () => tick().catch(() => {}), 5 * 60_000);
   timer.unref?.();
 }

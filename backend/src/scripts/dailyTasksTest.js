@@ -1,5 +1,6 @@
 // 🧪 Daily Tasks (تاسكات اليوم) — the product-level builder (scale / fix / test / mix), fair distribution PER BUCKET, roll-over, auto-resolve, permissions, activity log, numbers, scheduler.
 //   node src/scripts/dailyTasksTest.js     (no database needed: the settings rows are an in-memory map)
+import './_testGuard.js'; // the isolated-test-database guard must be the FIRST import (see testGuardTest)
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 const __dirname = dirname(fileURLToPath(import.meta.url));

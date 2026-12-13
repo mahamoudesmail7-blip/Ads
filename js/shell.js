@@ -6,6 +6,7 @@ import { logout } from './ui-common.js';
 import { visibleGroups, NAV_GROUPS, PAGE_ALIASES, locate } from './nav-config.js';
 import { lucide } from './launch-icons.js';
 import { startBuyerNotify } from './buyer-notify.js';
+import { startSetupReminder } from './setup-reminder.js';
 
 const $ = (id) => document.getElementById(id);
 const frame = $('shFrame'); const stage = $('shStage'); const side = $('shSide'); const scrim = $('shScrim');
@@ -83,7 +84,7 @@ function renderSlides(loc, effectiveSub) {
     ? item.children.map((c) => ({ href: routeHref('ai-media-buyer.html', c.sub), icon: c.icon, label: c.label, active: c.sub === effectiveSub }))
     : group.items.map((i) => ({ href: routeHref(i.href.split('#')[0], ''), icon: i.icon, label: i.label, active: i.key === item.key }));
   const box = $('shSlides');
-  if (chips.length < 2) { box.hidden = true; return; }
+  box.hidden = true; return; // the section chip strip is removed on every page (owner request 2026-12-08); the sidebar / ☰ menu is the navigation
   box.hidden = false;
   $('shTrack').innerHTML = chips.map((c, ci) => `<a class="sh-chip ${c.active ? 'active' : ''}" style="--i:${Math.min(ci, 14)}" href="${c.href}" role="tab" aria-selected="${c.active}">${c.icon}<span>${esc(c.label)}</span></a>`).join('');
   requestAnimationFrame(() => { $('shTrack').querySelector('.sh-chip.active')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' }); updateArrows(); });
@@ -191,6 +192,7 @@ async function boot() {
   renderNav(); renderUser(); wire(); loadBadges();
   if (!location.hash) history.replaceState(null, '', '#/index.html');
   navigate();
+  startSetupReminder(user);
   startBuyerNotify({ user, onOpen: () => { location.hash = routeHref('index.html', ''); } }); // owner only: alerts when a media buyer creates a campaign / acts on his task
 }
 boot();

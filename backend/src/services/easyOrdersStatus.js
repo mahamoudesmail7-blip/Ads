@@ -17,6 +17,7 @@ import { prisma } from '../prisma.js';
 import { logger } from '../logger.js';
 import { listStores, getStoreApiKey } from './easyOrdersStores.js';
 import { EASYORDERS_API_BASE, normalizeStatus, applyStatusToOrder } from './easyOrders.js';
+import { TenantMap, tenantObject } from '../tenancy/tenantCollections.js';
 
 // ---------------------------------------------------------------------------
 // Status trust (pure judge + cached DB read)
@@ -42,7 +43,7 @@ const TRUST_NOTE_AR = {
   INSUFFICIENT_SAMPLE: 'مفيش أوردرات ناضجة كفاية للحكم على موثوقية الحالات.',
 };
 
-const trustCache = new Map(); // storeKey -> {at, value}
+const trustCache = new TenantMap(); // storeKey -> {at, value}
 const TRUST_TTL_MS = 10 * 60_000;
 export function invalidateStatusTrustCache() { trustCache.clear(); }
 
@@ -135,8 +136,8 @@ export async function resolveOrderAcrossStores(orderId, hintStoreId, deps = {}) 
 // ---------------------------------------------------------------------------
 // Reconcile (bounded, resumable, observable)
 // ---------------------------------------------------------------------------
-const lastChecked = new Map(); // orderId -> ms
-const ownerHint = new Map(); // our store tag -> store id whose key actually owns most of that tag's orders (learned), so a mis-tagged store is not probed with a guaranteed-400 key first
+const lastChecked = new TenantMap(); // orderId -> ms
+const ownerHint = new TenantMap(); // our store tag -> store id whose key actually owns most of that tag's orders (learned), so a mis-tagged store is not probed with a guaranteed-400 key first
 const cursor = { skip: 0 };
 export const RECHECK_MS = { recent: 6 * 3600_000, old: 24 * 3600_000 };
 export function resetReconcileState() { lastChecked.clear(); ownerHint.clear(); cursor.skip = 0; }
@@ -244,7 +245,7 @@ export async function auditStoreTags({ perStore = 10, deps = {} } = {}) {
 }
 
 /** Last tick summary — surfaced by diagnostics so the job is never silent again. */
-export const reconcileHealth = { lastTickAt: null, lastStats: null, running: false, ticks: 0, totals: { checked: 0, changed: 0, notFound: 0, rateLimited: 0, errors: 0 } };
+export const reconcileHealth = tenantObject(() => ({ lastTickAt: null, lastStats: null, running: false, ticks: 0, totals: { checked: 0, changed: 0, notFound: 0, rateLimited: 0, errors: 0 } })); // per workspace
 export function recordTick(stats) {
   reconcileHealth.lastTickAt = new Date().toISOString();
   reconcileHealth.lastStats = { checked: stats.checked, changed: stats.changed, notFound: stats.notFound, rateLimited: stats.rateLimited, errors: stats.errors, tagMismatch: stats.tagMismatch, stoppedEarly: stats.stoppedEarly || null };

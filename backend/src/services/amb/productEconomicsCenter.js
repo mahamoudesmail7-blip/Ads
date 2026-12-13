@@ -5,6 +5,7 @@
 //   · CPA limits → AmbOperatorProductConfig (target / max / hard stop) through the existing upsertProductConfig
 //   · policy     → a product-policy DRAFT through the existing saveDraft (it changes NOTHING until the owner activates it)
 // Rules of the house: nothing is assumed (a missing number stays «غير متوفر»); every product has its OWN policy; a product that already has an ACTIVE policy (Hair-Cap) is LOCKED here — its live settings are never touched from this screen.
+import { isOwnerWorkspace } from '../../tenancy/context.js';
 import { prisma } from '../../prisma.js';
 import { readinessList } from './operatorReadiness.js';
 import { listProductRules, getProductPolicy, saveDraft, previewPolicy, normalizePolicy, validatePolicy, overlayGlobal, getGlobalRules, loadActivePolicies } from './productPolicy.js';
@@ -48,7 +49,7 @@ export async function getProductEconomicsBoard({ scope = 'six', ids = null, now 
   const [rows, rules, cfg, gl, pause, open] = await Promise.all([deps.rows || readinessList({}), deps.rules || listProductRules({ now }), deps.config || getOperatorConfig(), getGlobalRules().catch(() => ({ active: null })), getPausePolicy(), getOpenCpaPolicy().catch(() => null)]);
   const ruleBy = new Map(rules.map((r) => [Number(r.productId), r])); const rowBy = new Map(rows.map((r) => [Number(r.productId), r]));
   const activeIds = [...(await loadActivePolicies(cfg.limits)).keys()].map((k) => Number(String(k).split(':').pop())).filter(Number.isInteger); // products already running a policy (from the policies themselves, not from campaign mappings): always shown, but LOCKED
-  const want = ids?.length ? ids.map(Number) : scope === 'all' ? [...new Set([...rows.map((r) => Number(r.productId))])] : [...PRIORITY_PRODUCT_IDS];
+  const want = ids?.length ? ids.map(Number) : (scope === 'all' || !isOwnerWorkspace()) ? [...new Set([...rows.map((r) => Number(r.productId))])] : [...PRIORITY_PRODUCT_IDS];
   const idList = [...new Set([...want, ...activeIds])].filter((x) => rowBy.has(x) || ruleBy.has(x) || activeIds.includes(x));
   const [products, ambs, opCfgs, { facts }] = await Promise.all([prisma.product.findMany({ where: { id: { in: idList } }, select: { id: true, product_name: true, store_id: true, selling_price: true, product_cost: true, shipping_cost: true, packaging_cost: true, other_cost: true, current_stock: true, minimum_stock: true } }), prisma.ambProduct.findMany({ where: { product_id: { in: idList } } }), prisma.ambOperatorProductConfig.findMany({ where: { product_id: { in: idList } } }), loadProductFactsBatch(idList, { now })]);
   const pBy = new Map(products.map((p) => [p.id, p])); const aBy = new Map(ambs.map((a) => [a.product_id, a])); const cBy = new Map(opCfgs.map((c) => [`${c.product_id}|${c.store_id}`, c]));

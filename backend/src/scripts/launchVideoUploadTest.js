@@ -10,6 +10,7 @@
 // this file guards the offline-testable mechanics going forward.
 //   node src/scripts/launchVideoUploadTest.js
 import './_testGuard.js'; // refuses to run unless DATABASE_URL is the isolated TEST database
+process.env.OPERATOR_ALLOW_META_WRITES = 'true'; // local Meta MOCK only (fetch is faked below): the central write guard must see the deployment lock open, exactly like launchQueueTest
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -130,6 +131,36 @@ console.log('\n§3 Meta rejects the upload (real error shape) — surfaces the r
   } finally {
     global.fetch = originalFetch;
   }
+}
+
+console.log('\n§3b A stalled / dropped answer from Meta is retried (same chunk, same offset) instead of failing the whole video:');
+{
+  const { isTransientUploadError } = await imp('../services/amb/launchVideoUpload.js');
+  const aborted = () => { const e = new Error('aborted'); e.name = 'AbortError'; return e; };
+  const TOTAL = 300_000; let transferred = 0; let attempts = 0; const offsets = [];
+  const meta = (failFirst) => async (url, opts) => {
+    const body = opts.body;
+    if (body instanceof URLSearchParams) { const ph = body.get('upload_phase'); if (ph === 'start') return { ok: true, json: async () => ({ video_id: 'v_retry', upload_session_id: 's', start_offset: '0', end_offset: String(TOTAL) }) }; return { ok: true, json: async () => ({ success: transferred === TOTAL }) }; }
+    attempts++; let len = 0; let off = null; for (const [k, v] of body.entries()) { if (k === 'start_offset') off = Number(v); if (k === 'video_file_chunk') len = v.size; }
+    offsets.push(off);
+    if (failFirst === 'timeout' && attempts <= 2) throw aborted(); // Meta does not answer twice in a row, then recovers
+    if (failFirst === 'always') throw aborted();
+    if (failFirst === 'bad') return { ok: false, status: 400, json: async () => ({ error: { message: 'Invalid video file', code: 100 } }) };
+    transferred += len; return { ok: true, json: async () => ({ start_offset: String(TOTAL), end_offset: String(TOTAL) }) };
+  };
+  try {
+    global.fetch = meta('timeout');
+    const r1 = await streamUploadVideoToMeta({ req: fakeFileStream(TOTAL, 50_000), adAccountId: 'act_fake', fileSize: TOTAL, token: 't', jobId: 'rj', slotKey: 'C101', retryDelaysMs: [0, 0, 0] });
+    ok('two stalled answers in a row are retried and the upload then completes', r1.videoId === 'v_retry' && attempts === 3, String(attempts));
+    ok('every retry re-sent the SAME chunk at the SAME offset, and the bytes were counted once', offsets.every((o) => o === 0) && transferred === TOTAL, JSON.stringify(offsets));
+    attempts = 0; offsets.length = 0; transferred = 0; global.fetch = meta('always');
+    let msg = ''; try { await streamUploadVideoToMeta({ req: fakeFileStream(TOTAL, 50_000), adAccountId: 'act_fake', fileSize: TOTAL, token: 't', jobId: 'rj', slotKey: 'C102', retryDelaysMs: [0, 0, 0] }); } catch (e) { msg = e.message; }
+    ok('Meta never answering ends after 4 tries with the real reason + how many tries (not a silent hang)', attempts === 4 && /Meta لم ترد/.test(msg) && /4 مرات/.test(msg), `${attempts} ${msg}`);
+    attempts = 0; global.fetch = meta('bad'); let threw = false;
+    try { await streamUploadVideoToMeta({ req: fakeFileStream(TOTAL, 50_000), adAccountId: 'act_fake', fileSize: TOTAL, token: 't', jobId: 'rj', slotKey: 'C103', retryDelaysMs: [0, 0, 0] }); } catch { threw = true; }
+    ok('a real Meta rejection (code 100) is NOT retried', threw && attempts === 1, String(attempts));
+  } finally { global.fetch = originalFetch; }
+  ok('transient = timeout / dropped connection / 5xx / Meta code 1-2; not a validation error or a throttle', isTransientUploadError({ isTimeout: true }) && isTransientUploadError(Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } })) && isTransientUploadError(Object.assign(new Error('Meta chunk transfer failed (HTTP 502)'), { metaError: {} })) && isTransientUploadError({ message: 'x', metaError: { code: 2 } }) && !isTransientUploadError({ message: 'x', metaError: { code: 100 } }) && !isTransientUploadError({ message: 'x', metaError: { code: 4 } }) && !isTransientUploadError(new Error('انقطع رفع الفيديو')));
 }
 
 console.log('§3 Video readiness check: a Meta throttle is NOT «still processing»:');

@@ -4,6 +4,7 @@
 // NEVER returns a secret value — only whether a variable is SET (boolean).
 // NEVER performs a destructive action; there is no restore/delete/migrate
 // endpoint here, on purpose, in this first version.
+import { isOwnerWorkspace } from '../tenancy/context.js';
 import { Router } from 'express';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +47,11 @@ const SAFETY_GUARD_FILES = [
 ];
 
 router.get('/', asyncRoute(async (req, res) => {
+  // MULTI-TENANT: this page describes the PLATFORM's server (deployed commit, which environment variables are set, guard files). A customer workspace gets only its own database reachability.
+  if (!isOwnerWorkspace()) {
+    let ok = false; try { await prisma.$queryRaw`SELECT 1`; ok = true; } catch { /* left false */ }
+    return res.json({ checkedAtUtc: new Date().toISOString(), scope: 'WORKSPACE', github: null, database: { connected: ok, provider: null, note: 'النسخ الاحتياطي لبياناتك بتديره إدارة المنصة.' }, environment: [], safetyGuards: [] });
+  }
   // --- GitHub / code ---
   // Railway auto-injects these for deployments connected to a GitHub repo;
   // they're absent when running locally, which is reported honestly rather

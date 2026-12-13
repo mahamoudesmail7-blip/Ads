@@ -1,4 +1,5 @@
 // AMB — TikTok campaigns. Mounted at /api/amb-tiktok. ADMIN only (it spends money). The launch runs in the background and the screen polls the draft.
+import { TenantSlot } from '../tenancy/tenantCollections.js';
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/errorHandler.js';
@@ -19,15 +20,17 @@ const bad = (message, status = 400) => Object.assign(new Error(message), { statu
 const did = (req) => { if (!DR.validDraftId(req.params.id)) throw bad('معرّف الكامبين غير صالح.'); return req.params.id; };
 
 // account snapshot (advertiser + pixels + identities) cached for a minute so the wizard does not hammer TikTok
-let acctCache = { at: 0, mode: null, data: null };
+const acctSlot = new TenantSlot(); // per workspace (TikTok accounts/pixels are that customer's data)
+const EMPTY_ACCT = () => ({ at: 0, mode: null, data: null });
+const acctCacheGet = () => acctSlot.get() || EMPTY_ACCT();
 async function accountSnapshot({ force = false } = {}) {
   const c = await KY.getConnection();
   if (c.mode === 'NONE') return null;
-  if (!force && acctCache.data && acctCache.mode === c.mode && Date.now() - acctCache.at < 60_000) return acctCache.data;
+  { const ac = acctCacheGet(); if (!force && ac.data && ac.mode === c.mode && Date.now() - ac.at < 60_000) return ac.data; }
   const { client, mode } = await KY.getClient();
   const [info, pixels, identities] = await Promise.all([client.advertiserInfo(), client.pixels().catch(() => []), client.identities().catch(() => [])]);
-  acctCache = { at: Date.now(), mode, data: { mode, info, pixels, identities } };
-  return acctCache.data;
+  const fresh = { at: Date.now(), mode, data: { mode, info, pixels, identities } }; acctSlot.set(fresh);
+  return fresh.data;
 }
 const ctxOf = (snap) => ({ timeZone: snap?.info?.timezone || 'Africa/Cairo', currency: snap?.info?.currency || '', now: new Date() });
 
@@ -85,8 +88,8 @@ router.get('/oauth/callback', asyncRoute(async (req, res) => {
 }));
 router.get('/oauth/last', asyncRoute(async (_req, res) => res.json({ last: await OA.takeLastCallback() })));
 router.get('/oauth/accounts', asyncRoute(async (_req, res) => res.json({ accounts: await OA.listAccounts() })));
-router.post('/oauth/accounts/:id/activate', asyncRoute(async (req, res) => { acctCache = { at: 0, mode: null, data: null }; res.json(await OA.setActive(advId(req))); }));
-router.delete('/oauth/accounts/:id', asyncRoute(async (req, res) => { acctCache = { at: 0, mode: null, data: null }; res.json(await OA.disconnect(advId(req))); }));
+router.post('/oauth/accounts/:id/activate', asyncRoute(async (req, res) => { acctSlot.clear(); res.json(await OA.setActive(advId(req))); }));
+router.delete('/oauth/accounts/:id', asyncRoute(async (req, res) => { acctSlot.clear(); res.json(await OA.disconnect(advId(req))); }));
 /** Permission check for one linked account — READ-ONLY (advertiser info, pixels, identities). */
 router.get('/oauth/accounts/:id/check', asyncRoute(async (req, res) => {
   const id = advId(req); const t = await OA.getTokenFor(id); if (!t) throw bad('الحساب ده مش مربوط.', 404);
@@ -105,12 +108,12 @@ router.get('/status', asyncRoute(async (_req, res) => res.json(await KY.getStatu
 router.post('/connect', asyncRoute(async (req, res) => {
   const { token, advertiserId } = req.body || {};
   const status = await KY.saveCredentials({ token, advertiserId });
-  acctCache = { at: 0, mode: null, data: null };
+  acctSlot.clear();
   try { const snap = await accountSnapshot({ force: true }); res.json({ status, account: snap.info, pixels: snap.pixels.length }); }
   catch (e) { res.status(200).json({ status, error: { message: e.message, ...explainTikTokError(e) } }); } // saved, but TikTok did not accept it: say why
 }));
-router.post('/connect/mock', asyncRoute(async (req, res) => { acctCache = { at: 0, mode: null, data: null }; res.json(await KY.setMock(!!req.body?.on)); }));
-router.delete('/connect', asyncRoute(async (_req, res) => { acctCache = { at: 0, mode: null, data: null }; res.json(await KY.clearCredentials()); }));
+router.post('/connect/mock', asyncRoute(async (req, res) => { acctSlot.clear(); res.json(await KY.setMock(!!req.body?.on)); }));
+router.delete('/connect', asyncRoute(async (_req, res) => { acctSlot.clear(); res.json(await KY.clearCredentials()); }));
 router.get('/account', asyncRoute(async (req, res) => {
   try { const snap = await accountSnapshot({ force: req.query.refresh === '1' }); res.json(snap ? { connected: true, ...snap } : { connected: false }); }
   catch (e) { res.json({ connected: false, error: { message: e.message, ...explainTikTokError(e) } }); }

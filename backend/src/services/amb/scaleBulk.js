@@ -7,6 +7,7 @@
 // done are real and recorded in ambScaleDecision). A failure of one campaign never stops the others.
 import crypto from 'node:crypto';
 import { classifyScaleError } from './scaleErrors.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 export const MAX_ITEMS = 15;
 // A scale itself is ~10–20 s of Meta calls (measured on this system's last 12 days); the old 60 s default gap (2 min in the screen) was ~90% idle time. Fast by default, still stoppable: the sequencer stops by itself on a Meta rate limit.
@@ -18,7 +19,7 @@ export const WAIT_PER_CAMPAIGN_MS = 5 * 60_000;
 /** …counted from when the clone STARTS. A campaign whose clone is still QUEUED behind another batch (the clone chain runs one batch at a time — other accounts' bulks included) may wait this long for its turn before the bulk gives up. */
 export const WAIT_IN_QUEUE_MS = 40 * 60_000;
 
-const batches = new Map(); // id -> batch
+const batches = new TenantMap(); // id -> batch
 /** The key of the ad account a bulk scale builds inside (null = the connected account). Every account runs its OWN batch: Ahmed Samy's keeps going while Hady's starts. */
 export const accountKeyOf = (adAccountId) => (adAccountId ? String(adAccountId) : 'PRIMARY');
 const runningOf = (key) => [...batches.values()].find((x) => x.status === 'RUNNING' && x.accountKey === key) || null;

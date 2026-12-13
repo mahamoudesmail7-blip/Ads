@@ -16,6 +16,8 @@
 //      raised through the SAME generic raiseAlert() pipeline, under a
 //      distinct 'LIVE_CAMPAIGN' category so they're never confused with
 //      Incident Center's own 'INCIDENT' category rows.
+import { tenantInterval } from '../../tenancy/scheduling.js';
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { logger } from '../../logger.js';
 import { getAmbSettings } from './settings.js';
 import { candidateProductIds } from './audienceBreakdownSync.js';
@@ -114,14 +116,14 @@ let timer = null;
 export function startLiveCampaignAlertsScheduler() {
   if (timer) return;
   const TICK_MS = 60 * 1000;
-  let lastRunAt = 0;
-  timer = setInterval(async () => {
+  const lastRunSlot = new TenantSlot(); // per workspace interval gate
+  timer = tenantInterval('liveAlerts', 'internal', async () => {
     try {
       const settings = await getAmbSettings();
       if (!settings.ambLiveAlertsEnabled) return;
       const intervalMs = Math.max(5, Number(settings.ambLiveAlertIntervalMinutes) || 30) * 60 * 1000;
-      if (Date.now() - lastRunAt < intervalMs) return;
-      lastRunAt = Date.now();
+      if (Date.now() - (lastRunSlot.get() || 0) < intervalMs) return;
+      lastRunSlot.set(Date.now());
       await runLiveCampaignAlertsTick();
     } catch (err) {
       logger.error('AMB live-campaign alerts scheduler tick failed', { message: err.message });

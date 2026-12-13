@@ -16,6 +16,7 @@ import { loadProductFactsBatch } from './productFactsBatch.js';
 import { zonesFor } from './campaignBoard.js';
 import { cairoDate, addDays } from './dailyPlanTime.js';
 import { getZeroSpendPolicy, classifyWinner } from './zeroSpendCheck.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const j = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const bad = (message, code = 'BAD_REQUEST', status = 400) => { const e = new Error(message); e.status = status; e.code = code; return e; };
@@ -90,7 +91,7 @@ function condOk(row, c) {
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // result cache: 45 s (the Meta snapshots only change every ~15 min; decisions / plans are re-read on every build). A build with PROVISIONAL numbers (Easy Orders catalogue not loaded yet) lives only 5 s.
 // Anything that CHANGES what the list shows (creating a draft) clears it explicitly — see invalidateQueryCache(); previews, snapshots, exports and plan creation always bypass it (noCache).
-const CACHE = new Map(); const CACHE_MS = 45_000; const CACHE_PROVISIONAL_MS = 5_000; const INFLIGHT = new Map();
+const CACHE = new TenantMap(); const CACHE_MS = 45_000; const CACHE_PROVISIONAL_MS = 5_000; const INFLIGHT = new TenantMap();
 export const __clearQueryCache = () => { CACHE.clear(); INFLIGHT.clear(); };
 export const invalidateQueryCache = __clearQueryCache;
 const pct = (a, b) => (a == null || b == null || b === 0 ? null : Math.round(((a - b) / b) * 100));

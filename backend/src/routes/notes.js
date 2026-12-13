@@ -8,6 +8,7 @@ router.use(requireAuth);
 
 router.get('/', asyncRoute(async (req, res) => {
   const { productId } = req.query;
+  if (!Number.isInteger(Number(productId))) return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'productId مطلوب.' });
   const rows = await prisma.productNote.findMany({ where: { product_id: Number(productId) }, orderBy: { created_at: 'desc' } });
   res.json(rows);
 }));

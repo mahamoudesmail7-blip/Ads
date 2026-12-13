@@ -29,6 +29,7 @@ import crypto from 'crypto';
 import { prisma } from '../prisma.js';
 import { logger } from '../logger.js';
 import { generateText, TIERS, isAiConfigured, getOpenAiHealth } from './aiGateway/index.js';
+import { TenantMap } from '../tenancy/tenantCollections.js';
 
 const LOG_PREFIX = '[AdAnalysis]';
 // Bumped whenever the extraction/prompt/output shape changes, so a stale
@@ -588,7 +589,7 @@ const DECISION_SYSTEM_PROMPT = `إنت مساعد قرارات إعلانية. �
 }
 قواعد: 3-5 عناصر في testOpportunities. "underused" مش معناها بالضرورة "أفضل" — نبّه على كده صراحة في why لو محتاج. ممنوع تدّعي إن المنافسين رابحين إلا لو في بيانات أداء حقيقية (مفيش هنا) — ركز على الأنماط والفرص بس. استخدم عبارة "يستحق الاختبار" لأي زاوية أو صيغة مقترحة — ممنوع تمامًا كلمة "رابحة" أو "فايزة" أو أي وصف بيدّعي نتيجة أداء حقيقية غير موجودة.`;
 
-const decisionIntelligenceCache = new Map(); // searchId -> {statsHash, result} — process-lifetime only, same "no new infra" convention as apifyMetaAdLibraryProvider.js's statusCache; safe to lose on restart, regenerated on next request.
+const decisionIntelligenceCache = new TenantMap(); // searchId -> {statsHash, result} — process-lifetime only, same "no new infra" convention as apifyMetaAdLibraryProvider.js's statusCache; safe to lose on restart, regenerated on next request.
 
 function deterministicDecisionFallback(agg) {
   const topCta = agg.ctas[0];

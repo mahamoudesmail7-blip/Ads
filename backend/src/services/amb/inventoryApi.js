@@ -7,8 +7,10 @@
 // nothing here can reach Meta (no executor import); a duplicate or older event can never change the stock.
 import crypto from 'node:crypto';
 import { prisma } from '../../prisma.js';
+import { envForWorkspace } from '../../tenancy/context.js';
 import { logger } from '../../logger.js';
 import { getOperatorConfig } from './operatorStore.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 export const SOURCE_WEBHOOK = 'INVENTORY_API/WEBHOOK';
 export const SOURCE_RECONCILE = 'INVENTORY_API/RECONCILE';
@@ -185,7 +187,7 @@ function matchOne(it, { L, bySku, byUuid, byName, explicit }) {
 // 4. APPLY (I/O) — InventorySnapshot is the store. Idempotent, order-safe, per-warehouse, per-product serialised.
 // =====================================================================================================================
 const cairoDate = (d) => new Date(d.getTime() + 3 * MS_H).toISOString().slice(0, 10);
-const locks = new Map();
+const locks = new TenantMap();
 async function withLock(key, fn) { const prev = locks.get(key) || Promise.resolve(); let rel; const next = new Promise((r) => { rel = r; }); locks.set(key, prev.then(() => next)); await prev; try { return await fn(); } finally { rel(); if (locks.get(key) === next) locks.delete(key); } }
 
 export async function latestApiSnapshot(productId) {
@@ -397,5 +399,5 @@ export async function inventoryOverview({ now = new Date() } = {}) {
   const unresolved = unresolvedRows.map((r) => ({ id: r.id, at: r.created_at, status: r.error, ...(j(r.input_json, {}) || {}) }));
   const lastRec = await lastReconcileResult();
   const byState = rows.reduce((a, r) => (a[r.state] = (a[r.state] || 0) + 1, a), {});
-  return { configured: { webhookSecret: !!process.env.INVENTORY_WEBHOOK_SECRET, authMode: process.env.INVENTORY_WEBHOOK_AUTH_MODE || 'auto', adapter: process.env.INVENTORY_WEBHOOK_ADAPTER || 'canonical', apiReconcile: false }, staleHours: await getStaleHours(), counts: { productsWithApiData: rows.length, primary: rows.filter((r) => r.primary).length, byState, unresolved: unresolved.length }, products: rows, unresolved, links: Object.entries(cfg.limits?.inventoryLinks || {}).map(([key, v]) => ({ key, ...v })), lastReconcile: lastRec };
+  return { configured: { webhookSecret: !!envForWorkspace().INVENTORY_WEBHOOK_SECRET, authMode: envForWorkspace().INVENTORY_WEBHOOK_AUTH_MODE || 'auto', adapter: process.env.INVENTORY_WEBHOOK_ADAPTER || 'canonical', apiReconcile: false }, staleHours: await getStaleHours(), counts: { productsWithApiData: rows.length, primary: rows.filter((r) => r.primary).length, byState, unresolved: unresolved.length }, products: rows, unresolved, links: Object.entries(cfg.limits?.inventoryLinks || {}).map(([key, v]) => ({ key, ...v })), lastReconcile: lastRec };
 }

@@ -3,6 +3,8 @@
 //   · one alert per account (dedupeKey), re-raised at most every 6 hours while it stays low (a read alert reappears as a reminder);
 //   · when the balance is back above the threshold the alert is marked read (resolved);
 //   · accounts whose payment method is not a prepaid balance (a card) or whose balance can't be read are skipped — never guessed.
+import { schedulerGate } from '../../tenancy/leader.js';
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { logger } from '../../logger.js';
 import { prisma } from '../../prisma.js';
 import { getDecryptedToken, getConnectionUnscoped } from '../metaAuth.js';
@@ -77,8 +79,8 @@ export function startFundsWatch() {
       logger.error('[fundsWatch] tick failed', { message: err.message });
     }
   };
-  setTimeout(tick, 90_000).unref?.();
-  timer = setInterval(tick, WATCH_EVERY_MS);
+  setTimeout(schedulerGate(tick), 90_000).unref?.();
+  timer = tenantInterval('fundsWatch', 'sync', tick, WATCH_EVERY_MS);
   timer.unref?.();
   logger.info('Funds watch started (15 min)');
 }

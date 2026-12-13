@@ -10,6 +10,7 @@
 //
 // All the real work + guards live in the services. This file is just the
 // heartbeat. It keeps working with the browser closed / user logged out.
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { logger } from '../../logger.js';
 import { activateDueJobs, reconcileNativeScheduledJobs, autoResumeFailedBatches, recoverOrphanedBatches } from './cloneEngine.js';
 import { runDueCampaignSchedules } from './campaignSchedule.js';
@@ -33,6 +34,6 @@ export function startAmbCloneScheduler() {
     try { await runDueCampaignSchedules(); }
     catch (err) { logger.error('AMB campaign schedule tick failed', { message: err.message }); }
   };
-  timer = setInterval(tick, TICK_MS);
+  timer = tenantInterval('clone', 'automation', tick, TICK_MS);
   logger.info('AMB clone + campaign-schedule scheduler started (60s tick)');
 }

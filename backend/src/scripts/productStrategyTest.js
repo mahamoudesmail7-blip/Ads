@@ -1,6 +1,7 @@
 // 🧪 AI Product Targeting & Creative Strategy — the pure rules (confirmed vs inferred, forbidden claims, invented prices / discounts / shipping, post structure, interest matching) and the engine
 // (photos upload + validation, analysis, targeting + Meta verification, 5 posts + retry, edit / regenerate / revert / approve, persistence) with fakes for the AI, Meta and Easy Orders.
 //   node src/scripts/productStrategyTest.js      (no database, no network, no AI key needed)
+import './_testGuard.js'; // the isolated-test-database guard must be the FIRST import (see testGuardTest)
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 const __dirname = dirname(fileURLToPath(import.meta.url));

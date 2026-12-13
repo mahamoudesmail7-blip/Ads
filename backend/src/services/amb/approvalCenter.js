@@ -3,6 +3,7 @@
 //   plans (daily / independent) that are prepared and not yet approved.
 // It only READS and shapes; approving/rejecting goes through the existing official routes (engine → bridge → executor). Bulk approval is limited to low-risk actions that passed every
 // check, needs the owner to confirm the exact campaign count and exposed budget, saves a snapshot, and every campaign is re-validated live at its own execution.
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { dashAcctWhere, planAcctWhere } from './acctFilter.js';
 import { prisma } from '../../prisma.js';
 import { getOperatorConfig } from './operatorStore.js';
@@ -76,15 +77,15 @@ export async function saveBulkSnapshot({ preview, userId }) {
   return prisma.ambOperatorEvent.create({ data: { kind: 'BULK_APPROVAL_SNAPSHOT', actor: 'USER', actor_id: userId ?? null, note: `موافقة جماعية: ${preview.count} قرار، ميزانية معرّضة ${preview.exposedBudget}`, data_json: JSON.stringify({ count: preview.count, exposedBudget: preview.exposedBudget, items: preview.items, savedAt: new Date().toISOString() }).slice(0, 8000) } });
 }
 
-let activeCache = null;
+const activeCache = new TenantSlot();
 /** ACTIVE campaigns in the latest Meta sync (one cheap query, cached 2 minutes) — the full campaign list is far too heavy for a status bar. */
 export async function activeCampaignCount(adAccountId, { now = new Date() } = {}) {
   if (!adAccountId) return null;
-  if (activeCache && activeCache.id === adAccountId && now.getTime() - activeCache.at < 120_000) return activeCache.n;
+  const ac = activeCache.get(); if (ac && ac.id === adAccountId && now.getTime() - ac.at < 120_000) return ac.n;
   const last = await prisma.metaPerformanceSnapshot.findFirst({ where: { level: 'campaign', ad_account_id: adAccountId }, orderBy: { snapshot_at: 'desc' }, select: { snapshot_at: true } });
   if (!last) return null;
   const rows = await prisma.metaPerformanceSnapshot.findMany({ where: { level: 'campaign', ad_account_id: adAccountId, campaign_status: 'ACTIVE', snapshot_at: { gte: new Date(last.snapshot_at.getTime() - 5 * 60_000) } }, distinct: ['campaign_id'], select: { campaign_id: true } });
-  activeCache = { id: adAccountId, at: now.getTime(), n: rows.length }; return rows.length;
+  activeCache.set({ id: adAccountId, at: now.getTime(), n: rows.length }); return rows.length;
 }
 
 /** The four numbers under the status row. */

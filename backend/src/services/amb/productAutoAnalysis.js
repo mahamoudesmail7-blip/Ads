@@ -6,9 +6,11 @@
 // when there isn't one yet or the decision has genuinely, materially
 // changed — never spamming an identical row every tick, and never
 // requiring the user to press "تحليل منتج جديد".
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getConnection } from '../metaAuth.js';
+import { isAccountThrottled } from '../metaAssetCache.js';
 import { getAmbSettings } from './settings.js';
 import { resolveProductCampaigns } from './productPerformance.js';
 import { buildProductDecisionPackage, persistProductDecision } from './productDecision.js';
@@ -47,6 +49,7 @@ export async function runAutoAnalysis() {
   const connection = await getConnection();
   const adAccountId = connection?.selected_ad_account_id;
   if (!adAccountId) return { scanned: 0, analyzed: 0, changed: 0, reason: 'NO_AD_ACCOUNT' };
+  if (isAccountThrottled(adAccountId)) return { scanned: 0, analyzed: 0, changed: 0, reason: 'ACCOUNT_BUSY' }; // heavy optional read (audience breakdowns): it stays off an ad account Meta is throttling, so the launch / scale can use the quota
   const settings = await getAmbSettings();
   const { resolveOperationalWindowName } = await import('./productDossier.js');
   const windowName = resolveOperationalWindowName(settings);
@@ -55,6 +58,7 @@ export async function runAutoAnalysis() {
   let scanned = 0, analyzed = 0, changed = 0;
 
   for (const { id: ambProductId, product_id: productId } of ambProducts) {
+    if (isAccountThrottled(adAccountId)) break; // the account became busy while this run was going — stop reading, the next run continues
     scanned++;
     try {
       const campaigns = await resolveProductCampaigns(productId);
@@ -84,8 +88,8 @@ let timer = null;
 export function startProductAutoAnalysisScheduler() {
   if (timer) return;
   const EVERY_MS = 30 * 60 * 1000;
-  timer = setInterval(() => {
-    runAutoAnalysis().catch((err) => logger.error('Product auto-analysis scheduler tick failed', { message: err.message }));
+  timer = tenantInterval('productAutoAnalysis', 'internal', () => {
+    return runAutoAnalysis().catch((err) => logger.error('Product auto-analysis scheduler tick failed', { message: err.message }));
   }, EVERY_MS);
   logger.info('Product auto-analysis scheduler started (30m)');
 }

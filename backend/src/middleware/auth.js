@@ -7,6 +7,9 @@
 // days) — re-checking status on every request closes that gap.
 import jwt from 'jsonwebtoken';
 import { prisma } from '../prisma.js';
+import { multiTenantEnabled, runInWorkspace, OWNER_WORKSPACE_ID } from '../tenancy/context.js';
+import { getWorkspace } from '../tenancy/platform.js';
+import { ensureWorkspaceStoresLoaded } from '../services/easyOrdersDbStores.js';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -22,19 +25,42 @@ export async function requireAuth(req, res, next) {
     return res.status(401).json({ error: expired ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN', message: expired ? 'انتهت صلاحية الجلسة، سجل دخول تاني.' : 'جلسة غير صالحة.' });
   }
 
-  // Wrapped explicitly: this middleware is mounted directly (`router.use(requireAuth)`)
-  // rather than through asyncRoute() everywhere it's used, and Express 4 does not
-  // auto-forward a rejected promise from middleware to the error handler.
+  // MULTI-TENANT: the workspace comes ONLY from the server-signed token (`ws`; tokens issued before multi-tenancy have none = the owner workspace) — never from a header,
+  // query or body. From here on everything this request touches (prisma, caches, stores, AI limits) runs inside that workspace.
+  if (multiTenantEnabled()) {
+    let ws;
+    try { ws = await getWorkspace(payload.ws ?? OWNER_WORKSPACE_ID); } catch (err) { return next(err); }
+    if (!ws) return res.status(401).json({ error: 'INVALID_TOKEN', message: 'جلسة غير صالحة — سجل دخول تاني.' });
+    if (ws.status !== 'ACTIVE') return res.status(403).json({ error: 'WORKSPACE_SUSPENDED', message: 'مساحة العمل دي موقوفة — تواصل مع إدارة المنصة.' });
+    return runInWorkspace(ws, () => loadUser(payload, req, res, next, ws));
+  }
+  return loadUser(payload, req, res, next, null);
+}
+
+// Wrapped explicitly: this is mounted directly (`router.use(requireAuth)`) rather than through asyncRoute() everywhere it's used, and Express 4 does not
+// auto-forward a rejected promise from middleware to the error handler.
+async function loadUser(payload, req, res, next, ws) {
   try {
     const user = await prisma.user.findUnique({ where: { id: payload.id } });
     if (!user || user.status !== 'ACTIVE') {
       return res.status(401).json({ error: 'ACCOUNT_NOT_ACTIVE', message: 'الحساب مش متاح حاليًا — سجل دخول تاني.' });
     }
+    if (ws && user.email.toLowerCase() !== String(payload.email || '').toLowerCase()) {
+      return res.status(401).json({ error: 'INVALID_TOKEN', message: 'جلسة غير صالحة — سجل دخول تاني.' }); // a token of another account that happens to share a numeric id
+    }
     req.user = { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: user.is_owner, permissions: JSON.parse(user.permissions || '{}') };
+    if (ws) { req.workspace = ws; await ensureWorkspaceStoresLoaded(); }
     next();
   } catch (err) {
     next(err);
   }
+}
+
+/** Platform administration (customers, plans, AI switches): ONLY the founding owner of the platform owner's own workspace. */
+export function requirePlatformAdmin(req, res, next) {
+  if (!multiTenantEnabled()) return res.status(404).json({ error: 'NOT_FOUND', message: 'غير متاح.' });
+  if (!req.user?.is_owner || !req.workspace?.isOwner) return res.status(403).json({ error: 'FORBIDDEN', message: 'لوحة إدارة المنصة متاحة لمالك المنصة بس.' });
+  next();
 }
 
 /** requireRole('ADMIN') or requireRole('ADMIN', 'MANAGER') — any listed role passes. is_owner always passes regardless of role list. */

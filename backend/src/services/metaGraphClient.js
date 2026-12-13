@@ -1101,8 +1101,10 @@ export async function getUserPages(token, { force = false } = {}) {
 }
 
 /** LAZY: the Instagram professional account linked to ONE Facebook Page. Quiet (null on a permission gap). No instagram_* scope needed — reads the Page's connected/business IG edge. */
+/** A read that failed for ANY reason (a blip, a throttle) is retried once; if it still fails it is reported as UNKNOWN (rateLimited:true), never as «nothing there» — that made the wizard say «no Instagram» on a transient Meta error and cache it. */
+async function probeStable(path, params, token) { let r = await graphGetProbe(path, params, token); if (!r.ok) { await new Promise((res) => setTimeout(res, 700)); r = await graphGetProbe(path, params, token); } return r.ok ? r : { ...r, rateLimited: true }; }
 export async function getPageInstagramEx(token, pageId) {
-  const r = await graphGetProbe(`/${pageId}`, { fields: 'connected_instagram_account{id,username},instagram_business_account{id,username}' }, token);
+  const r = await probeStable(`/${pageId}`, { fields: 'connected_instagram_account{id,username},instagram_business_account{id,username}' }, token);
   const ig = r.data?.connected_instagram_account || r.data?.instagram_business_account;
   return { instagram: ig?.id ? { id: String(ig.id), username: ig.username || ig.id } : null, rateLimited: !!r.rateLimited };
 }
@@ -1113,11 +1115,11 @@ export async function getPageInstagram(token, pageId) { return (await getPageIns
  * Needs the Page's own access token (from /me/accounts). Returns { pageBacked: {id, username}|null, rateLimited }.
  */
 export async function getPageBackedInstagramEx(token, pageId) {
-  const acc = await graphGetProbe('/me/accounts', { fields: 'id,access_token', limit: 200 }, token);
+  const acc = await probeStable('/me/accounts', { fields: 'id,access_token', limit: 200 }, token);
   if (!acc.ok) return { pageBacked: null, rateLimited: !!acc.rateLimited };
   const pageToken = (acc.data?.data || []).find((p) => String(p.id) === String(pageId))?.access_token;
   if (!pageToken) return { pageBacked: null, rateLimited: false };
-  const r = await graphGetProbe(`/${pageId}/page_backed_instagram_accounts`, { fields: 'id,name' }, pageToken);
+  const r = await probeStable(`/${pageId}/page_backed_instagram_accounts`, { fields: 'id,name' }, pageToken);
   const row = (r.data?.data || [])[0];
   return { pageBacked: row?.id ? { id: String(row.id), username: row.name || null } : null, rateLimited: !!r.rateLimited };
 }

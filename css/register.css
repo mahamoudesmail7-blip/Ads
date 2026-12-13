@@ -1,0 +1,10 @@
+/* register.html in the same dark purple as the sign-in and connect pages (loaded after style.css) */
+html, body { background: #0c0726 radial-gradient(900px 600px at 50% -10%, #2b1468 0%, transparent 70%) no-repeat fixed; color: #f4f1ff; font-family: Cairo, system-ui, sans-serif; }
+.card { background: rgba(38, 24, 90, .72); border: 1px solid rgba(160, 130, 255, .25); border-radius: 22px; box-shadow: 0 24px 60px rgba(0, 0, 0, .35); color: #f4f1ff; }
+.card label, .card .section-title, .card a { color: #f4f1ff; }
+.card .faint, #setupBanner { color: #b6add6; }
+#setupBanner { border-color: rgba(160, 130, 255, .25) !important; background: rgba(12, 7, 38, .45); font-size: 14px; }
+.card input { background: rgba(12, 7, 38, .7); border: 1px solid rgba(160, 130, 255, .25); color: #f4f1ff; border-radius: 12px; }
+.card input:focus { border-color: #b259ff; box-shadow: 0 0 0 3px rgba(160, 80, 255, .25); }
+.card .btn { background: linear-gradient(100deg, #6b14ff, #a53bff 55%, #f056e6); border: 0; color: #fff; border-radius: 13px; font-weight: 800; }
+.theme-toggle, .theme-switch, [class^="theme-toggle"] { display: none !important; }

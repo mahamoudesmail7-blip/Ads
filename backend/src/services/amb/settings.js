@@ -3,11 +3,15 @@
 // a new field never needs a migration. Every key is prefixed `amb` so it can
 // never collide with an existing threshold. Read-through with defaults so a
 // fresh install behaves sensibly before the owner ever opens Settings.
+import { assertAdAccountLimit } from '../../tenancy/limits.js';
+import { isOwnerWorkspace } from '../../tenancy/context.js';
 import { prisma } from '../../prisma.js';
 
 // Every dangerous automatic action defaults OFF. Approval Mode is the default
 // operating mode. Autopilot is disabled until the owner explicitly turns it
 // on AND enables the specific action classes below.
+// MULTI-TENANT: the defaults below include the PLATFORM OWNER's own ad accounts (ambViewAccountIds). A customer workspace must start with NONE of them.
+export const TENANT_AMB_OVERRIDES = Object.freeze({ ambViewAccountIds: [], ambReportOnlyAccountIds: [] });
 export const AMB_DEFAULT_SETTINGS = {
   ambExecutionMode: 'APPROVAL',        // ADVISORY | APPROVAL | AUTOPILOT
   ambSyncIntervalMinutes: 15,
@@ -102,11 +106,14 @@ export const AMB_DEFAULT_SETTINGS = {
   ambStockGuardVelocityWindowDays: 14, // trailing window used to compute real sales velocity for days-remaining
 };
 
+/** The defaults of the CURRENT workspace: the owner's workspace keeps today's values exactly; any other workspace starts without the owner's ad accounts. */
+export function ambDefaults() { return isOwnerWorkspace() ? AMB_DEFAULT_SETTINGS : { ...AMB_DEFAULT_SETTINGS, ...TENANT_AMB_OVERRIDES }; }
+
 /** Merged AMB settings — DEFAULTS <- whatever the owner saved. Only the `amb…` keys are returned. */
 export async function getAmbSettings() {
   const row = await prisma.settings.findUnique({ where: { id: 'default' } });
   const saved = row ? JSON.parse(row.data) : {};
-  const out = { ...AMB_DEFAULT_SETTINGS };
+  const out = { ...ambDefaults() };
   for (const k of Object.keys(AMB_DEFAULT_SETTINGS)) {
     if (saved[k] !== undefined && saved[k] !== null) out[k] = saved[k];
   }
@@ -118,6 +125,7 @@ export async function saveAmbSettings(patch) {
   const row = await prisma.settings.findUnique({ where: { id: 'default' } });
   const current = row ? JSON.parse(row.data) : {};
   const clean = {};
+  if (patch && ('ambViewAccountIds' in patch)) { const conn = await prisma.metaConnection.findUnique({ where: { id: 'default' } }).catch(() => null); assertAdAccountLimit({ selected: conn?.selected_ad_account_id || null, viewIds: patch.ambViewAccountIds }); } // plan limit on ad accounts
   for (const [k, v] of Object.entries(patch || {})) {
     if (!k.startsWith('amb')) continue; // never let this endpoint write a non-AMB setting
     if (!(k in AMB_DEFAULT_SETTINGS)) continue;

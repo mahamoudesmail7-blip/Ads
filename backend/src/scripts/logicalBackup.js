@@ -52,6 +52,25 @@ function allModelNames() {
   return Object.keys(prisma).filter((k) => !k.startsWith('$') && !k.startsWith('_') && typeof prisma[k]?.findMany === 'function');
 }
 
+/** One page of a model. A dropped connection (Neon pooler resets on a long run) must not kill a multi-hour backup: retry the SAME page with back-off + a fresh connection (read-only, so a retry can never double-write). */
+async function fetchPage(modelName, cursor) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await prisma[modelName].findMany({
+        take: PAGE_SIZE,
+        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+        orderBy: { id: 'asc' },
+      });
+    } catch (e) {
+      if (e?.name === 'PrismaClientValidationError') return prisma[modelName].findMany(); // the model has no usable id cursor: keep the old fallback (single full read). Every other error = a connection hiccup → retry.
+      if (attempt >= 40) throw e; // ~15 min of patience
+      console.warn(`[logicalBackup] ${modelName}: connection lost, retry ${attempt}/40`);
+      await new Promise((r) => setTimeout(r, Math.min(30000, 2000 * attempt)));
+      try { await prisma.$disconnect(); await prisma.$connect(); } catch { /* the next attempt reconnects lazily */ }
+    }
+  }
+}
+
 /**
  * Every row of one model, paginated. READ-ONLY: only ever calls
  * findMany() — never create/update/delete/upsert, never a raw SQL write.
@@ -65,11 +84,7 @@ async function fetchAllRows(modelName) {
   let cursor;
   const rows = [];
   for (;;) {
-    const page = await prisma[modelName].findMany({
-      take: PAGE_SIZE,
-      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-      orderBy: { id: 'asc' },
-    }).catch(async () => prisma[modelName].findMany());
+    const page = await fetchPage(modelName, cursor);
     if (!page.length) break;
     rows.push(...page);
     if (page.length < PAGE_SIZE || page[page.length - 1]?.id === undefined) break;
@@ -111,11 +126,7 @@ async function* backupLines(models, onProgress) {
     let cursor;
     let count = 0;
     for (;;) {
-      const page = await prisma[model].findMany({
-        take: PAGE_SIZE,
-        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-        orderBy: { id: 'asc' },
-      }).catch(async () => prisma[model].findMany());
+      const page = await fetchPage(model, cursor);
       if (!page.length) break;
       for (const row of page) yield JSON.stringify({ type: 'row', model, data: row }) + '\n';
       count += page.length;

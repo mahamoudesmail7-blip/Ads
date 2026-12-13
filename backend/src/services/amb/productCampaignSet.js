@@ -6,6 +6,7 @@
 //   2. a campaign linked to ANOTHER product is never counted;
 //   3. an unlinked campaign is counted when its family is selected. A family is selected by default when it holds linked campaigns of this product
 //      and at least 80 % of the family's linked campaigns are this product's; the owner can tick / untick any family on the card.
+//      A family named like the product's own STORE PAGE ("/products/LumiSense" → "LumiSense - Scale") is selected too, unless it is mostly linked to another product.
 // DISPLAY ONLY: nothing is persisted and nothing here feeds a decision (name matching stays out of every decision path).
 // The pure functions take plain data so they can be tested without a database.
 import { nameFamily } from './accountProductsToday.js';
@@ -68,17 +69,56 @@ export function similarFamilies(fams, coreKeys) {
   return out.sort((a, b) => fams.get(b).campaigns.length - fams.get(a).campaigns.length).slice(0, MAX_SUGGESTIONS);
 }
 
+export const PAGE_MIN_ORDERS = 5;
+export const PAGE_MIN_SHARE = 0.4;
+/** A campaign family and a store page are compared without marks, spaces, hyphens or a "(CBO)" note. Pure. */
+export const pageMatchKey = (v) => String(v || '').replace(/\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+
+/**
+ * Which store pages sell a product. rows: [{ slug, productKey, orders }] for EVERY product (an order records the product page its visitor landed on).
+ * A page is the product's when it holds the most orders landing there: at least 5, at least 40 % of the page, and twice the next product
+ * (the other products on a page are cross-sells bought from it). Pure.
+ * @returns {Set<string>} pageMatchKey values
+ */
+export function storePageKeys(rows, ownKey) {
+  const pages = new Map(); // page key -> Map(productKey -> orders)
+  for (const r of rows) {
+    let slug = String(r.slug || '');
+    try { slug = decodeURIComponent(slug); } catch { /* a broken escape is compared as written */ }
+    const key = pageMatchKey(familyOf(slug).key);
+    if (key.length < 3) continue; // too short to name anything
+    const m = pages.get(key) || new Map();
+    m.set(r.productKey, (m.get(r.productKey) || 0) + r.orders);
+    pages.set(key, m);
+  }
+  const own = new Set();
+  for (const [key, m] of pages) {
+    const total = [...m.values()].reduce((s, n) => s + n, 0);
+    const [first, second] = [...m.entries()].sort((a, b) => b[1] - a[1]);
+    if (first[0] !== ownKey || first[1] < PAGE_MIN_ORDERS || first[1] < total * PAGE_MIN_SHARE) continue;
+    if (second && first[1] < second[1] * 2) continue;
+    own.add(key);
+  }
+  return own;
+}
+
 /**
  * @param {{ directory: {id,accountId,name}[], links: Map<string,{productKey,productName}>, ownKey?: string|null, familyKey?: string|null,
- *           include?: string[], exclude?: string[] }} p   ownKey = a product was picked; familyKey = a campaign family was picked
+ *           include?: string[], exclude?: string[], pageKeys?: Set<string> }} p   ownKey = a product was picked; familyKey = a campaign family was picked;
+ *           pageKeys = the picked product's store pages (storePageKeys)
  * @returns {{ campaigns: {id,accountId,name,via:'LINK'|'NAME'}[], families: object[] }}
  */
-export function selectCampaigns({ directory, links, ownKey = null, familyKey = null, include = [], exclude = [] }) {
+export function selectCampaigns({ directory, links, ownKey = null, familyKey = null, include = [], exclude = [], pageKeys = new Set() }) {
   const fams = groupFamilies(directory);
   const linkedOwn = ownKey ? directory.filter((c) => links.get(c.id)?.productKey === ownKey) : [];
-  const core = familyKey ? (fams.has(familyKey) ? [familyKey] : []) : [...new Set(linkedOwn.map((c) => familyOf(c.name).key).filter((k) => fams.has(k)))];
+  const fromPage = new Set(!familyKey && pageKeys.size ? [...fams.keys()].filter((k) => pageKeys.has(pageMatchKey(k))) : []);
+  const core = familyKey ? (fams.has(familyKey) ? [familyKey] : []) : [...new Set([...linkedOwn.map((c) => familyOf(c.name).key).filter((k) => fams.has(k)), ...fromPage])];
   const inc = new Set(include.filter((k) => fams.has(k))), exc = new Set(exclude);
-  const defaults = core.filter((k) => familyKey ? true : familyOwnership(fams.get(k), links, ownKey).share >= OWN_SHARE_MIN);
+  const defaults = core.filter((k) => {
+    if (familyKey) return true;
+    const o = familyOwnership(fams.get(k), links, ownKey);
+    return o.share >= OWN_SHARE_MIN || (fromPage.has(k) && o.linked === 0);
+  });
   const selected = new Set([...defaults, ...inc].filter((k) => !exc.has(k)));
 
   const picked = new Map();
@@ -95,7 +135,7 @@ export function selectCampaigns({ directory, links, ownKey = null, familyKey = n
   const shown = [...new Set([...core, ...inc, ...similarFamilies(fams, core)])];
   const families = shown.map((k) => {
     const f = fams.get(k), o = familyOwnership(f, links, ownKey);
-    return { key: k, label: f.label, campaigns: f.campaigns.length, accounts: f.accounts.size, selected: selected.has(k), core: core.includes(k), otherProduct: familyKey || o.share >= OWN_SHARE_MIN ? null : o.otherName };
+    return { key: k, label: f.label, campaigns: f.campaigns.length, accounts: f.accounts.size, selected: selected.has(k), core: core.includes(k), fromPage: fromPage.has(k), otherProduct:familyKey || o.share >= OWN_SHARE_MIN ? null : o.otherName };
   });
   return { campaigns: [...picked.values()], families };
 }

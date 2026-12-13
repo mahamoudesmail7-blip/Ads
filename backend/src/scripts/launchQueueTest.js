@@ -514,6 +514,59 @@ console.log('\n§14 reconcileNativeScheduledLaunchCampaigns — the native-sched
   }
 }
 
+console.log('\n§15 Meta THROTTLE gate — one «(#4) request limit» pauses EVERY job, grows while it keeps coming back, and restarts gently:');
+{
+  publish._resetLaunchThrottle();
+  const t0 = 1_700_000_000_000; const MIN = 60_000;
+  ok('first trip → everybody waits 5 minutes', publish.noteLaunchThrottle(t0) === 5 * MIN && publish.launchThrottleWaitMs(t0) === 5 * MIN);
+  ok('three jobs failing in the same minute count as ONE trip (no escalation inside the cooldown)', publish.noteLaunchThrottle(t0 + 1000) === 5 * MIN - 1000 && publish.noteLaunchThrottle(t0 + 2000) === 5 * MIN - 2000);
+  ok('the cooldown is over after 5 minutes', publish.launchThrottleWaitMs(t0 + 5 * MIN + 1) === 0);
+  ok('it comes back → the next wait is 10, then 20, then 30 minutes, and never more than 30', publish.noteLaunchThrottle(t0 + 5 * MIN + 1) === 10 * MIN && publish.noteLaunchThrottle(t0 + 15 * MIN + 2) === 20 * MIN && publish.noteLaunchThrottle(t0 + 35 * MIN + 3) === 30 * MIN && publish.noteLaunchThrottle(t0 + 65 * MIN + 4) === 30 * MIN);
+  publish._resetLaunchThrottle(); publish.noteLaunchThrottle(t0); publish.noteLaunchThrottle(t0 + 5 * MIN + 1);
+  publish.noteLaunchStepOk();
+  ok('a campaign that finishes for real resets the escalation (next trip = 5 minutes again)', publish.noteLaunchThrottle(t0 + 20 * MIN) === 5 * MIN);
+  publish._resetLaunchThrottle(); publish.noteLaunchThrottle(t0); publish.noteLaunchThrottle(t0 + 5 * MIN + 1);
+  ok('quiet for an hour → also back to 5 minutes', publish.noteLaunchThrottle(t0 + 3 * 60 * MIN) === 5 * MIN);
+  publish._resetLaunchThrottle();
+}
+{
+  const tagA = `__test_queue15a_${Date.now()}__`; const tagB = `__test_queue15b_${Date.now()}__`; const jobA = `test-${tagA}`; const jobB = `test-${tagB}`;
+  try {
+    for (const jobId of [jobA, jobB]) {
+      await launch.createDraftJob({ jobId, userId: null, input: baseConfig({ campaignCount: 1, campaigns: [{ name: 'Q Throttle', websiteUrl: 'https://trendystore.com' }], adSetsPerCampaign: 1, budget: { abo: { adSets: [{ dailyBudgetMinor: 20000 }] } } }) });
+      await prisma.ambLaunchJob.update({ where: { job_id: jobId }, data: { status: 'PUBLISHING' } });
+    }
+    const before = await prisma.ambLaunchCampaign.findMany({ where: { job_id: { in: [jobA, jobB] } }, orderBy: { id: 'asc' } });
+    publish.noteLaunchThrottle(); // Meta just said «request limit reached»
+    await publish.runDueLaunchQueueTick();
+    const after = await prisma.ambLaunchCampaign.findMany({ where: { job_id: { in: [jobA, jobB] } }, orderBy: { id: 'asc' } });
+    const jobs = await prisma.ambLaunchJob.findMany({ where: { job_id: { in: [jobA, jobB] } } });
+    ok('while the shared cooldown runs, the tick touches NO job at all (nothing started, nothing leased, nothing changed)', after.length === 2 && after.every((c, i) => c.status === 'PENDING' && c.updated_at.getTime() === before[i].updated_at.getTime()) && jobs.every((j) => !j.locked_by && j.status === 'PUBLISHING'));
+  } finally {
+    publish._resetLaunchThrottle(); await cleanup(jobA); await cleanup(jobB);
+  }
+}
+{
+  const fsx = await import('node:fs'); const src = fsx.readFileSync(join(__dirname, '../services/amb/launchPublish.js'), 'utf8');
+  ok('the tick restarts ONE campaign per tick after a throttle, and the retry delay comes from the shared gate', src.includes('startedThisTick >= 1') && src.includes('noteLaunchThrottle()') && src.includes('noteLaunchStepOk();'));
+}
+
+{ // Meta itself says how long THIS ad account's quota needs → the launch queue never knocks before that (every early knock only keeps it blocked)
+  const U = await imp('../services/metaUsage.js'); U._resetUsageForTests();
+  const jobId = `test-__test_queue15c_${Date.now()}__`;
+  try {
+    await launch.createDraftJob({ jobId, userId: null, input: baseConfig({ campaignCount: 1, campaigns: [{ name: 'Q Regain', websiteUrl: 'https://trendystore.com' }], adSetsPerCampaign: 1, budget: { abo: { adSets: [{ dailyBudgetMinor: 20000 }] } } }) });
+    await prisma.ambLaunchJob.update({ where: { job_id: jobId }, data: { status: 'PUBLISHING' } });
+    const before = await prisma.ambLaunchCampaign.findFirst({ where: { job_id: jobId } });
+    U.noteUsageHeader(JSON.stringify({ queue_test: [{ type: 'ads_management', total_cputime: 150, estimated_time_to_regain_access: 20 }] }));
+    await publish.runDueLaunchQueueTick();
+    const after = await prisma.ambLaunchCampaign.findFirst({ where: { job_id: jobId } }); const jb = await prisma.ambLaunchJob.findUnique({ where: { job_id: jobId } });
+    ok('Meta says «20 minutes to regain» for the job\'s ad account → the tick does not start the campaign (nothing touched, nothing leased)', after.status === 'PENDING' && after.updated_at.getTime() === before.updated_at.getTime() && !jb.locked_by);
+  } finally { U._resetUsageForTests(); await cleanup(jobId); }
+  const lp = (await import('node:fs')).readFileSync(join(__dirname, '../services/amb/launchPublish.js'), 'utf8');
+  ok('a throttled campaign waits at least as long as Meta says (+30 s), never less than the 5-minute step', lp.includes('remainingRegainMs(job.ad_account_id) + 30_000') && lp.includes('if (remainingRegainMs(job.ad_account_id) > 0) continue;'));
+}
+
 await prisma.product.delete({ where: { id: testProduct.id } });
 
 console.log(`\n${pass} passed, ${fail} failed`);

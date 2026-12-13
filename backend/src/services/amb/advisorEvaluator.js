@@ -3,6 +3,8 @@
 // AssistantTask state, evaluates only the ones that are due, and recomputes the product plan ONLY when an
 // evaluation actually finalised (meaningful event). Reads already-synced data; sequential per recommendation
 // (small shared Prisma pool); never calls Meta/Easy Orders; never executes anything.
+import { tenantInterval } from '../../tenancy/scheduling.js';
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getAmbSettings } from './settings.js';
@@ -40,11 +42,11 @@ export async function runAdvisorEvaluatorTick({ provider, now = new Date() } = {
 let timer = null;
 export function startAdvisorEvaluatorScheduler() {
   if (timer) return;
-  let running = false;
-  timer = setInterval(async () => {
-    if (running) return; // never overlap ticks
-    running = true;
-    try { await runAdvisorEvaluatorTick(); } catch (err) { logger.error('Smart Advisor evaluator tick failed', { message: err.message }); } finally { running = false; }
+  const runningSlot = new TenantSlot(); // per workspace — one workspace's tick never blocks another's
+  timer = tenantInterval('advisorEvaluator', 'internal', async () => {
+    if (runningSlot.get()) return; // never overlap ticks
+    runningSlot.set(true);
+    try { await runAdvisorEvaluatorTick(); } catch (err) { logger.error('Smart Advisor evaluator tick failed', { message: err.message }); } finally { runningSlot.clear(); }
   }, 5 * 60_000);
   timer.unref?.();
   logger.info('Smart Advisor evaluator scheduler started (5-min poll, per-recommendation due-gating)');

@@ -40,6 +40,7 @@ import { identityToSearchProfile } from './productIdentityVision.js';
 import { judgeCandidates, judgeMaxCandidates, exactJudgeEnabled } from './exactProductJudge.js';
 import { discoverByImage } from './reverseImageDiscovery.js';
 import { analyzeProductImages, analyzeProductImagesAiIdentityFirst, compareVisualMatchMulti, buildReferenceEmbeddings, localVisionWorthTrying } from './vision/productVisionService.js';
+import { TenantSet } from '../tenancy/tenantCollections.js';
 
 const LOG_PREFIX = '[InternalCreativeDiscovery]';
 const GENERIC_PLATFORMS = ['instagram', 'facebook', 'tiktok', 'youtube']; // META_AD_LIBRARY handled separately (Apify staged); 'google' handled separately (own normalizer, see below)
@@ -52,7 +53,7 @@ const ALL_PLATFORMS = [...GENERIC_PLATFORMS, 'youtube', 'META_AD_LIBRARY', 'goog
 // still capped for real cost control, not unlimited.
 const MAX_VISUAL_COMPARISONS = 60;
 
-const cancelFlags = new Set();
+const cancelFlags = new TenantSet();
 export function requestCancel(searchId) { cancelFlags.add(searchId); }
 function isCancelled(searchId) { return cancelFlags.has(searchId); }
 
@@ -162,7 +163,7 @@ async function saveIncrementalResults(searchId, normalizedBatch) {
 // again. ---
 // BUG FIXED: this used to compare `created_at` with a 6-minute cutoff, but a legitimate DEEP search takes 14-22 minutes — so a LIVE search was marked FAILED at ~6 minutes (the user saw "فشل البحث" at 60% with partial results while the pipeline kept running and finished later). Now: a search is stale only when it has shown NO activity (every real progress step touches updated_at) for 10 minutes AND it is not running in this process.
 const STALE_SEARCH_TIMEOUT_MS = 10 * 60 * 1000;
-const runningSearches = new Set(); // ids of pipelines alive in THIS process
+const runningSearches = new TenantSet(); // ids of pipelines alive in THIS process
 export const __runningSearchesForTests = runningSearches;
 const STALE_SWEEP_INTERVAL_MS = 2 * 60 * 1000;
 const STALE_SEARCH_MESSAGE = 'انقطعت المعالجة بشكل غير متوقع (مشكلة مؤقتة في السيرفر) قبل ما تخلص — جرب تبحث تاني.';

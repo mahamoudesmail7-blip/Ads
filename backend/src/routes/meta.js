@@ -2,6 +2,7 @@
 // (config_id-based), real Graph/Marketing API calls throughout. ADMIN-only,
 // same tier as /api/settings — connecting a real ad-spend-visible business
 // account is at least as sensitive as the system-config page.
+import { assertAdAccountLimit } from '../tenancy/limits.js';
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/errorHandler.js';
@@ -42,6 +43,7 @@ const router = Router();
 router.use(requireAuth, requireRole('ADMIN'));
 
 const STATE_COOKIE = 'meta_oauth_state';
+const RETURN_COOKIE = 'meta_oauth_return'; // «connect» = the guided connect page started the login, so Facebook's answer goes back there
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 function addDays(dateStr, days) {
@@ -60,16 +62,19 @@ router.get(
     logger.info('Meta OAuth /connect — env snapshot', metaAuth.debugEnvSnapshot());
     const frontendBase = process.env.FRONTEND_URL || '';
     const state = metaAuth.generateState();
+    const fromConnect = req.query.from === 'connect';
+    if (fromConnect) res.cookie(RETURN_COOKIE, 'connect', { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 10 * 60 * 1000 }); else res.clearCookie(RETURN_COOKIE);
     // ?reauth=1 → re-show Facebook's consent/asset screen (to ADD a Business
     // Portfolio or extra permissions to an existing grant, not replace it).
     // ?mode=classic → plain OAuth dialog with explicit Page scopes.
     const rerequest = req.query.reauth === '1' || req.query.reauth === 'true';
-    const mode = req.query.mode === 'classic' ? 'classic' : 'config';
+    // META_LOGIN_MODE=classic (deployment setting): the login asks for exactly META_OAUTH_SCOPES (e.g. ads_read,business_management = a READ-ONLY trial) instead of the permissions of the Facebook-Login-for-Business configuration (META_CONFIG_ID).
+    const mode = req.query.mode === 'classic' || String(process.env.META_LOGIN_MODE || '').trim().toLowerCase() === 'classic' ? 'classic' : 'config';
     let authUrl;
     try {
       authUrl = metaAuth.buildAuthUrl(state, { mode, rerequest }); // throws if META_APP_ID isn't configured yet
     } catch (err) {
-      return res.redirect(`${frontendBase}/ai-intelligence.html?${new URLSearchParams({ meta: 'error', reason: err.message }).toString()}`);
+      return res.redirect(`${frontendBase}/${fromConnect ? 'connect' : 'ai-intelligence'}.html?${new URLSearchParams({ meta: 'error', reason: err.message }).toString()}`);
     }
     res.cookie(STATE_COOKIE, state, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 10 * 60 * 1000 });
     res.redirect(authUrl);
@@ -82,7 +87,9 @@ router.get(
   asyncRoute(async (req, res) => {
     const { code, state, error, error_description: errorDescription } = req.query;
     const frontendBase = process.env.FRONTEND_URL || '';
-    const redirectTo = (params) => res.redirect(`${frontendBase}/ai-intelligence.html?${new URLSearchParams(params).toString()}`);
+    const page = req.cookies?.[RETURN_COOKIE] === 'connect' ? 'connect' : 'ai-intelligence';
+    res.clearCookie(RETURN_COOKIE);
+    const redirectTo = (params) => res.redirect(`${frontendBase}/${page}.html?${new URLSearchParams(params).toString()}`);
 
     if (error) return redirectTo({ meta: 'error', reason: errorDescription || error });
 
@@ -173,6 +180,7 @@ router.post(
   metaRoute(async (req, res) => {
     const { adAccountId, adAccountName, businessId, businessName } = req.body || {};
     if (!adAccountId) return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'adAccountId مطلوب.' });
+    { const { getAmbSettings } = await import('../services/amb/settings.js'); try { assertAdAccountLimit({ selected: adAccountId, viewIds: (await getAmbSettings()).ambViewAccountIds || [] }); } catch (e) { return res.status(403).json({ error: 'PLAN_LIMIT', message: e.message }); } } // plan limit on ad accounts
     const updated = await metaAuth.selectAdAccount({ adAccountId, adAccountName: adAccountName || null, businessId: businessId || null, businessName: businessName || null });
     res.json({ selected: true, adAccountId: updated.selected_ad_account_id, adAccountName: updated.selected_ad_account_name });
   })

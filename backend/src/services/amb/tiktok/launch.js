@@ -10,8 +10,9 @@ import { explainTikTokError, TikTokError } from './client.js';
 import { getDraft, saveDraftRow } from './drafts.js';
 import { getClient, getConnection } from './keys.js';
 import { getWritesUnlocked } from './oauth.js';
+import { TenantSet } from '../../../tenancy/tenantCollections.js';
 
-const running = new Set();
+const running = new TenantSet();
 const STEPS = ['validate', 'identity', 'upload', 'campaign', 'adgroup', 'ads', 'enable'];
 export const STEP_LABELS = { validate: 'مراجعة البيانات', identity: 'هوية الإعلان (البراند)', upload: 'رفع الفيديوهات', campaign: 'إنشاء الحملة', adgroup: 'إنشاء المجموعة الإعلانية', ads: 'إنشاء الإعلانات', enable: 'التشغيل' };
 const LOCK_STALE_MS = 15 * 60_000;

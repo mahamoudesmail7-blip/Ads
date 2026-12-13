@@ -8,6 +8,7 @@ import { estimateCostUsd, imageUnitCostUsd, imageSizeFor } from './config.js';
 import { PROJECT_TYPES, PRODUCT_LOCK_MODES, STYLE_PRESETS, TEXT_DENSITIES, PEOPLE_RULES, ASPECT_RATIOS } from './taxonomy.js';
 import { buildCreativePlan, recommendImageCount } from './creativeStrategy.js';
 import { getDna } from './productDna.js';
+import { TenantSet } from '../../tenancy/tenantCollections.js';
 
 const ACCEPT_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MIN_DIM = 400;                 // px — validated best-effort from a PNG/JPEG header
@@ -386,7 +387,7 @@ export function serializePlanItem(it, reviewByAsset = new Map()) {
   };
 }
 
-const PLANNING = new Set(); // project ids whose plan is being generated right now (a double click / double POST must not run twice)
+const PLANNING = new TenantSet(); // project ids whose plan is being generated right now (a double click / double POST must not run twice)
 
 export async function generatePlan(projectId, { count } = {}) {
   if (PLANNING.has(projectId)) throw bad('الخطة بتتولّد دلوقتي — استنى لحظة.', 409);

@@ -8,6 +8,7 @@
 // ambAudienceBreakdownMaxProductsPerTick per tick, to stay well under Meta's
 // rate limits (the same discipline easyOrdersReconcile.js's bounded batch and
 // cloneEngine.js's activateDueJobs() take:50 already use elsewhere).
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getAmbSettings } from './settings.js';
@@ -82,7 +83,7 @@ let timer = null;
 export function startAmbAudienceBreakdownScheduler() {
   if (timer) return;
   const TICK_MS = 5 * 60 * 1000;
-  timer = setInterval(() => { runAudienceBreakdownSync().catch((err) => logger.error('AMB audience-breakdown scheduler tick failed', { message: err.message })); }, TICK_MS);
+  timer = tenantInterval('audienceBreakdown', 'sync', () => runAudienceBreakdownSync().catch((err) => logger.error('AMB audience-breakdown scheduler tick failed', { message: err.message })), TICK_MS);
   logger.info('AMB audience-breakdown scheduler started (5m tick, hourly-ish per-product capture)');
 }
 

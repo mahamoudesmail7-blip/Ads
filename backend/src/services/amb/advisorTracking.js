@@ -27,6 +27,7 @@ import { resolveProfileForProduct } from './productLearning.js';
 import { recordLearning } from './productMarketingTests.js';
 import { todayISO } from './metricsEngine.js';
 import { composePlan, gatherAdvisorInputs, computeStateHash, diffPlans, PROBLEM_LABEL_AR } from './advisorPlan.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 export const OPEN_STATUSES = ['RECOMMENDED', 'PREPARED', 'APPROVED', 'EXECUTED', 'MEASURING'];
 export const MEASURED_STATUSES = ['EXECUTED', 'MEASURING'];
@@ -241,7 +242,7 @@ export async function defaultMetricsProvider({ rec, from, to, settings }) {
 // ===========================================================================
 // Recommendation sync (create / expire) — runs inside the plan build
 // ===========================================================================
-const inflight = new Map();
+const inflight = new TenantMap();
 export function withProductLock(key, fn) {
   const run = (inflight.get(key) || Promise.resolve()).then(fn);
   inflight.set(key, run.catch(() => {})); // serialise per product — a failed run never blocks the next
@@ -487,7 +488,7 @@ export function annotatePlan(plan, { priorRecs = [], learning = { entries: [] },
 // ===========================================================================
 // Orchestrator — ONE entry point for the route, the AI tool and the evaluator
 // ===========================================================================
-const planCache = new Map(); // key -> {at, promise}
+const planCache = new TenantMap(); // key -> {at, promise}
 const PLAN_TTL_MS = 120_000;
 
 export async function runAdvisorForProduct({ productId, storeId, windowName = 'last7', trigger = 'VIEW', fresh = false }) {

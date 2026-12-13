@@ -31,6 +31,9 @@ async function init() {
   // here a 401 is the expected/normal case (nobody logged in yet) and must
   // just fall through to showing the form, not trigger any redirect.
   try {
+    // an EMPTY installation has no accounts yet: send the visitor to the first-run owner setup instead of a login that cannot succeed
+    const st = await (await fetch('/api/auth/bootstrap-status', { credentials: 'include' })).json().catch(() => null);
+    if (st && st.needsSetup) { location.href = 'register.html'; return; }
     const res = await fetch('/api/auth/me', { credentials: 'include' });
     if (res.ok) location.href = next;
   } catch {

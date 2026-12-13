@@ -1,5 +1,6 @@
 // 🧪 AI Operator «الرئيسية» (simple view) — the two pure functions that decide what the owner reads (state sentence + «محتاج منك دلوقتي»), plus tripwires that keep the simple view presentation-only.
 //   node src/scripts/opxHomeTest.js        (no database needed)
+import './_testGuard.js'; // the isolated-test-database guard must be the FIRST import (see testGuardTest)
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';

@@ -16,6 +16,7 @@
 //     store and flagged unverified — an unverifiable order is never dropped.
 //  3. DIAGNOSTICS WITHOUT SECRETS — a rejection reports env var NAMES, lengths and whether the header equals ANY known secret
 //     (and which one), so a misconfiguration is identifiable from the logs without ever printing a value.
+import { envForWorkspace } from '../tenancy/context.js';
 import crypto from 'node:crypto';
 import { listStores, getStoreWebhookSecretEntries, getStoreApiKey } from './easyOrdersStores.js';
 import { resolveOrderAcrossStores } from './easyOrdersStatus.js';
@@ -33,7 +34,7 @@ export function safeEqual(a, b) {
  * Registry of every webhook secret the server knows. Entries carry env var NAMES only for diagnostics.
  *  events: 'ORDER_CREATED' | 'STATUS_UPDATE' | 'ANY'
  */
-export function buildSecretRegistry({ env = process.env, stores = listStores(), storeSecretEntries = (id) => getStoreWebhookSecretEntries(id, env), defaultStoreId = 'default' } = {}) {
+export function buildSecretRegistry({ env = envForWorkspace(), stores = listStores(), storeSecretEntries = (id) => getStoreWebhookSecretEntries(id, env), defaultStoreId = 'default' } = {}) {
   const reg = [];
   reg.unsetNames = []; // per-event variables a store is expected to have but doesn't (diagnostics: tells the operator which variable to create)
   const add = (secret, storeId, events, name) => { if (secret && String(secret).trim()) reg.push({ secret: String(secret), storeId, events, name }); };

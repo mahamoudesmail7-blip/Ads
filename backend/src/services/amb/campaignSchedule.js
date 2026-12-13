@@ -30,13 +30,14 @@ import { setEntityStatus, getEntityLive, setAdSetSchedule } from '../metaGraphCl
 import { getAmbSettings } from './settings.js';
 import { raiseAlert } from './alerts.js';
 import { assertMetaWritesAllowed, checkGlobalMetaWrite } from './writeGate.js';
+import { TenantSet } from '../../tenancy/tenantCollections.js';
 
 const DEFAULT_TZ = 'Africa/Cairo';
 const SOON_MS = 15 * 60 * 1000; // "تبدأ قريباً" / "تنتهي قريباً" window
 const MODES = new Set(['RUN_NOW', 'START_AT', 'START_NO_END', 'START_AND_END']);
 const EDITABLE = new Set(['PENDING_APPROVAL', 'SCHEDULED', 'NEEDS_INTERVENTION']);
 const ACTIVE_STATUSES = new Set(['PENDING_APPROVAL', 'SCHEDULED', 'RUNNING', 'NEEDS_INTERVENTION']);
-const running = new Set(); // schedule ids with an in-flight execute()
+const running = new TenantSet(); // schedule ids with an in-flight execute()
 
 function j(v, d = null) { try { return v ? JSON.parse(v) : d; } catch { return d; } }
 function validTz(tz) { try { new Intl.DateTimeFormat('en-US', { timeZone: tz || '' }); return !!tz; } catch { return false; } }

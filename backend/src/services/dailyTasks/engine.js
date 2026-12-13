@@ -1,5 +1,6 @@
 // Daily Tasks engine — orchestration over the pure core + the store. Every public function is safe to call twice (idempotent), and every change writes an activity-log line,
 // which is what answers «هو عمل إيه ومعملش إيه». Nothing here ever touches Meta, ad accounts or stores.
+import { isOwnerWorkspace } from '../../tenancy/context.js';
 import { logger } from '../../logger.js';
 import { cairoDate, addDays as addDaysAmb } from '../amb/dailyPlanTime.js';
 import * as C from './core.js';
@@ -14,7 +15,7 @@ export const SEED_NAMES = ['Ahmed Samy', 'Samy', 'Mohamed 3sam', 'Hady'];
 export async function getConfig() {
   const cfg = await S.loadConfig();
   if (cfg.seeded || cfg.team.length) return cfg;
-  return S.updateConfig((c) => { if (c.seeded || c.team.length) return c; c.seeded = true; c.team = SEED_NAMES.map((name) => ({ id: C.newId('m'), name, userId: null, active: true, off: [], createdAt: new Date().toISOString() })); return c; });
+  return S.updateConfig((c) => { if (c.seeded || c.team.length) return c; c.seeded = true; c.team = (isOwnerWorkspace() ? SEED_NAMES : []).map((name) => ({ id: C.newId('m'), name, userId: null, active: true, off: [], createdAt: new Date().toISOString() })); return c; });
 }
 export async function addMember({ name, userId = null }) {
   const n = String(name || '').trim().slice(0, 60); if (!n) throw bad('اكتب اسم الشخص.');

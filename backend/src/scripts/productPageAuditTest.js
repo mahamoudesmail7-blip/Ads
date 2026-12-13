@@ -1,5 +1,6 @@
 // 🧪 Product page audit (speed + /100) and the «8 Meta interests» list — URL safety (SSRF), measuring, HTML facts, the transparent score, Google PageSpeed parsing, and the engine (saving, interest verification).
 //   node src/scripts/productPageAuditTest.js      (no database, no network, no AI key needed)
+import './_testGuard.js'; // the isolated-test-database guard must be the FIRST import (see testGuardTest)
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 const __dirname = dirname(fileURLToPath(import.meta.url));

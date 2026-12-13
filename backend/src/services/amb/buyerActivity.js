@@ -14,12 +14,13 @@ import { getAccountActivities } from '../metaGraphClient.js';
 import { logger } from '../../logger.js';
 import { anyBulkRunning } from './scaleBulk.js';
 import { noteAccountThrottled, isAccountThrottled } from '../metaAssetCache.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const validDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const ACCOUNT_TIMEOUT_MS = 15_000; const CACHE_TODAY_MS = 90_000; const CACHE_PAST_MS = 10 * 60_000; const RESULT_DAYS = 7; const ALIAS_ID = 'ba:aliases';
-const cache = new Map(); // date -> { at, data }
+const cache = new TenantMap(); // date -> { at, data }
 
 // ───────────── pure helpers ─────────────
 /** «Cup - Scale» → SCALE · «Cup - Test 2» → TEST · otherwise the system's own record decides, else OTHER. */
@@ -137,7 +138,7 @@ export async function systemRecords(fromDay, toDay = fromDay) {
   return sys;
 }
 
-const EVENTS_CACHE = new Map(); // 'first|end' -> { at, v }
+const EVENTS_CACHE = new TenantMap(); // 'first|end' -> { at, v }
 // The owner's LIVE ALERTS read Meta's «View history» all day long. That is read traffic on the very ad accounts the scale / clone needs the quota of («Ad Account Has Too Many API Calls»), so the light read:
 //   asks only for today (2 pages at most, not 1.5 days × 6 pages), is cached ~55 s, keeps OFF Meta completely while a bulk scale is running, and leaves an account alone for 10 minutes after Meta throttled it.
 const THROTTLE_RE = /request limit reached|rate limit|too many (api )?calls|\(#(?:4|17|32|613|80000|80003|80004)\)/i;

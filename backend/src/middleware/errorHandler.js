@@ -29,5 +29,6 @@ export function errorHandler(err, req, res, _next) {
   }
 
   logger.error('Unhandled error', { message: err?.message, stack: err?.stack, path: req.path, method: req.method });
+  import('../tenancy/monitoring.js').then((m) => m.recordServerError({ workspace: req.workspace || null, where: `${req.method} ${req.path}`, error: err })).catch(() => {}); // per-workspace error event (multi-tenant mode only; scrubbed, de-duplicated)
   res.status(500).json({ error: 'SERVER_ERROR', message: 'حصل خطأ في السيرفر.' });
 }

@@ -28,8 +28,8 @@ const MODE_SEG = [{ key: 'OFF', label: 'MANUAL', sub: 'يدوي' }, { key: 'APPR
 const SH = { panel: null, host: null, isAdmin: false, legacy: null, ws: 'home', ov: null, status: null, mods: {} };
 
 /** legacy = { mountBody(container, tab), mountFull(container), refreshTop(), showGate() , getOv() } supplied by ai-operator.js */
-export async function renderShell(panel, { isAdmin = false, legacy }) {
-  SH.panel = panel; SH.isAdmin = isAdmin; SH.legacy = legacy;
+export async function renderShell(panel, { isAdmin = false, legacy, openEasy = null }) {
+  SH.panel = panel; SH.isAdmin = isAdmin; SH.legacy = legacy; SH.openEasy = openEasy;
   let saved = store.get('opx.ws', 'home'); if (store.get('opx.homeSeen', '0') !== '1') { saved = 'home'; store.set('opx.homeSeen', '1'); } SH.ws = ALL.some((w) => w.key === saved) ? saved : 'home';
   const simple = store.get('opx.simple', '1') !== '0'; // the SIMPLE view is the default; «عرض كامل» shows every control exactly as before
   const theme = store.get('opx.theme', 'light'); const collapsed = store.get('opx.collapsed', window.innerWidth < 1650 ? '1' : '0'); // narrower screens start with the icon rail so the tables get the room
@@ -40,6 +40,7 @@ export async function renderShell(panel, { isAdmin = false, legacy }) {
       <details class="opx-advgroup" id="opxAdvGroup"><summary class="opx-navgroup">أدوات متقدمة</summary><nav class="opx-nav" id="opxNavAdv"></nav></details>
       <div class="opx-side-foot">
         <div class="opx-foot-row" id="opxSysState"></div>
+        ${openEasy ? `<button class="opx-iconbtn" id="opxEasy" aria-label="الواجهة السهلة"><span style="display:inline-flex">✨</span><span class="txt">الواجهة السهلة (مبسّطة جدًا)</span></button>` : ''}
         <button class="opx-iconbtn" id="opxSimple" aria-label="عرض مبسّط / كامل"><span style="display:inline-flex">⚙️</span><span class="txt" id="opxSimpleTx"></span></button>
         <button class="opx-iconbtn" id="opxTheme" aria-label="تبديل المظهر"><span id="opxThemeIc"></span><span class="txt" id="opxThemeTx"></span></button>
         <button class="opx-iconbtn" id="opxCollapse" aria-label="طي القائمة"><span style="display:inline-flex">${ICONS.collapse}</span><span class="txt">طي القائمة</span></button>
@@ -51,6 +52,7 @@ export async function renderShell(panel, { isAdmin = false, legacy }) {
   SH.root = $('opxRoot'); SH.host = $('opxWork');
   const nav = document.getElementById('ambNav'); SH.navWasCollapsed = !!nav?.classList.contains('collapsed'); nav?.classList.add('collapsed'); // the app nav becomes an icon rail so the workspace gets the width
   $('opxScrim').onclick = () => { SH.root.dataset.mobileOpen = '0'; }; $('bnMenu').onclick = () => { SH.root.dataset.mobileOpen = SH.root.dataset.mobileOpen === '1' ? '0' : '1'; }; $('bnApprovals').onclick = () => { SH.root.dataset.mobileOpen = '0'; openWorkspace('approvals'); }; $('bnStop').onclick = () => emergencyStop();
+  if ($('opxEasy')) $('opxEasy').onclick = () => openEasy();
   $('opxSimple').onclick = toggleSimple; paintSimple();
   $('opxTheme').onclick = toggleTheme; $('opxCollapse').onclick = toggleCollapse; $('opxBurger').onclick = () => { SH.root.dataset.mobileOpen = SH.root.dataset.mobileOpen === '1' ? '0' : '1'; };
   paintTheme();

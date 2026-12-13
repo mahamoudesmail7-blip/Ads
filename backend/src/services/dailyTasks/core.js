@@ -1,6 +1,7 @@
 // 🎯 Daily Tasks (تاسكات اليوم) — the PURE core: task shape, fair distribution between media buyers, roll-over of what was not done, auto-resolve and the per-person statistics.
 // No database, no network, no clock — everything that decides «who gets what» and «what happened» lives here so it can be tested exactly.
 import crypto from 'node:crypto';
+import { isOwnerWorkspace } from '../../tenancy/context.js';
 
 export const OPEN_STATUSES = ['PENDING', 'IN_PROGRESS'];
 export const DONE_STATUSES = ['DONE', 'AUTO_RESOLVED'];
@@ -44,7 +45,8 @@ export const newId = (p = 't') => `${p}_${crypto.randomBytes(4).toString('hex')}
 export const isAdminUser = (u) => !!(u && (u.is_owner || u.role === 'ADMIN'));
 /** Full access to «تاسكات اليوم» (everyone's tasks, distribution, team, settings) = the owner account ONLY (matched by e-mail; override with DAILY_TASKS_ADMIN_EMAILS=a@x,b@y). Every other account — whatever its role in the rest of the app — sees only its own tasks here. */
 export const TASKS_ADMIN_EMAILS = String(process.env.DAILY_TASKS_ADMIN_EMAILS || 'mahamoudesmail7@gmail.com').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-export const seesAll = (u) => !!(u && u.email && TASKS_ADMIN_EMAILS.includes(String(u.email).trim().toLowerCase()));
+// Platform owner's workspace: the e-mail list only (exactly as before). A CUSTOMER workspace: its own founding owner (is_owner) has full access, and the platform owner's e-mail grants nothing there.
+export const seesAll = (u) => { if (!u) return false; if (!isOwnerWorkspace()) return u.is_owner === true; return !!(u.email && TASKS_ADMIN_EMAILS.includes(String(u.email).trim().toLowerCase())); };
 export const isOpen = (t) => OPEN_STATUSES.includes(t.status);
 export const weightOf = (t) => PRIORITY_WEIGHT[t.priority] || 2;
 export const validDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));

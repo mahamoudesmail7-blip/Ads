@@ -7,6 +7,7 @@
 //   6. an ad account whose prepaid balance is under the threshold
 // READ ONLY. Campaign facts come from the SAME rows as the campaigns board (campaignQuery.buildRows): policy limits, stock, links — nothing is re-derived or guessed.
 // A fact that can't be read is reported as its own alert («تعذّر قراءة …»), never silently skipped.
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getAmbSettings } from './settings.js';
@@ -19,10 +20,10 @@ import { cairoDate } from './dailyPlanTime.js';
 
 export const SEVERITY_ORDER = { CRITICAL: 0, WARNING: 1, INFO: 2 };
 const CACHE_MS = 60_000;
-let CACHE = null;
+const cacheSlot = new TenantSlot(); // per workspace
 // the campaign rows of the last evaluation (read-only) — «تاسكات اليوم» builds its product-level tasks from the SAME rows instead of reading everything twice
-let LAST_ROWS = null;
-export const getLastCampaignRows = () => LAST_ROWS;
+const lastRowsSlot = new TenantSlot();
+export const getLastCampaignRows = () => lastRowsSlot.get();
 const fmt = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 });
 const hoursText = (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} دقيقة` : h < 48 ? `${Math.round(h * 10) / 10} ساعة`.replace('.0', '') : `${Math.round(h / 24)} يوم`);
 export const cairoHour = (d) => (new Date(d.getTime() + 3 * 3_600_000).getUTCHours());
@@ -152,7 +153,7 @@ async function ordersFeedFacts(now) {
 
 /** @param {{ force?: boolean, now?: Date }} [p] */
 export async function getAlertsCenter({ force = false, now = new Date() } = {}) {
-  if (!force && CACHE && now - CACHE.at < CACHE_MS) return CACHE.data;
+  { const c0 = cacheSlot.get(); if (!force && c0 && now - c0.at < CACHE_MS) return c0.data; }
   const alerts = []; const unavailable = [];
   const settings = await getAmbSettings();
 
@@ -166,7 +167,7 @@ export async function getAlertsCenter({ force = false, now = new Date() } = {}) 
       const today = cairoDate(now);
       const built = await buildRows({ accounts: accounts.map((a) => a.id), period: resolvePeriod({ key: 'last3' }, today), now });
       const zeroLimit = Number(built.zero?.limit) > 0 ? Number(built.zero.limit) : Number(settings.ambMinSpendBeforeDecision) || 150;
-      LAST_ROWS = { at: now.getTime(), rows: built.rows, zeroLimit, minSpend: Number(settings.ambMinSpendBeforeDecision) || 150 };
+      lastRowsSlot.set({ at: now.getTime(), rows: built.rows, zeroLimit, minSpend: Number(settings.ambMinSpendBeforeDecision) || 150 });
       alerts.push(...evalCampaignAlerts(built.rows, { zeroLimit, minSpend: Number(settings.ambMinSpendBeforeDecision) || 150 }));
     } catch (e) { logger.warn('[alertsCenter] campaigns', { message: e.message }); unavailable.push('الحملات'); }
     try {
@@ -178,8 +179,8 @@ export async function getAlertsCenter({ force = false, now = new Date() } = {}) 
 
   const sorted = sortAlerts(alerts);
   const data = { generatedAt: now.toISOString(), summary: summarize(sorted), alerts: sorted, unavailable };
-  CACHE = { at: now.getTime(), data };
+  cacheSlot.set({ at: now.getTime(), data });
   return data;
 }
 
-export const _resetAlertsCache = () => { CACHE = null; };
+export const _resetAlertsCache = () => { cacheSlot.clear(); };

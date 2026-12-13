@@ -11,12 +11,13 @@
 //   · while cooling down / throttled, the LAST GOOD copy of a campaign (up to 1 hour old) is served instead of nothing;
 //   · only when there is no copy at all does the card say «ميتا حاطّة حد طلبات مؤقت — استنى 10–15 دقيقة».
 import { graphList, pickPurchases } from '../metaGraphClient.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const TTL_MS = 5 * 60_000;
 const STALE_MS = 60 * 60_000;
 export const COOLDOWN_MS = 10 * 60_000;
-const cache = new Map(); // key -> { at, value }
-const cooldown = new Map(); // adAccountId -> until (ms)
+const cache = new TenantMap(); // key -> { at, value }
+const cooldown = new TenantMap(); // adAccountId -> until (ms)
 
 export const _cacheForTests = cache;
 export const _cooldownForTests = cooldown;

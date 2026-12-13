@@ -15,6 +15,8 @@
 //      and raise an AmbAlert on a hard failure (e.g. token expired).
 //
 // Everything is deterministic. No Claude call anywhere in this file.
+import { tenantInterval } from '../../tenancy/scheduling.js';
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getConnection, getConnectionUnscoped, getDecryptedToken, accountScope } from '../metaAuth.js';
@@ -23,6 +25,7 @@ import { extractResults, runSync } from '../metaSync.js';
 import { getAmbSettings } from './settings.js';
 import { noteAccountThrottled, isAccountThrottled, isMetaRateLimitError } from '../metaAssetCache.js'; // the background syncs stay OFF an ad account Meta is throttling (they share its call quota with the scale / clone)
 import { raiseAlert } from './alerts.js';
+import { TenantSet } from '../../tenancy/tenantCollections.js';
 
 const LEVELS = ['campaign', 'adset', 'ad'];
 // Most currencies (EGP included) are 2-decimal, so Meta's minor-unit budget
@@ -182,7 +185,7 @@ export async function buildCycleRows({ insightsByLevel, meta, adAccountId, loadF
   return { rows: all.map((x) => toSnapshotRow(x.r, x.level, meta, adAccountId)), carried, missingBefore };
 }
 
-let running = false;
+const runningSlot = new TenantSlot(); // per workspace
 
 /**
  * Runs one full sync cycle. Safe to call concurrently — a second call while
@@ -199,7 +202,7 @@ async function mayDeferSync(accountId) {
   const last = await prisma.ambSyncRun.findFirst({ where: { ad_account_id: accountId, status: 'SUCCESS' }, orderBy: { started_at: 'desc' }, select: { started_at: true } }).catch(() => null);
   return !!last && Date.now() - new Date(last.started_at).getTime() < MAX_SYNC_DEFER_MS;
 }
-const releaseSyncSlot = () => { running = false; };
+const releaseSyncSlot = () => { runningSlot.clear(); };
 /** The connected account's full cycle. Whatever goes wrong between taking the «running» flag and the try block below (a DB blip while reading the connection / creating the run row, a bug) must NEVER leave the flag set: it would freeze this account's sync (Home showing 0 orders / 0 spend) until the next restart. */
 export async function runSnapshotSync(opts = {}) {
   try { return await runSnapshotSyncInner(opts); }
@@ -208,21 +211,21 @@ export async function runSnapshotSync(opts = {}) {
 async function runSnapshotSyncInner({ trigger = 'SCHEDULED' } = {}) {
   const scoped = await scopedViewAccount();
   if (scoped) return runViewAccountSync(scoped, { force: trigger === 'MANUAL' }); // inside another account's scope a "sync" is that account's read-only sync — never the connected account's full cycle
-  if (running) return { skipped: 'ALREADY_RUNNING' };
-  running = true;
+  if (runningSlot.get()) return { skipped: 'ALREADY_RUNNING' };
+  runningSlot.set(true);
 
   const connection = await getConnection();
   if (!connection || connection.status !== 'CONNECTED') {
-    running = false;
+    runningSlot.clear();
     return { skipped: 'NOT_CONNECTED' };
   }
   if (!connection.selected_ad_account_id) {
-    running = false;
+    runningSlot.clear();
     return { skipped: 'NO_AD_ACCOUNT' };
   }
 
   const adAccountId = connection.selected_ad_account_id;
-  if (trigger === 'SCHEDULED' && await mayDeferSync(adAccountId)) { running = false; return { skipped: 'THROTTLED' }; } // Meta is throttling this account: a scheduled read now only prolongs the block (a manual sync still runs)
+  if (trigger === 'SCHEDULED' && await mayDeferSync(adAccountId)) { runningSlot.clear(); return { skipped: 'THROTTLED' }; } // Meta is throttling this account: a scheduled read now only prolongs the block (a manual sync still runs)
   const syncRun = await prisma.ambSyncRun.create({ data: { trigger, status: 'RUNNING', ad_account_id: adAccountId } });
 
   try {
@@ -335,7 +338,7 @@ async function runSnapshotSyncInner({ trigger = 'SCHEDULED' } = {}) {
     }).catch(() => {});
     return { ok: false, syncRunId: syncRun.id, error: err.message };
   } finally {
-    running = false;
+    runningSlot.clear();
   }
 }
 
@@ -364,7 +367,7 @@ let timer = null;
 export function startAmbSnapshotScheduler() {
   if (timer) return;
   const TICK_MS = 60 * 1000;
-  timer = setInterval(async () => {
+  timer = tenantInterval('snapshotSync', 'sync', async () => {
     try {
       const status = await getSyncStatus();
       const now = Date.now();
@@ -392,7 +395,7 @@ async function scopedViewAccount() {
   const conn = await getConnectionUnscoped();
   return conn && id !== conn.selected_ad_account_id ? id : null;
 }
-const viewRunning = new Set();
+const viewRunning = new TenantSet();
 
 /** The accounts the Home dashboard may be switched to (settings.ambViewAccountIds). The caller decides which one is "connected". */
 export async function getViewAccountIds() {
@@ -510,7 +513,7 @@ let viewTimer = null;
 /** Keeps the view accounts' snapshots warm in the background (same interval as the main sync); sequential, never throws. */
 export function startAmbViewSyncScheduler() {
   if (viewTimer) return;
-  viewTimer = setInterval(async () => {
+  viewTimer = tenantInterval('viewSync', 'sync', async () => {
     try {
       const connection = await getConnectionUnscoped();
       if (!connection || connection.status !== 'CONNECTED') return;

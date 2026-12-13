@@ -6,12 +6,13 @@
 import crypto from 'node:crypto';
 import { prisma } from '../../../prisma.js';
 import { logger } from '../../../logger.js';
+import { TenantSet } from '../../../tenancy/tenantCollections.js';
 
 const PREFIX = 'mj:';
 export const STALE_MS = 25 * 60_000;
 const KEEP_DAYS = 7;
 export const MAX_PARALLEL = 2;
-const live = new Set(); // job ids running in THIS process
+const live = new TenantSet(); // job ids running in THIS process
 const waiting = [];     // runner queue
 let running = 0;
 

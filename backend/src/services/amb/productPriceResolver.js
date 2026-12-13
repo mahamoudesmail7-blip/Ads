@@ -11,6 +11,7 @@
 // a human decides) — the Operator never picks a winner silently.
 import { normalizeName } from '../../../../js/product-mapping.js';
 import { getAllEasyOrdersProductsStatus } from './easyOrdersProducts.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const pos = (v) => { const n = Number(v); return v != null && Number.isFinite(n) && n > 0 ? n : null; };
 /** "جهاز X (s24)" -> normalised "جهاز x": Easy Orders appends its internal SKU code to the display name. */
@@ -53,9 +54,9 @@ export function resolveSellingPrice({ product, ambProduct, storeCatalog, ownerCo
 
 // ---- cached store catalogue reader (the app's own existing reader, 1h cache, read-only; failure => null, never throws)
 const TTL_MS = 60 * 60_000;
-const cache = new Map(); // storeId -> {at, index, products}
+const cache = new TenantMap(); // storeId -> {at, index, products}
 export function clearStoreCatalogCache() { cache.clear(); failedAt.clear(); }
-const inflight = new Map(); // storeId -> Promise — concurrent callers (several screens at once) share ONE catalogue fetch
+const inflight = new TenantMap(); // storeId -> Promise — concurrent callers (several screens at once) share ONE catalogue fetch
 async function loadEntry(storeId, opts = {}) {
   if (!storeId) return null;
   const hit = cache.get(storeId);
@@ -78,7 +79,7 @@ async function loadEntryUncached(storeId, { fetcher = getAllEasyOrdersProductsSt
  * NON-BLOCKING reader for screens that must answer fast (the V2 campaign list): the cached catalogue index (even an expired one) is returned at once and a background refresh is started when it is
  * missing or expired — the caller NEVER waits for the external Easy Orders fetch. {index, ready}: ready=false until the first copy for that store exists (index is then null = «not cross-checked yet»).
  */
-const failedAt = new Map(); // storeId -> ms: the last background fetch that THREW (no copy at all) — not retried for 5 minutes, and the store counts as «not cross-checked» instead of «still loading»
+const failedAt = new TenantMap(); // storeId -> ms: the last background fetch that THREW (no copy at all) — not retried for 5 minutes, and the store counts as «not cross-checked» instead of «still loading»
 export function peekStoreCatalog(storeId, opts = {}) {
   if (!storeId) return { index: null, ready: true };
   const hit = cache.get(storeId); const now = opts.now ?? Date.now();

@@ -5,6 +5,7 @@
 // meta_performance_snapshots series. DETERMINISTIC; no Claude call. The
 // classified result feeds back into claudeAnalyst.buildOutcomeContext() so
 // future recommendations get more conservative where a similar move failed.
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { codCountsForProduct } from './codOrders.js';
@@ -143,8 +144,8 @@ let timer = null;
 export function startAmbOutcomeScheduler() {
   if (timer) return;
   const EVERY_MS = 10 * 60 * 1000;
-  timer = setInterval(() => {
-    runOutcomeEvaluation().catch((err) => logger.error('AMB outcome scheduler tick failed', { message: err.message }));
+  timer = tenantInterval('outcomeEval', 'internal', () => {
+    return runOutcomeEvaluation().catch((err) => logger.error('AMB outcome scheduler tick failed', { message: err.message }));
   }, EVERY_MS);
   logger.info('AMB outcome evaluation scheduler started (10m)');
 }

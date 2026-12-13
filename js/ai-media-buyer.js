@@ -1764,7 +1764,7 @@ async function renderProducts(panel) {
       </select>
     </div>
     ${list.length === 0 ? '<div class="amb-panel amb-empty">مفيش منتجات في AI Media Buyer لسه. اربط كل حملة بمنتج عشان يحسب الربحية الحقيقية.</div>' : `
-      <div class="table-wrap"><table class="data">
+      <div class="table-wrap"><table class="data amb-cards-tbl">
         <thead><tr><th>المنتج</th><th>التكلفة</th><th>مضاعف</th><th>سعر البيع</th><th>Break-even CPA</th><th>Target CPA</th><th>حملات</th><th></th></tr></thead>
         <tbody>${list.map(productRow).join('')}</tbody>
       </table></div>`}
@@ -1781,14 +1781,14 @@ async function renderProducts(panel) {
 }
 function productRow(p) {
   return `<tr>
-    <td><b>${E(p.productName)}</b>${p.linkedProductName ? `<div class="faint" style="font-size:11px;">↔ ${E(p.linkedProductName)}</div>` : ''}</td>
-    <td>${fmtEGP(p.productCost)}</td>
-    <td>${fmtNum(p.pricingMultiplier, 2)}</td>
-    <td>${fmtEGP(p.effectiveSellingPrice)}${p.actualSellingPrice ? ' <span class="faint">(يدوي)</span>' : ''}</td>
-    <td>${fmtEGP((p.effectiveSellingPrice || 0) - (p.productCost || 0) - (p.packagingCost || 0) - (p.shippingCost || 0) - (p.otherCost || 0))}</td>
-    <td>${fmtEGP(p.targetCpa)}</td>
-    <td>${p.mappedCampaignCount}</td>
-    <td style="white-space:nowrap;">
+    <td class="c-title" data-label="المنتج"><b>${E(p.productName)}</b>${p.linkedProductName ? `<div class="faint" style="font-size:11px;">↔ ${E(p.linkedProductName)}</div>` : ''}</td>
+    <td data-label="التكلفة">${fmtEGP(p.productCost)}</td>
+    <td data-label="مضاعف">${fmtNum(p.pricingMultiplier, 2)}</td>
+    <td data-label="سعر البيع">${fmtEGP(p.effectiveSellingPrice)}${p.actualSellingPrice ? ' <span class="faint">(يدوي)</span>' : ''}</td>
+    <td data-label="Break-even CPA">${fmtEGP((p.effectiveSellingPrice || 0) - (p.productCost || 0) - (p.packagingCost || 0) - (p.shippingCost || 0) - (p.otherCost || 0))}</td>
+    <td data-label="Target CPA">${fmtEGP(p.targetCpa)}</td>
+    <td data-label="حملات">${p.mappedCampaignCount}</td>
+    <td class="c-act" style="white-space:nowrap;">
       <button class="amb-btn sm" data-prod="${p.id}" data-act="dash">تحليل</button>
       <button class="amb-btn sm" data-prod="${p.id}" data-act="edit">تعديل</button>
     </td>
@@ -6419,7 +6419,7 @@ async function launchResolvePageInstagram(pageId) {
     assets.pageInstagramCache[pageId] = ig;
     if (ig?.id && !assets.instagram.some((g) => g.id === ig.id)) assets.instagram = [ig, ...assets.instagram];
     return ig;
-  } catch { assets.pageInstagramCache[pageId] = null; return null; }
+  } catch { assets.igRateLimited = true; return null; } // the request itself failed (slow server / dropped connection): «unknown», never cached as «no Instagram»
 }
 
 /**
@@ -6645,9 +6645,21 @@ function smEvidenceHtml(r) {
   const g = ev.gender ? '<p class="sm-ev-g">النوع (من المشتريات): رجال ' + E(ev.gender.malePct) + '% · نساء ' + E(ev.gender.femalePct) + '% — ' + E(ev.gender.total) + ' مشترى</p>' : '';
   return '<details class="sm-ev" open><summary>📊 الأرقام الفعلية وراء السن · ' + E(ev.window || 'Meta') + ' · ' + ev.age.total + ' مشترى ' + (ev.age.used ? '<em>(اتبنى عليها السن)</em>' : '<em>(مش كفاية للحكم لوحدها)</em>') + '</summary><table class="sm-tbl"><tr><th>السن</th><th>مشتريات</th><th>% من الكل</th><th>صرف (ج)</th><th>CPA (ج)</th></tr>' + rows + '</table><p class="sm-ev-n">الشرايح المظلّلة هي اللي فيها ' + E(ev.age.coverage) + '% من المشتريات (' + ev.age.range.min + '–' + ev.age.range.max + '). المصدر: تقسيم Meta حسب السن لحملات المنتج المربوطة — قارنه بـ Ads Manager (Website purchases).</p>' + g + '</details>';
 }
+/** is this governorate (English name Meta understands) among the regions currently in the targeting? */
+const smSq = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+function smGovSelected(en) { return (launchState.targeting.geoRegions || []).some((r) => /governorate/i.test(r.name || '') && (smSq(r.name).startsWith(smSq(en)) || smSq(r.name).startsWith('al' + smSq(en)))); }
+/** «المحافظات اللي بتيجي منها الأوردرات»: the product's REAL orders by governorate (Easy Orders) and the ones the AI picked as the successful ones (they hold ~80% of the orders). */
+function smGovHtml(r) {
+  const g = r.evidence?.governorates; if (!g?.rows?.length) return '';
+  const rows = g.rows.map((x, i) => '<tr class="' + (x.included ? 'inc' : '') + '"><td class="sm-gv-ck">' + (x.en ? '<input type="checkbox" data-sm-gov="' + i + '" ' + (smGovSelected(x.en) ? 'checked' : '') + ' aria-label="' + E(x.segment) + '">' : '<input type="checkbox" disabled title="الاسم ده مش محافظة معروفة">') + '</td><td>' + E(x.segment) + (x.weak ? ' <em title="تسليم/تأكيد ضعيف مثبت">⚠️</em>' : '') + '</td><td>' + x.orders + '</td><td>' + x.share + '%</td><td>' + (x.deliveryRate != null ? x.deliveryRate + '%' : '—') + '</td></tr>').join('');
+  const verdict = g.used ? '<em>(اتختار: ' + g.picked.map((n) => E(n)).join(' + ') + ')</em>' : '<em>(مصر كلها — ' + (g.why === 'FEW_ORDERS' ? 'الأوردرات قليلة' : g.why === 'SPREAD' ? 'موزّعة على محافظات كتير' : g.why === 'ONE_AREA' ? 'محافظة واحدة بس' : 'مفيش تركيز واضح') + ')</em>';
+  const more = g.othersOrders ? '<tr><td></td><td>باقي المحافظات</td><td>' + g.othersOrders + '</td><td>' + Math.round(g.othersOrders / g.total * 1000) / 10 + '%</td><td>—</td></tr>' : '';
+  return '<details class="sm-ev" open><summary>📍 المحافظات اللي بتيجي منها أوردرات المنتج · ' + E(g.window || 'آخر 90 يوم') + ' · ' + g.total + ' أوردر ' + verdict + '</summary><table class="sm-tbl"><tr><th></th><th>المحافظة</th><th>أوردرات</th><th>% من الكل</th><th>تسليم</th></tr>' + rows + more + '</table><p class="sm-ev-n">' + (g.used ? 'المحافظات المظلّلة هي اللي فيها ' + E(g.coverage) + '% من أوردراتك الفعلية — اتعلّم عليها تلقائي. ' : '') + '<b>علّم ✓ على أي محافظة عايزها (أو شيل العلامة) والاستهداف بيتغيّر فورًا — ولو مفيش ولا علامة بيفضل مصر كلها.</b> ' + 'المصدر: أوردرات Easy Orders الفعلية للمنتج (مش تقدير). المحافظة اللي تسليمها ضعيف بشكل مثبت (⚠️) مبتتختارش حتى لو أوردراتها كتير.</p></details>';
+}
 function smartEnsure() {
   if (!launchState.targeting.interests) launchState.targeting.interests = [];
   if (!launchState.smart || launchState.smart.productId !== launchState.productId) launchState.smart = { status: 'idle', productId: launchState.productId, result: null, applied: false, error: null };
+  if (launchState.smart.status === 'ready' && launchState.smart.result && !(launchState.smart.result.govV >= 3)) { launchState.smart.status = 'idle'; launchState.smart._auto = false; } // a proposal saved in the draft BEFORE the governorate table existed is re-analysed once, so the table shows
   if (launchState.smart.status === 'loading' && smartBusy !== launchState.smart) { launchState.smart.status = 'idle'; launchState.smart._auto = false; }
 }
 function smartPanelHtml() {
@@ -6669,9 +6681,10 @@ function smartPanelHtml() {
     + '<div class="sm-f"><label>السن (من — إلى)</label><div class="sm-age"><input class="amb-input" type="number" min="18" max="65" id="smAgeMin" value="' + E(t.ageMin) + '"><span>—</span><input class="amb-input" type="number" min="18" max="65" id="smAgeMax" value="' + E(t.ageMax) + '"></div>' + (r.alternatives?.age ? '<button type="button" class="sm-link" id="smUseSalesAge" title="السن اللي مبيعاتك الفعلية بتقول عليه">استخدم سن مبيعاتك (' + E(r.alternatives.age.ageMin) + '–' + E(r.alternatives.age.ageMax) + ')</button>' : '') + '</div>'
     + '<div class="sm-f"><label>المواضع</label><select class="amb-input" id="smPlacements"><option value="AUTOMATIC" ' + (t.placementsMode === 'AUTOMATIC' ? 'selected' : '') + '>تلقائي (Advantage+)</option><option value="FEED_ONLY" ' + (t.placementsMode === 'FEED_ONLY' ? 'selected' : '') + '>الفيد فقط</option></select></div></div>'
     + smEvidenceHtml(r)
+    + smGovHtml(r)
     + '<div class="sm-f"><label>أفضل الاهتمامات <small>(كلها ليها ID حقيقي في Meta)</small></label><div class="sm-chips" id="smChips">' + (ints || '<span class="sm-none">مفيش اهتمامات متحقق منها — ضيف من البحث تحت.</span>') + '</div>'
     + '<div class="sm-add"><input class="amb-input" id="smIntQ" type="search" placeholder="ضيف اهتمام (ابحث بالإنجليزي: Cooking, Gym…)" autocomplete="off"><div class="sm-results" id="smIntRes" hidden></div></div></div>'
-    + '<div class="sm-f"><label>المحافظات</label><div class="sm-loc">' + ((t.geoRegions || []).length ? t.geoRegions.map((g) => E(g.name)).join(' + ') : 'مصر بالكامل') + ' <small>— عدّلها من الكوكب على الشمال</small></div></div>'
+    + '<div class="sm-f"><label>المحافظات</label><div class="sm-loc" id="smLoc">' + ((t.geoRegions || []).length ? t.geoRegions.map((g) => E(g.name)).join(' + ') : 'مصر بالكامل') + ' <small>— عدّلها من الكوكب على الشمال</small></div></div>'
     + '<details class="sm-why" open><summary>ليه الاختيار ده؟</summary><ul>' + why + intWhy + '</ul></details>'
     + ((r.notes || []).length ? '<ul class="sm-notes">' + r.notes.map((n) => '<li>' + E(n) + '</li>').join('') + '</ul>' : '')
     + (r.advantage ? '<div class="sm-adv">ℹ️ ' + E(r.advantage.text) + '</div>' : '')
@@ -6697,6 +6710,13 @@ function wireSmartPanel(body) {
   body.querySelectorAll('[data-sm-gender]').forEach((b) => { b.onclick = () => { t.genders = b.dataset.smGender; body.querySelectorAll('[data-sm-gender]').forEach((x) => x.classList.toggle('on', x === b)); touch(); }; });
   $('smAgeMin').onchange = (e) => { t.ageMin = Math.min(65, Math.max(18, Number(e.target.value) || 18)); if (t.ageMin > t.ageMax) t.ageMax = t.ageMin; $('smAgeMax').value = t.ageMax; e.target.value = t.ageMin; touch(); };
   $('smAgeMax').onchange = (e) => { t.ageMax = Math.min(65, Math.max(18, Number(e.target.value) || 65)); if (t.ageMax < t.ageMin) t.ageMin = t.ageMax; $('smAgeMin').value = t.ageMin; e.target.value = t.ageMax; touch(); };
+  const locText = () => { const el = $('smLoc'); if (el) el.innerHTML = ((t.geoRegions || []).length ? t.geoRegions.map((g) => E(g.name)).join(' + ') : 'مصر بالكامل') + ' <small>— عدّلها من الكوكب على الشمال</small>'; };
+  body.querySelectorAll('[data-sm-gov]').forEach((cb) => { cb.onchange = async () => { const row = sm.result.evidence.governorates.rows[Number(cb.dataset.smGov)]; if (!row?.en) return; const en = row.en;
+    if (!cb.checked) { t.geoRegions = (t.geoRegions || []).filter((r) => !(/governorate/i.test(r.name || '') && (smSq(r.name).startsWith(smSq(en)) || smSq(r.name).startsWith('al' + smSq(en))))); touch(); locText(); return; }
+    cb.disabled = true;
+    try { const { results } = await api.get('/api/ai-media-buyer/launch/geo-search', { q: en }); const hit = (results || []).find((r) => /governorate/i.test(r.name || '') && (smSq(r.name).startsWith(smSq(en)) || smSq(r.name).startsWith('al' + smSq(en))));
+      if (!hit?.key) { cb.checked = false; UI.toast('Meta ملقيتش «' + row.segment + '» — جرّب من الكوكب.', 'error'); } else { if (!(t.geoRegions || []).some((r) => String(r.key) === String(hit.key))) t.geoRegions = [...(t.geoRegions || []), { key: String(hit.key), name: hit.name }]; touch(); locText(); }
+    } catch (e) { cb.checked = false; UI.toast('تعذّر البحث في Meta: ' + (e.message || ''), 'error'); } finally { cb.disabled = false; } }; });
   const useAge = $('smUseSalesAge'); if (useAge) useAge.onclick = () => { const a = sm.result.alternatives.age; t.ageMin = a.ageMin; t.ageMax = a.ageMax; touch(); renderLaunchStep(); };
   $('smPlacements').onchange = (e) => { t.placementsMode = e.target.value; touch(); };
   body.querySelectorAll('[data-sm-rm]').forEach((b) => { b.onclick = () => { t.interests.splice(Number(b.dataset.smRm), 1); touch(); renderLaunchStep(); }; });
@@ -6900,7 +6920,7 @@ function updateLaunchProgressSummary() {
 
 function launchVideoStatusBadge(entry) {
   if (entry.status === 'VALIDATING') return '<span class="lp-status wait">جارِ الفحص</span>';
-  if (entry.status === 'FAILED') return `<span class="lp-status bad">${E(entry.error || 'فشل')}</span>`;
+  if (entry.status === 'FAILED') return `<span class="lp-status bad" title="${E(entry.error || 'فشل')}">فشل</span>`; // the reason is printed under the file name (.lp-merr) so a long message wraps inside the card instead of pushing the buttons out
   if (entry.status === 'PENDING') return '<span class="lp-status wait">في الانتظار</span>';
   if (entry.status === 'UPLOADING') { const t = entry.progress?.total || 0; const pct = t ? Math.round((entry.progress.sent / t) * 100) : 0; return `<span class="lp-status info">جارِ الرفع ${pct}%</span>`; }
   if (entry.status === 'UPLOADED') return '<span class="lp-status ok">جاهز</span>';
@@ -6921,6 +6941,7 @@ function launchVideoCardHtml(entry) {
     <div class="lp-mbody">
       <div class="lp-mname"><b>${E(entry.slotKey)}</b><span>${E(entry.name)}</span></div>
       <div class="lp-mmeta">${isImage ? (entry.width && entry.height ? `${entry.width}×${entry.height}` : '—') : (Number.isFinite(entry.duration) ? fmtNum(entry.duration, 1) + ' ث' : '—')} · ${((entry.size || 0) / 1024 / 1024).toFixed(1)} MB${entry.dedupSlot ? ` · 🔁 نفس ${isImage ? 'صورة' : 'فيديو'} ${E(entry.dedupSlot)}` : ''}${entry.warning ? ` · ⚠️ ${E(entry.warning)}` : ''}${entry.restored ? ' · (من جلسة سابقة)' : ''}</div>
+      ${entry.status === 'FAILED' ? `<div class="lp-merr">${E(entry.error || 'فشل الرفع')}</div>` : ''}
       ${showBar ? `<div class="lp-bar sm"><i style="width:${pct}%"></i></div>` : ''}
     </div>
     <div class="lp-mstate">${launchVideoStatusBadge(entry)}</div>
@@ -7435,11 +7456,13 @@ function launchQueueProgressHtml(progress) {
     const waitingOnPrev = c.phase === 'QUEUED' && prev && !['COMPLETE', 'CANCELLED'].includes(prev.status);
     let [label, tone] = LAUNCH_PHASE_AR[c.phase] || [c.phase, 'gray'];
     if (waitingOnPrev) label = prev.status === 'COMPLETE' ? 'بالانتظار — هيبدأ بعد اكتمال الكامبين السابق + 5 دقايق' : 'بالانتظار — لسه دور الكامبين اللي قبله';
-    else if (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') label += ` (محاولة ${c.transientRetryCount || 1}/20)`;
+    else if (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') label += c.errorClassification === 'RATE_LIMITED' ? ' — حد مؤقت من Meta' : ` (محاولة ${c.transientRetryCount || 1}/20)`; // a Meta throttle is a wait, not a counted failure
 
     const waitNote = waitingOnPrev && prev.status === 'COMPLETE' && progress.nextCampaignAt && new Date(progress.nextCampaignAt).getTime() > Date.now()
       ? `<div class="faint" style="font-size:11px;">⏳ هيبدأ الساعة ${new Date(progress.nextCampaignAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</div>` : '';
-    const retryNote = (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') && c.nextRetryAt
+    const throttleNote = (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') && c.errorClassification === 'RATE_LIMITED'
+      ? `<div class="faint" style="font-size:11px;">Meta قفلت الطلبات مؤقتًا (حد الاستخدام) — النشر بيكمّل لوحده${c.nextRetryAt ? ' الساعة ' + new Date(c.nextRetryAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''} وكل الحملات بتستنى معاه، ومش هيعيد إنشاء أي حاجة اتعملت. مفيش حاجة تدوس عليها.</div>` : '';
+    const retryNote = (c.phase === 'WAITING_FOR_META' || c.phase === 'RETRY_SCHEDULED') && c.nextRetryAt && c.errorClassification !== 'RATE_LIMITED'
       ? `<div class="faint" style="font-size:11px;">إعادة المحاولة القادمة الساعة ${new Date(c.nextRetryAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })} — من غير ما يعيد إنشاء أي حاجة اتعملت
           <button class="amb-btn sm ghost" data-retry-now="${c.index}" style="margin-inline-start:6px;">إعادة المحاولة الآن</button></div>` : '';
     const actionNote = c.phase === 'ACTION_REQUIRED'
@@ -7464,7 +7487,7 @@ function launchQueueProgressHtml(progress) {
       ${classificationTag}
       ${actionNote}
       ${c.phase === 'FAILED_TERMINAL' && c.error ? `<div class="bad" style="font-size:11.5px;">${E(c.error)}</div>` : ''}
-      ${retryNote}
+      ${retryNote}${throttleNote}
       ${waitNote}
       ${scheduleArmedNote}
     </div>`;

@@ -2,6 +2,7 @@
 // Reads: ADMIN|MANAGER. Anything that changes behaviour or can reach Meta (mode, limits, rules, approve/execute, rollback, exceptions,
 // product economics) is ADMIN-only. Emergency Stop is deliberately open to MANAGER too: stopping must never need more privilege than running.
 // The handlers are thin — every rule lives in services/amb/operator*.js, and Meta is only ever written by the existing executor.
+import { TenantSlot } from '../tenancy/tenantCollections.js';
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/errorHandler.js';
@@ -62,6 +63,7 @@ import * as AREADY from '../services/amb/automationReadiness.js';
 import * as MANUAL from '../services/amb/manualOperations.js';
 
 import { ambAccountScopeAll } from '../services/amb/accountScopeMiddleware.js';
+import { TenantMap } from '../tenancy/tenantCollections.js';
 const router = Router();
 router.use(requireAuth, requireRole('ADMIN', 'MANAGER'));
 router.use(ambAccountScopeAll); // the AI Operator screens follow the account the owner chose (X-Amb-Account) — this request only; rules / limits / policies are global and identical for every account
@@ -73,34 +75,50 @@ async function adAccountId() {
 }
 
 // ---- end-to-end integration audit / Completion Center (read-only; cached 2 minutes because it reads every source) ----------
-let integrationCache = null;
+const integrationCache = new TenantSlot(); // per workspace — the integration report is that workspace's business data
 router.get('/integration', asyncRoute(async (req, res) => {
   const heavy = req.query.heavy === '1';
-  if (!req.query.fresh && integrationCache && integrationCache.heavy >= heavy && Date.now() - integrationCache.at < 120_000) return res.json({ ...integrationCache.value, cached: true });
+  const ic = integrationCache.get(); if (!req.query.fresh && ic && ic.heavy >= heavy && Date.now() - ic.at < 120_000) return res.json({ ...ic.value, cached: true });
   const value = await buildIntegrationAudit({ heavy });
-  integrationCache = { at: Date.now(), heavy, value };
+  integrationCache.set({ at: Date.now(), heavy, value });
   res.json(value);
 }));
 // closes ONLY the AUTO_FIXABLE gaps: Smart Advisor plan versions + SUGGESTED (never VERIFIED) mappings. No economics/stock/Meta/Easy Orders write.
-router.post('/integration/autofix', ADMIN, asyncRoute(async (req, res) => { const r = await autoFixIntegration({ userId: req.user.id }); integrationCache = null; res.json(r); }));
+router.post('/integration/autofix', ADMIN, asyncRoute(async (req, res) => { const r = await autoFixIntegration({ userId: req.user.id }); integrationCache.clear(); res.json(r); }));
 // ---- Setup Grid: every product in one editable table (validate / preview / apply write through the canonical savers; Shadow is read-only) -------------
 // read-only store-by-store product coverage (Easy Orders catalogue vs Product Master vs AMB vs PMC vs Operator grid vs campaigns)
 router.get('/coverage', asyncRoute(async (req, res) => res.json(await coverageAudit())));
 router.get('/setup-grid', asyncRoute(async (req, res) => res.json(await setupGrid.buildSetupGrid())));
 router.post('/setup-grid/validate', asyncRoute(async (req, res) => res.json(await setupGrid.validateGrid({ changes: req.body?.changes }))));
 router.post('/setup-grid/preview', asyncRoute(async (req, res) => res.json(await setupGrid.previewGrid({ changes: req.body?.changes }))));
-router.post('/setup-grid/apply', ADMIN, asyncRoute(async (req, res) => { const r = await setupGrid.applyGrid({ changes: req.body?.changes, skipInvalid: !!req.body?.skipInvalid, userId: req.user.id }); integrationCache = null; clearOperatorFactsCache(); res.json(r); }));
+router.post('/setup-grid/apply', ADMIN, asyncRoute(async (req, res) => { const r = await setupGrid.applyGrid({ changes: req.body?.changes, skipInvalid: !!req.body?.skipInvalid, userId: req.user.id }); integrationCache.clear(); clearOperatorFactsCache(); res.json(r); }));
 router.post('/setup-grid/recompute', asyncRoute(async (req, res) => res.json({ readiness: await setupGrid.recomputeReadiness({ productIds: req.body?.productIds }) })));
 router.post('/setup-grid/shadow', asyncRoute(async (req, res) => res.json(await setupGrid.shadowForProducts({ productIds: req.body?.productIds }))));
 router.put('/products/:productId/zero-order', ADMIN, asyncRoute(async (req, res) => {
   const r = await store.setProductOverride({ productId: req.params.productId, zeroOrder: req.body?.zeroOrder ?? null, userId: req.user.id });
-  integrationCache = null; clearOperatorFactsCache(); res.status(r?.ok === false ? 400 : 200).json(r);
+  integrationCache.clear(); clearOperatorFactsCache(); res.status(r?.ok === false ? 400 : 200).json(r);
 }));
 
 // ---- overview / config -----------------------------------------------------------------------------------------------
+// The ad accounts the owner can work on from the simple screen (connected one first). Report-only accounts are watched, never operated, so the screen leaves them out of its picker.
+router.get('/accounts', asyncRoute(async (req, res) => {
+  const { listViewAccounts } = await import('../services/amb/viewAccounts.js');
+  const [va, settings] = await Promise.all([listViewAccounts(), getAmbSettings()]);
+  const reportOnly = new Set((settings.ambReportOnlyAccountIds || []).map(String));
+  res.json({ primaryId: va.primaryId, autoAll: settings.ambOperatorAllAccounts === true, accounts: va.accounts.map((a) => ({ ...a, reportOnly: reportOnly.has(String(a.id)) })) });
+}));
+// the "campaigns under watch" number needs the whole synced campaign list — far too heavy to rebuild on every 60-second refresh, and it only changes with a sync: cached 2 minutes per account
+const monitoredCache = new TenantMap();
+async function monitoredCount(acc) {
+  const hit = monitoredCache.get(acc); if (hit && Date.now() - hit.at < 120_000) return hit.n;
+  // ONE cheap read: the campaigns (ACTIVE / PAUSED) seen in the latest sync of this account — not the whole 60-day snapshot history the full campaign list rebuilds
+  const last = await prisma.metaPerformanceSnapshot.findFirst({ where: { level: 'campaign', ad_account_id: acc }, orderBy: { snapshot_at: 'desc' }, select: { snapshot_at: true } });
+  const n = last ? (await prisma.metaPerformanceSnapshot.findMany({ where: { level: 'campaign', ad_account_id: acc, campaign_status: { in: ['ACTIVE', 'PAUSED'] }, snapshot_at: { gte: new Date(last.snapshot_at.getTime() - 5 * 60_000) } }, distinct: ['campaign_id'], select: { campaign_id: true } })).length : 0;
+  monitoredCache.set(acc, { at: Date.now(), n }); return n;
+}
 router.get('/overview', asyncRoute(async (req, res) => {
   const acc = await adAccountId();
-  const monitored = acc ? (await listCampaignsFromSnapshots({ adAccountId: acc })).filter((c) => ['ACTIVE', 'PAUSED'].includes(c.status)).length : null;
+  const monitored = acc ? await monitoredCount(acc) : null;
   res.json({ ...(await operatorOverview({ monitored })), writesLocked: store.metaWritesLocked(), scheduler: getOperatorSchedulerStatus(), connected: !!acc, control: await controlStatus() });
 }));
 router.get('/config', asyncRoute(async (req, res) => {
@@ -116,7 +134,7 @@ router.get('/inventory', asyncRoute(async (req, res) => res.json({ ...(await inv
 router.get('/inventory/compare/:productId', asyncRoute(async (req, res) => { const c = await compareManualVsApi(req.params.productId); if (!c) return res.status(404).json({ error: 'NOT_FOUND' }); res.json(c); }));
 router.post('/inventory/links', ADMIN, asyncRoute(async (req, res) => res.json(await setInventoryLink({ kind: req.body?.kind, value: req.body?.value, productId: req.body?.productId, userId: req.user.id }))));
 router.delete('/inventory/links', ADMIN, asyncRoute(async (req, res) => res.json(await removeInventoryLink({ kind: req.body?.kind, value: req.body?.value, userId: req.user.id }))));
-router.put('/inventory/products/:productId/primary', ADMIN, asyncRoute(async (req, res) => { const r = await setInventoryPrimary({ productId: req.params.productId, on: req.body?.on === true, userId: req.user.id }); integrationCache = null; res.json({ ...r, compare: await compareManualVsApi(req.params.productId) }); }));
+router.put('/inventory/products/:productId/primary', ADMIN, asyncRoute(async (req, res) => { const r = await setInventoryPrimary({ productId: req.params.productId, on: req.body?.on === true, userId: req.user.id }); integrationCache.clear(); res.json({ ...r, compare: await compareManualVsApi(req.params.productId) }); }));
 router.post('/inventory/reconcile', ADMIN, asyncRoute(async (req, res) => res.json(await runInventoryReconcile())));
 
 // ---- Dynamic Budget Optimizer (SHADOW): policy (disabled by default), read-only account-wide preview, action history ------------------------------------------------
@@ -140,7 +158,7 @@ router.put('/product-economics/:productId', ADMIN, asyncRoute(async (req, res) =
 router.post('/product-economics/:productId/preview', ADMIN, asyncRoute(async (req, res) => res.json(await PEC.previewProductForm({ productId: req.params.productId, economics: req.body?.economics, cpaLimits: req.body?.cpaLimits, policyForm: req.body?.policy }))));
 router.get('/product-rules', asyncRoute(async (req, res) => res.json({ products: await PP.listProductRules({}) })));
 // ---- التسعير الذكي (Smart Pricing): suggestions + analysis only. Nothing here changes a store / Easy Orders price, activates a rule, or touches Meta. Writes are ADMIN + explicit confirm.
-const pricingPerfCache = new Map(); // `${productId}` -> { at, windows }  (3 performance reads are not repeated on every keystroke)
+const pricingPerfCache = new TenantMap(); // `${productId}` -> { at, windows }  (3 performance reads are not repeated on every keystroke)
 async function pricingWindows(productId) {
   const hit = pricingPerfCache.get(String(productId)); if (hit && Date.now() - hit.at < 60_000) return hit.windows;
   const today = cairoDate(clockNow()); const back = (n) => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
@@ -201,7 +219,7 @@ router.get('/brief', asyncRoute(async (req, res) => res.json(await buildOperator
 router.get('/monitoring', asyncRoute(async (req, res) => res.json({ actions: await listMonitoredActions({ limit: req.query.limit, days: req.query.days }) })));
 router.get('/production-readiness', asyncRoute(async (req, res) => res.json(await buildProductionReadiness({}))));
 // ---- «الفتح حسب CPA»: a saved, versioned opening policy. Saving ≠ enabling; neither opens a campaign. Preparing only SELECTS (approval + live revalidation are unchanged).
-router.get('/daily-plan/open-cpa', asyncRoute(async (req, res) => res.json(await daily.getOpenCpaOverview({ now: clockNow() }))));
+router.get('/daily-plan/open-cpa', asyncRoute(async (req, res) => res.json(await daily.getOpenCpaOverview({ now: clockNow(), lite: req.query.lite === '1' }))));
 router.put('/daily-plan/open-cpa', ADMIN, asyncRoute(async (req, res) => { const r = await OC.saveOpenCpaPolicy({ patch: req.body || {}, userId: req.user.id, now: clockNow() }); const reconcile = r.changed ? await daily.reconcileOpenCpaPlans({ userId: req.user.id, now: clockNow() }) : null; res.json({ ...r, reconcile }); }));
 // read-only: what blocks the unattended opening right now + which products are cleared to run without a click; and «إيه اللي اتفتح» (JSON + CSV of the same rows)
 router.get('/daily-plan/open-cpa/automatic-status', asyncRoute(async (req, res) => res.json(await daily.getOpenCpaAutomaticStatus())));
@@ -213,7 +231,7 @@ router.post('/daily-plan/open-cpa/prepare', ADMIN, asyncRoute(async (req, res) =
 router.get('/integration/map', asyncRoute(async (req, res) => res.json(INT.INTEGRATION_MAP)));
 router.get('/integration/health', asyncRoute(async (req, res) => res.json(await INT.integrationHealth({ now: clockNow(), simulated: isTestClock() }))));
 router.get('/integration/resolve', asyncRoute(async (req, res) => res.json(await INT.resolvePolicy({ campaignId: req.query.campaignId ? String(req.query.campaignId) : null, productId: req.query.productId ? Number(req.query.productId) : null, storeId: req.query.storeId ? String(req.query.storeId) : null, now: clockNow() }))));
-router.get('/daily-plan/overview', asyncRoute(async (req, res) => res.json(await daily.getDailyOverview({ now: clockNow() }))));
+router.get('/daily-plan/overview', asyncRoute(async (req, res) => res.json(await daily.getDailyOverview({ now: clockNow(), lite: req.query.lite === '1' }))));
 router.get('/daily-plan/due', asyncRoute(async (req, res) => res.json({ now: clockNow(), testClock: isTestClock(), popups: await daily.getDuePopups({ now: clockNow() }) })));
 router.get('/daily-plan/preview-tomorrow', asyncRoute(async (req, res) => res.json(await daily.previewTomorrow({ now: clockNow() }))));
 router.get('/daily-plan/config', asyncRoute(async (req, res) => res.json(await daily.getDailyPlanConfig())));
@@ -222,7 +240,7 @@ router.get('/daily-plan/:id', asyncRoute(async (req, res) => { const plan = awai
 router.post('/daily-plan/new', ADMIN, asyncRoute(async (req, res) => { const r = daily.startOneOffPlan({ type: req.body?.type, only: Array.isArray(req.body?.only) ? req.body.only : null, userId: req.user.id, now: clockNow() }); res.status(r.already ? 200 : 202).json({ started: r.started, already: !!r.already, variant: r.variant }); }));
 router.post('/daily-plan/:id/preview-execution', ADMIN, asyncRoute(async (req, res) => res.json(await daily.previewExecution({ planId: req.params.id, now: clockNow() }))));
 router.post('/daily-plan/prepare', ADMIN, asyncRoute(async (req, res) => { const { type, date } = req.body || {}; const now = clockNow(); const out = await daily.preparePlan({ type, date: date || (await import('../services/amb/dailyPlanTime.js')).cairoDate(now), now, simulated: isTestClock(), userId: req.user.id, variant: req.body?.variant || null, only: Array.isArray(req.body?.only) ? req.body.only : null }); res.json({ created: out.created, plan: await daily.getPlanById(out.plan.id) }); }));
-router.put('/daily-plan/:id/selection', ADMIN, asyncRoute(async (req, res) => res.json(await daily.updateSelection({ planId: req.params.id, selections: req.body?.selections, special: req.body?.special || [], userId: req.user.id, now: clockNow() }))));
+router.put('/daily-plan/:id/selection', ADMIN, asyncRoute(async (req, res) => res.json(await daily.updateSelection({ planId: req.params.id, selections: req.body?.selections, special: req.body?.special || [], userId: req.user.id, now: clockNow(), lite: req.query.lite === '1' }))));
 router.post('/daily-plan/:id/approve', ADMIN, asyncRoute(async (req, res) => res.json(await daily.approvePlan({ planId: req.params.id, userId: req.user.id, now: clockNow(), confirm: req.body?.confirm || null }))));
 router.post('/daily-plan/:id/cancel', ADMIN, asyncRoute(async (req, res) => res.json(await daily.cancelPlan({ planId: req.params.id, userId: req.user.id, reason: req.body?.reason || null, now: clockNow() }))));
 router.post('/daily-plan/:id/dismiss', ADMIN, asyncRoute(async (req, res) => res.json(await daily.dismissPopup({ planId: req.params.id, userId: req.user.id }))));
@@ -354,7 +372,7 @@ router.post('/mapping/confirm-family', ADMIN, asyncRoute(async (req, res) => {
   const acc = await adAccountId(); if (!acc) return res.status(400).json({ error: 'NO_META', message: 'اربط حساب Meta الأول.' });
   const b = req.body || {}; if (!Array.isArray(b.campaignIds) || !b.campaignIds.length || !b.ambProductId) return res.status(400).json({ error: 'BAD_REQUEST', message: 'campaignIds و ambProductId مطلوبين.' });
   const r = await readiness.confirmFamily({ adAccountId: acc, campaignIds: b.campaignIds.map(String), ambProductId: b.ambProductId, userId: req.user.id });
-  integrationCache = null; res.status(r.ok === false ? 400 : 200).json(r);
+  integrationCache.clear(); res.status(r.ok === false ? 400 : 200).json(r);
 }));
 // mapping health by campaign FAMILY (VERIFIED / SUGGESTED / UNMAPPED / CONFLICT / EXTERNAL_STORE) — read-only
 router.get('/mapping/health', asyncRoute(async (req, res) => res.json(await mappingHealthReport({ adAccountId: await adAccountId() }))));
@@ -362,7 +380,7 @@ router.get('/mapping/health', asyncRoute(async (req, res) => res.json(await mapp
 router.post('/mapping/analyze-landing', ADMIN, asyncRoute(async (req, res) => {
   const acc = await adAccountId(); if (!acc) return res.status(400).json({ error: 'NO_META', message: 'اربط حساب Meta الأول.' });
   const b = req.body || {}; const r = await analyzeLandingEvidence({ adAccountId: acc, apply: b.apply === true, createAmb: b.createAmb === true, includeHumanVerified: false, maxCampaigns: Math.min(Math.max(Number(b.maxCampaigns) || 40, 1), 60), userId: req.user.id }); // bounded per call (Meta + page reads): the scope is processed in chunks
-  if (b.apply === true) { clearOperatorFactsCache(); integrationCache = null; }
+  if (b.apply === true) { clearOperatorFactsCache(); integrationCache.clear(); }
   res.json(r);
 }));
 router.post('/mapping/suggest', ADMIN, asyncRoute(async (req, res) => { const acc = await adAccountId(); if (!acc) return res.status(400).json({ error: 'NO_META', message: 'اربط حساب Meta الأول.' }); res.json(await readiness.persistDeterministicSuggestions({ adAccountId: acc, userId: req.user.id })); }));

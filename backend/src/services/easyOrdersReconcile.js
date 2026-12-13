@@ -6,6 +6,7 @@
 // 2 minutes with no overlap guard, no per-key rate budget, and turned every 429/400 into a silent skip. Now each tick is
 // bounded (30 orders), never overlaps, respects a per-key budget (30/min, shared key with production), tries every configured
 // store's key (orders can be tagged to the wrong store), and records exact counters so a failing sync is visible.
+import { tenantInterval } from '../tenancy/scheduling.js';
 import { logger } from '../logger.js';
 import { listStores } from './easyOrdersStores.js';
 import { reconcileOrders, reconcileHealth, recordTick } from './easyOrdersStatus.js';
@@ -27,8 +28,8 @@ export async function reconcileActiveOrders() {
 let timer = null;
 export function startEasyOrdersReconciliation() {
   if (timer) return;
-  timer = setInterval(() => {
-    reconcileActiveOrders().catch((err) => logger.error('EasyOrders reconciliation failed', { message: err.message }));
+  timer = tenantInterval('easyOrdersReconcile', 'sync', () => {
+    return reconcileActiveOrders().catch((err) => logger.error('EasyOrders reconciliation failed', { message: err.message }));
   }, RECONCILE_INTERVAL_MS);
   timer.unref?.();
 }

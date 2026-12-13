@@ -19,7 +19,7 @@ const TABS = [
 const PRIMARY_TABS = ['daily', 'approvals', 'perms', 'history', 'control']; // everything else lives under «المزيد» so the screen stays calm
 const DECISION_TABS = ['today', 'open', 'pause', 'scale'];
 
-export function stopOperatorPolling() { if (S.poll) { clearInterval(S.poll); S.poll = null; } stopShell(); if (S.stopV2) { try { S.stopV2(); } catch { /* gone */ } S.stopV2 = null; } }
+export function stopOperatorPolling() { if (S.poll) { clearInterval(S.poll); S.poll = null; } stopShell(); if (S.stopEasy) { try { S.stopEasy(); } catch { /* gone */ } } if (S.stopV2) { try { S.stopV2(); } catch { /* gone */ } S.stopV2 = null; } }
 
 /** the new workspace UI (default). `?legacy=1` or localStorage opx.legacy=1 keeps the previous single-page UI reachable. */
 export async function renderOperator(panel, { isAdmin = false, me = null } = {}) {
@@ -32,7 +32,11 @@ export async function renderOperator(panel, { isAdmin = false, me = null } = {})
   }
   if (!legacyMode) {
     S.isAdmin = isAdmin; stopOperatorPolling();
-    return renderShell(panel, { isAdmin, legacy: { setOv: (ov) => { S.ov = ov; }, showGate: () => showGate(), mountBody: (c, tab) => mountLegacyBody(c, tab, isAdmin), mountFull: (c) => renderLegacy(c, { isAdmin }) } });
+    const legacy = { setOv: (ov) => { S.ov = ov; }, showGate: () => showGate(), mountBody: (c, tab) => mountLegacyBody(c, tab, isAdmin), mountFull: (c) => renderLegacy(c, { isAdmin }) };
+    // the SIMPLE interface is the default (five plain screens); «الإعدادات المتقدمة» opens the full workspace, and the full workspace has a button back
+    let easy = true; try { easy = localStorage.getItem('opx.easy') !== '0'; } catch { /* ignore */ }
+    if (easy) { const m = await import('./opx-easy.js'); S.stopEasy = m.stopEasy; return m.renderEasy(panel, { isAdmin, legacy, openFull: () => renderOperator(panel, { isAdmin, me }) }); }
+    return renderShell(panel, { isAdmin, legacy, openEasy: () => { try { localStorage.setItem('opx.easy', '1'); } catch { /* ignore */ } return renderOperator(panel, { isAdmin, me }); } });
   }
   return renderLegacy(panel, { isAdmin });
 }

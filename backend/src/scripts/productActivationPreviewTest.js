@@ -1,5 +1,6 @@
 // 🔎 productActivationPreview — the read-only «what would happen if I activate this product» view. Every input is injected: no database, no Meta, nothing is written.
 //   node src/scripts/productActivationPreviewTest.js
+import './_testGuard.js'; // the isolated-test-database guard must be the FIRST import (see testGuardTest)
 import { productActivationPreview } from '../services/amb/productActivationPreview.js';
 import { normalizePause } from '../services/amb/pausePolicy.js';
 import { normalizeOpenCpa } from '../services/amb/openCpaPolicy.js';

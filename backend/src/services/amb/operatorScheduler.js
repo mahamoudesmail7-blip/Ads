@@ -6,6 +6,9 @@
 // Emergency Stop does NOT stop monitoring: evaluation continues so the dashboard stays truthful, but every guard blocks execution.
 // Safety rails (spec 93): one tick at a time, a hard timeout per tick, exponential backoff after consecutive failures, reads synced snapshots only
 // (never a Meta call per campaign), sequential awaits (small shared Prisma pool), candidates processed highest-risk first (spec 94).
+import { tenantInterval } from '../../tenancy/scheduling.js';
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
+import { isOwnerWorkspace } from '../../tenancy/context.js';
 import { logger } from '../../logger.js';
 import { getOperatorConfig, listRules } from './operatorStore.js';
 import { evaluateOperator, detectPostScaleDeterioration, detectManualOverrides } from './operatorEngine.js';
@@ -20,13 +23,11 @@ const INTERVAL_MS = 10 * 60_000;
 const TICK_TIMEOUT_MS = 5 * 60_000;
 const MAX_BACKOFF_MS = 60 * 60_000;
 let timer = null;
-let running = false;
-let lastRun = null;
-let consecutiveFailures = 0;
-let nextRunAt = 0;
+const st = { running: new TenantSlot(), lastRun: new TenantSlot(), failures: new TenantSlot(), nextRunAt: new TenantSlot() }; // per workspace: backoff / overlap / last result
 
 export function getOperatorSchedulerStatus() {
-  return { running, lastRun, intervalMinutes: INTERVAL_MS / 60_000, started: !!timer, consecutiveFailures, nextRunAt: nextRunAt ? new Date(nextRunAt).toISOString() : null };
+  // MULTI-TENANT: the state below is per workspace (TenantSlot) — a workspace sees only its own last run / backoff.
+  { const nra = st.nextRunAt.get() || 0; return { running: !!st.running.get(), lastRun: st.lastRun.get(), intervalMinutes: INTERVAL_MS / 60_000, started: !!timer, consecutiveFailures: st.failures.get() || 0, nextRunAt: nra ? new Date(nra).toISOString() : null }; }
 }
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`operator tick timed out after ${ms}ms`)), ms).unref?.())]);
@@ -65,23 +66,24 @@ export async function runOperatorTick({ now = new Date(), deps = {}, extraAccoun
 
 export function startOperatorScheduler() {
   if (timer) return;
-  timer = setInterval(async () => {
-    if (running || Date.now() < nextRunAt) return; // never overlap; honour the backoff window
-    running = true;
+  timer = tenantInterval('operator', 'automation', async () => {
+    if (st.running.get() || Date.now() < (st.nextRunAt.get() || 0)) return; // never overlap; honour the backoff window (both per workspace)
+    st.running.set(true);
+    let lastRun = null;
     try {
       lastRun = { at: new Date().toISOString(), result: await withTimeout(runOperatorTick(), TICK_TIMEOUT_MS) };
       try { // one pass per other account when the owner switched "Operator on every account" on — each inside that account's scope and with its own timeout
         const { forEachOperatorAccount } = await import('./operatorAccounts.js');
         lastRun.otherAccounts = await forEachOperatorAccount((id) => withTimeout(runOperatorTick({ extraAccount: true }), TICK_TIMEOUT_MS));
       } catch (e) { lastRun.otherAccounts = { error: e.message }; }
-      consecutiveFailures = 0; nextRunAt = 0;
+      st.failures.set(0); st.nextRunAt.set(0); st.lastRun.set(lastRun);
     } catch (err) {
-      consecutiveFailures++;
-      nextRunAt = Date.now() + Math.min(MAX_BACKOFF_MS, INTERVAL_MS * 2 ** Math.min(consecutiveFailures, 5));
-      lastRun = { at: new Date().toISOString(), error: err.message };
+      const consecutiveFailures = (st.failures.get() || 0) + 1; st.failures.set(consecutiveFailures);
+      st.nextRunAt.set(Date.now() + Math.min(MAX_BACKOFF_MS, INTERVAL_MS * 2 ** Math.min(consecutiveFailures, 5)));
+      lastRun = { at: new Date().toISOString(), error: err.message }; st.lastRun.set(lastRun);
       logger.error('AI Operator tick failed', { message: err.message, consecutiveFailures });
       if (consecutiveFailures >= 3) import('./alerts.js').then((m) => m.raiseAlert({ severity: 'CRITICAL', category: 'OPERATOR', title: 'AI Operator: دورة المراقبة بتفشل', message: `${consecutiveFailures} مرات ورا بعض: ${String(err.message).slice(0, 300)} — الأتمتة والتجهيز متوقفين لحد ما تتصلح (مفيش تنفيذ فايت بيحصل متأخر).`, dedupeKey: `operator:tickfail:${new Date().toISOString().slice(0, 13)}` })).catch(() => {});
-    } finally { running = false; }
+    } finally { st.running.clear(); }
   }, INTERVAL_MS);
   timer.unref?.();
   logger.info('AI Operator scheduler started (10-min tick; no-op while mode=OFF; SHADOW by default; backoff on failures)');

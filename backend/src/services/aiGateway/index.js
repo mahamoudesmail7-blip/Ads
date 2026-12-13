@@ -121,7 +121,7 @@ export async function generateText({ feature, tier = TIERS.ROUTINE, system, mess
 
   const budget = await checkBudget();
   if (budget.blocked) {
-    const err = new Error(`تم الوصول للحد الأقصى لميزانية الذكاء الاصطناعي الشهرية (${budget.spentUsd}$ من ${budget.budgetUsd}$) — التوليد الجديد متوقف مؤقتًا حتى بداية الشهر القادم أو رفع الميزانية.`);
+    const err = new Error(budget.blockedMessage || `تم الوصول للحد الأقصى لميزانية الذكاء الاصطناعي الشهرية (${budget.spentUsd}$ من ${budget.budgetUsd}$) — التوليد الجديد متوقف مؤقتًا حتى بداية الشهر القادم أو رفع الميزانية.`);
     err.budgetBlocked = true;
     await logUsage({ feature, tier, model, promptVersion, status: 'BLOCKED_BUDGET', error: err.message, productId, userId });
     throw err;
@@ -170,7 +170,7 @@ export async function runTools({ feature, tier = TIERS.BALANCED, system, userMes
   const model = modelForTier(tier);
   const budget = await checkBudget();
   if (budget.blocked) {
-    const err = new Error(`تم الوصول للحد الأقصى لميزانية الذكاء الاصطناعي الشهرية — المساعد متوقف مؤقتًا.`);
+    const err = new Error(budget.blockedMessage || `تم الوصول للحد الأقصى لميزانية الذكاء الاصطناعي الشهرية — المساعد متوقف مؤقتًا.`);
     err.budgetBlocked = true;
     await logUsage({ feature, tier, model, status: 'BLOCKED_BUDGET', error: err.message, userId });
     throw err;

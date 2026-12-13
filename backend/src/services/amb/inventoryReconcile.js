@@ -3,6 +3,7 @@
 // `runInventoryReconcile()` answers NOT_CONFIGURED without any network call. When the adapter is written it only has to return the CANONICAL item list; everything
 // below (batching, timeout, retry/backoff, no-overlap, store isolation, ordering, freshness, audit) is already in place and tested with an injected fetcher.
 // Nothing here can reach Meta, and an API failure NEVER turns stock into zero: it records API_ERROR and the products simply age toward STALE.
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { parseItem, processInventoryEvent, touchVerified, invalidateStockCaches, SOURCE_RECONCILE } from './inventoryApi.js';
@@ -10,7 +11,7 @@ import { parseItem, processInventoryEvent, touchVerified, invalidateStockCaches,
 export const RECONCILE_BATCH = 100;
 export const RECONCILE_FETCH_TIMEOUT_MS = 20_000;
 export const RECONCILE_MAX_ATTEMPTS = 3;
-let running = false;
+const runningSlot = new TenantSlot();
 export const reconcileState = { lastRun: null, lastError: null };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -42,8 +43,8 @@ async function audit(ok, info, error = null) {
  */
 export async function runInventoryReconcile({ fetchAll = buildFetcherFromEnv(), now = new Date(), deps = {} } = {}) {
   if (!fetchAll) return { skipped: 'NOT_CONFIGURED', message: 'مفيش Base URL/Documentation لنظام المخزون — الـReconciliation متوقف (مفيش اتصال).' };
-  if (running) return { skipped: 'ALREADY_RUNNING' };
-  running = true;
+  if (runningSlot.get()) return { skipped: 'ALREADY_RUNNING' };
+  runningSlot.set(true);
   const t0 = Date.now();
   try {
     let items;
@@ -73,6 +74,6 @@ export async function runInventoryReconcile({ fetchAll = buildFetcherFromEnv(), 
     reconcileState.lastRun = { at: now.toISOString(), counts, ms: Date.now() - t0 }; reconcileState.lastError = null;
     await audit(true, { counts, items: parsed.length, ms: Date.now() - t0 });
     return { ok: true, counts, items: parsed.length, touched: touched.size };
-  } finally { running = false; }
+  } finally { runningSlot.clear(); }
 }
-export const isReconcileRunning = () => running;
+export const isReconcileRunning = () => !!runningSlot.get();

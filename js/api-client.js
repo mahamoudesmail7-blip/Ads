@@ -10,8 +10,9 @@
 // token in JS memory or localStorage to leak.
 
 // AI Media Buyer: the ad account the screen is switched to (window.__ambAccount, set only by that page). The backend applies it to the account-bound routes of THAT request only.
-function withAccountHeader(path, headers) {
-  const acct = typeof window !== 'undefined' ? window.__ambAccount : '';
+function withAccountHeader(path, headers, override) {
+  // `override` (opts.account) lets one call name its own account: '' = the connected account (ignoring the page-wide choice), an act_… id = that account. undefined = follow the page-wide choice as before.
+  const acct = override !== undefined ? override : (typeof window !== 'undefined' ? window.__ambAccount : '');
   if (!acct || !(String(path).startsWith('/api/ai-media-buyer/') || String(path).startsWith('/api/scale-center/') || String(path).startsWith('/api/operator/'))) return headers;
   return { ...(headers || {}), 'X-Amb-Account': acct };
 }
@@ -20,7 +21,7 @@ async function request(method, path, body, opts) {
   const res = await fetch(path, {
     method,
     credentials: 'include',
-    headers: withAccountHeader(path, body !== undefined ? { 'Content-Type': 'application/json' } : undefined),
+    headers: withAccountHeader(path, body !== undefined ? { 'Content-Type': 'application/json' } : undefined, opts?.account),
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal: opts?.signal, // optional: lets a screen cancel a superseded request (AbortController)
   });
@@ -76,7 +77,7 @@ export const api = {
   get: (path, params, opts) => request('GET', path + qs(params), undefined, opts),
   download,
   post: (path, body, opts) => request('POST', path, body ?? {}, opts),
-  patch: (path, body) => request('PATCH', path, body ?? {}),
-  put: (path, body) => request('PUT', path, body ?? {}),
-  delete: (path) => request('DELETE', path),
+  patch: (path, body, opts) => request('PATCH', path, body ?? {}, opts),
+  put: (path, body, opts) => request('PUT', path, body ?? {}, opts),
+  delete: (path, opts) => request('DELETE', path, undefined, opts),
 };

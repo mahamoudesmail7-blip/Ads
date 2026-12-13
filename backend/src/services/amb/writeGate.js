@@ -10,6 +10,7 @@ import { logger } from '../../logger.js';
 import { prisma } from '../../prisma.js';
 import { getOperatorConfig } from './operatorStore.js';
 import { PERMISSION_META } from './executionPermissions.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 /** executor action type -> the permission switch it needs */
 export const GATE_PERMISSION = { RESUME: 'open', PAUSE: 'pause', INCREASE_BUDGET: 'budgetIncrease', DECREASE_BUDGET: 'budgetDecrease' };
@@ -72,7 +73,7 @@ export function evaluateGlobalWriteGuard({ config }) {
 export class MetaWriteBlockedError extends Error {
   constructor(r, source) { super(`${r.message}${source ? ` [${source}]` : ''}`); this.name = 'MetaWriteBlockedError'; this.code = 'META_WRITE_BLOCKED'; this.reasonCode = r.code; this.reasons = (r.reasons || []).map((x) => x.code); this.status = 423; this.permanent = true; this.source = source || null; }
 }
-const lastAudit = new Map(); const AUDIT_DEDUPE_MS = 10 * 60_000; // a ticking scheduler must not flood the audit log with the same refusal
+const lastAudit = new TenantMap(); const AUDIT_DEDUPE_MS = 10 * 60_000; // a ticking scheduler must not flood the audit log with the same refusal
 /**
  * The global check: reads the CURRENT operator config (deps.config = test injection) and returns {ok} / {ok:false, ...}. Audits a refusal (WRITE_GATE_BLOCK) at most once per source+reason per 10 minutes
  * (the first one always; `suppressed` counts the rest) unless deps.audit === false.

@@ -19,6 +19,7 @@ import { cairoDate } from './dailyPlanTime.js';
 import { computeOperatorEconomics, resolveZeroOrderLimit } from './operatorGuards.js';
 import { loadStoreCatalogIndex, resolveSellingPrice } from './productPriceResolver.js';
 import { getOperatorConfig, listExceptions, exceptionsFor, loadCampaignTags, ownerPriceOf } from './operatorStore.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const j = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const MS_H = 3_600_000;
@@ -80,7 +81,7 @@ export function advisorView(plan, pj) {
 }
 /** Heavy, per-product facts (stock guard, data quality, store status trust, advisor plan) — loaded ONLY when a rule actually needs them. */
 const HEAVY_TTL_MS = 5 * 60_000;
-const heavyCache = new Map(); // ambProductId -> {at, stock, dq, advisor} — consecutive scheduler ticks must not recompute DQ/stock for every product
+const heavyCache = new TenantMap(); // ambProductId -> {at, stock, dq, advisor} — consecutive scheduler ticks must not recompute DQ/stock for every product
 export function clearOperatorFactsCache() { heavyCache.clear(); }
 async function loadProductHeavy(facts) {
   if (facts.heavy) return facts;

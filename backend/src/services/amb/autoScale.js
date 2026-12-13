@@ -12,6 +12,8 @@
 // No AI, nothing guessed: every number comes from the saved config.
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { getConnectionUnscoped, accountScope } from '../metaAuth.js';
 import { getAmbSettings } from './settings.js';
 import { getViewAccountIds } from './snapshotSync.js';
@@ -127,8 +129,7 @@ export async function saveConfig(patch, { userId = null } = {}) {
   return all.config;
 }
 
-let runSlotValue = null; // { stop: boolean, batchId: string|null }
-const runSlot = { get: () => runSlotValue, set: (v) => { runSlotValue = v; return v; }, clear: () => { runSlotValue = null; } };
+const runSlot = new TenantSlot(); // per workspace: { stop: boolean, batchId: string|null }
 
 /** Switch the daily auto scale on / off. Off also stops the run in progress. */
 export async function setEnabled(on, { userId = null } = {}) {
@@ -358,7 +359,7 @@ export async function autoScaleTick({ now = Date.now(), deps = {} } = {}) {
 let timer = null;
 export function startAutoScaleScheduler() {
   if (timer) return;
-  timer = setInterval(() => autoScaleTick({ now: Date.now() }).catch((e) => logger.error('[autoScale] tick failed', { message: e.message })), 60_000);
+  timer = tenantInterval('autoScale', 'automation', () => autoScaleTick({ now: Date.now() }).catch((e) => logger.error('[autoScale] tick failed', { message: e.message })), 60_000);
   timer.unref?.(); logger.info('Auto scale scheduler started (60s tick; OFF until the owner switches it on)');
 }
 

@@ -1,6 +1,9 @@
 // 🤖 AI Operator — persistence + validation for config, rules, exceptions, per-product settings and campaign tags. 2026-10-03.
 // Every mutation is validated (operatorRules.validateRule for rules) and written to ai_audit_log (kind=OPERATOR_*) so a rule/mode/
 // emergency-stop change is always traceable. The Operator NEVER edits user rules on its own — it can only recommend (see engine).
+import { currentWorkspace } from '../../tenancy/context.js';
+import { featureOn } from '../../tenancy/platform.js';
+const workspaceMetaWritesAllowed = () => { const ws = currentWorkspace(); return !ws || ws.isOwner || featureOn(ws, 'metaWrites'); };
 import crypto from 'node:crypto';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
@@ -12,7 +15,8 @@ export const OPERATOR_MODES = ['OFF', 'SHADOW', 'APPROVAL', 'AUTOPILOT'];
  * OPERATOR_ALLOW_META_WRITES=true. Default (variable absent) = LOCKED. This is independent of the mode/rules/allowlist stored in the shared database,
  * so enabling a mode in the UI cannot, by itself, produce a Meta write.
  */
-export const metaWritesLocked = () => process.env.OPERATOR_ALLOW_META_WRITES !== 'true';
+// MULTI-TENANT: the deployment variable is necessary but not enough for a CUSTOMER workspace — its `metaWrites` switch (platform admin only, default OFF) must also be on. The owner workspace: unchanged.
+export const metaWritesLocked = () => process.env.OPERATOR_ALLOW_META_WRITES !== 'true' || !workspaceMetaWritesAllowed();
 export const DEFAULT_LIMITS = {
   maxDecreasePct: 30, maxChangesPerCampaignPerDay: 2, maxActionsPerHour: 6, maxActionsPerDay: 30, minDaysCover: 7,
   lossLimits: { campaign: null, product: null, account: null },

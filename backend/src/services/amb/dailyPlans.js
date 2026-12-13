@@ -10,6 +10,9 @@
 //     a plan that is FRESH (Meta data not stale) and not simulated. The write itself is the existing AMB executor (live revalidation + ONE Meta write + read-back). Unconfirmed => UNCERTAIN, never a blind re-POST.
 //   * An edit after approval creates a NEW version (the old one is SUPERSEDED and can never run). A plan whose day is over is MISSED — never executed late on its own.
 //   * Unattended execution at the due time ("scheduled execution") exists only as a switch that is OFF; this turn does not enable it.
+import { schedulerGate } from '../../tenancy/leader.js';
+import { tenantInterval } from '../../tenancy/scheduling.js';
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import crypto from 'node:crypto';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
@@ -24,6 +27,7 @@ import { recordAutomaticExecution } from './firstAutomatic.js';
 import { activeExposure, scopeVerdict, weekdayAllowed, effectiveScope } from './automationScope.js';
 import { getPausePolicy, pausePolicyActive } from './pausePolicy.js';
 import { SLOTS, TYPE_LABEL_AR, CAIRO_TZ, cairoDate, cairoParts, dueTypes, dueAt, dueAtTime, slotVariant, expiresAt, nextDue, planKey, clockNow, isTestClock } from './dailyPlanTime.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const MS_M = 60_000, MS_H = 3_600_000;
 const j = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
@@ -79,18 +83,21 @@ export async function ensureFreshData({ now = new Date(), deps = {}, force = fal
 // =====================================================================================================================
 // preparing plans
 // =====================================================================================================================
-const shapeItemRow = (it) => ({ id: it.id, campaignId: it.campaign_id, campaignName: it.campaign_name, productId: it.product_id, productName: it.product_name, storeId: it.store_id, rank: it.rank, selected: it.selected, selectable: it.selectable, eligibility: it.eligibility, blockCodes: j(it.block_codes_json, []), risk: it.risk, riskScore: it.risk_score, reason: it.reason, evidence: j(it.evidence_json, {}), status: it.status, statusReason: it.status_reason, statusAt: it.status_at, ambActionId: it.amb_action_id, attempts: it.attempts });
+/** the simple screen reads only these few numbers of a campaign's evidence (budget, last-7-days and today spend/orders, the system's recommendation, who paused it) — «lite» sends just them, so a plan of hundreds of campaigns is a few hundred KB instead of megabytes */
+const pickKeys = (o, keys) => (o && typeof o === 'object' ? Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]])) : o);
+export const slimItemEvidence = (e = {}) => { const out = pickKeys(e, ['budget', 'recommended', 'policyPause', 'pausedBy', 'userDeselected']); if (e.m7) out.m7 = pickKeys(e.m7, ['spend', 'purchases', 'cpa']); if (e.today) out.today = pickKeys(e.today, ['spend', 'purchases', 'cpa']); if (e.cpaPolicy) out.cpaPolicy = pickKeys(e.cpaPolicy, ['verdict', 'cpa', 'purchases', 'spend']); return out; };
+const shapeItemRow = (it, { lite = false } = {}) => ({ id: it.id, campaignId: it.campaign_id, campaignName: it.campaign_name, productId: it.product_id, productName: it.product_name, storeId: it.store_id, rank: it.rank, selected: it.selected, selectable: it.selectable, eligibility: it.eligibility, blockCodes: j(it.block_codes_json, []), risk: it.risk, riskScore: it.risk_score, reason: it.reason, evidence: lite ? slimItemEvidence(j(it.evidence_json, {})) : j(it.evidence_json, {}), status: it.status, statusReason: it.status_reason, statusAt: it.status_at, ambActionId: it.amb_action_id, attempts: it.attempts });
 /** the two numbers the owner confirms before approving a plan: how many campaigns are selected and the total daily budget they expose (from the evidence captured when the plan was prepared) */
 export function planExposure(items = []) { const sel = items.filter((i) => i.selected); return { count: sel.length, exposedBudget: Math.round(sel.reduce((t, i) => t + (Number(j(i.evidence_json, {}).budget) || 0), 0)), campaignIds: sel.map((i) => i.campaign_id).sort() }; }
 /** An OPEN-plan item that the SAVED + APPROVED CPA policy would exclude (CPA out of range, unknown CPA, too few orders…) and that was not explicitly special-approved. Pure. */
 export const cpaViolation = (item, policyActive) => { if (!policyActive) return null; const e = typeof item.evidence_json === 'string' || item.evidence_json == null ? j(item.evidence_json, {}) : (item.evidence || {}); const c = e.cpaPolicy; if (!c || c.verdict === 'ELIGIBLE' || e.cpaSpecial) return null; return { campaignId: item.campaign_id ?? item.campaignId, name: item.campaign_name ?? item.campaignName ?? null, verdict: c.verdict, cpa: c.cpa ?? null, purchases: c.purchases ?? null, codes: c.codes || [] }; };
 const policyIsActive = (pol) => !!(pol && pol.enabled && pol.approved);
-export function shapePlan(p, items = []) {
+export function shapePlan(p, items = [], opts = {}) {
   const sel = items.filter((i) => i.selected);
   return {
     id: p.id, key: p.plan_key, type: p.type, typeLabel: TYPE_LABEL_AR[p.type], date: p.plan_date, timezone: p.timezone, version: p.version, status: p.status, simulated: p.simulated, scheduledAt: p.scheduled_at, expiresAt: p.expires_at, preparedAt: p.prepared_at,
     dataAsOf: p.data_as_of, dataState: p.data_state, surfacedAt: p.surfaced_at, dismissedAt: p.dismissed_at, approvedById: p.approved_by_id, approvedAt: p.approved_at, approvalMode: p.approval_mode, executionMode: p.execution_mode, startedAt: p.started_at, finishedAt: p.finished_at,
-    summary: j(p.summary_json, null), evidence: j(p.evidence_json, null), exposure: planExposure(items), items: items.map(shapeItemRow),
+    summary: j(p.summary_json, null), evidence: j(p.evidence_json, null), exposure: planExposure(items), items: items.map((i) => shapeItemRow(i, opts)),
     counts: { total: items.length, selected: sel.length, protected: items.filter((i) => ['PROTECTED', 'BLOCKED'].includes(i.eligibility)).length, selectable: items.filter((i) => i.selectable).length },
   };
 }
@@ -136,7 +143,7 @@ export async function preparePlan({ type, date, now = new Date(), simulated = is
 // ---------------------------------------------------------------------------------------------------------------------
 // ➕ independent plans (the owner can create one any time; the day's standard plan — even COMPLETED — is never touched). Built in the BACKGROUND (a fresh Meta-backed build takes minutes).
 // ---------------------------------------------------------------------------------------------------------------------
-const preparingNow = new Map(); // type -> { since, variant, error }
+const preparingNow = new TenantMap(); // type -> { since, variant, error }
 export const preparingPlans = () => [...preparingNow.entries()].map(([type, v]) => ({ type, since: v.since, variant: v.variant, error: v.error }));
 export function startOneOffPlan({ type, only = null, userId, now = new Date(), deps = {} }) {
   if (!SLOTS[type]) { const e = new Error('نوع خطة غير معروف.'); e.status = 400; throw e; }
@@ -189,12 +196,12 @@ export async function planAudit(planId, limit = 300) {
   const rows = await prisma.ambOperatorEvent.findMany({ where: { kind: { in: ['DAILY_PLAN', 'DAILY_PLAN_ITEM'] }, data_json: { contains: `"planId":${Number(planId)},` } }, orderBy: { id: 'asc' }, take: limit });
   return rows.map((e) => ({ id: e.id, kind: e.kind, actor: e.actor, actorId: e.actor_id, note: e.note, campaignId: e.campaign_id, data: j(e.data_json, {}), at: e.created_at }));
 }
-async function plansOfDay(date, simulated) {
-  const out = {}; for (const type of Object.keys(SLOTS)) { const p = await latestVersion(await keyOf(type, date, simulated)); out[type] = p ? shapePlan(p, p.items) : null; } return out;
+async function plansOfDay(date, simulated, opts = {}) {
+  const out = {}; for (const type of Object.keys(SLOTS)) { const p = await latestVersion(await keyOf(type, date, simulated)); out[type] = p ? shapePlan(p, p.items, opts) : null; } return out;
 }
 /** Everything the tab needs: today's two plans, the dashboard numbers, the next due slot, the last plan, the external-schedule warning. */
-export async function getDailyOverview({ now = new Date(), simulated = isTestClock() } = {}) {
-  const date = cairoDate(now); const plans = await plansOfDay(date, simulated); const dcfg = await getDailyPlanConfig(); const cfg = await getOperatorConfig();
+export async function getDailyOverview({ now = new Date(), simulated = isTestClock(), lite = false } = {}) {
+  const date = cairoDate(now); const plans = await plansOfDay(date, simulated, { lite }); const dcfg = await getDailyPlanConfig(); const cfg = await getOperatorConfig();
   const next = Object.keys(SLOTS).map((t) => ({ type: t, ...nextDue(t, now) })).sort((a, b) => a.at - b.at)[0];
   const cur = Object.values(plans).filter(Boolean);
   const sumBudget = (p) => p.items.filter((i) => i.selected).reduce((t, i) => t + (Number(i.evidence?.budget) || 0), 0);
@@ -203,7 +210,7 @@ export async function getDailyOverview({ now = new Date(), simulated = isTestClo
   const oneOff = await prisma.ambDailyPlan.findMany({ where: { plan_date: date, simulated, OR: [{ plan_key: { contains: '|T-' } }, { plan_key: { contains: '|P-' } }], AND: [await planAcctWhere()] }, orderBy: { id: 'desc' }, include: { items: { orderBy: { rank: 'asc' } } } });
   const latestByKey = new Map(); for (const p of oneOff) if (!latestByKey.has(p.plan_key) || latestByKey.get(p.plan_key).version < p.version) latestByKey.set(p.plan_key, p);
   return {
-    now, cairo: cairoParts(now), date, testClock: isTestClock(), plans, oneOffPlans: [...latestByKey.values()].filter((p) => !['SUPERSEDED'].includes(p.status)).map((p) => shapePlan(p, p.items)),
+    now, cairo: cairoParts(now), date, testClock: isTestClock(), plans, oneOffPlans: [...latestByKey.values()].filter((p) => !['SUPERSEDED'].includes(p.status)).map((p) => shapePlan(p, p.items, { lite })),
     dashboard: {
       openProposed: plans.OPEN?.items.length ?? 0, pauseProposed: plans.PAUSE?.items.length ?? 0, selected: cur.reduce((t, p) => t + p.counts.selected, 0), protectedCount: cur.reduce((t, p) => t + p.counts.protected, 0),
       plannedOpenBudget: plans.OPEN ? Math.round(sumBudget(plans.OPEN)) : 0, plannedPauseBudget: plans.PAUSE ? Math.round(sumBudget(plans.PAUSE)) : 0,
@@ -240,7 +247,7 @@ export async function previewTomorrow({ now = new Date(), deps = {} } = {}) {
 }
 /** Is something outside this system opening / pausing campaigns on a fixed daily schedule (a Meta automated rule / a routine)? Recognised from the recurring status-change pattern of the last 7 days.
  *  The scan reads a week of snapshots, so it is cached for 15 minutes and computed in the BACKGROUND: opening the screen never waits for it (the first call answers {pending:true}). */
-let extCache = null, extRun = null;
+const extCacheSlot = new TenantSlot(), extRunSlot = new TenantSlot();
 async function computeExternalSchedule() {
   try {
     const { detectManualChanges } = await import('./manualChangeDetector.js');
@@ -250,10 +257,10 @@ async function computeExternalSchedule() {
   } catch (e) { return { detected: null, error: String(e.message).split(String.fromCharCode(10)).filter(Boolean).pop()?.slice(0, 160) }; }
 }
 export async function detectExternalSchedule({ wait = false, maxAgeMs = 15 * MS_M } = {}) {
-  if (extCache && Date.now() - extCache.at < maxAgeMs && !extCache.v.error) return extCache.v;
-  if (!extRun) extRun = computeExternalSchedule().then((v) => { extCache = { at: Date.now(), v }; return v; }).finally(() => { extRun = null; });
-  if (wait) return extRun;
-  return extCache?.v || { detected: null, pending: true };
+  const extCache = extCacheSlot.get(); if (extCache && Date.now() - extCache.at < maxAgeMs && !extCache.v.error) return extCache.v;
+  if (!extRunSlot.get()) extRunSlot.set(computeExternalSchedule().then((v) => { extCacheSlot.set({ at: Date.now(), v }); return v; }).finally(() => { extRunSlot.clear(); }));
+  if (wait) return extRunSlot.get();
+  return extCacheSlot.get()?.v || { detected: null, pending: true };
 }
 
 // =====================================================================================================================
@@ -261,7 +268,7 @@ export async function detectExternalSchedule({ wait = false, maxAgeMs = 15 * MS_
 // =====================================================================================================================
 /** unticking a campaign is the owner's decision: it is marked, and the CPA policy never re-ticks it on its own */
 const withDeselectMark = (ev, selected, userId, now) => { const e = { ...(ev || {}) }; if (selected) delete e.userDeselected; else e.userDeselected = { at: now.toISOString(), by: userId ?? null }; return e; };
-export async function updateSelection({ planId, selections, special = [], userId, now = new Date(), deps = {} }) {
+export async function updateSelection({ planId, selections, special = [], userId, now = new Date(), deps = {}, lite = false }) {
   const plan = await prisma.ambDailyPlan.findUnique({ where: { id: Number(planId) }, include: { items: { orderBy: { rank: 'asc' } } } });
   if (!plan) { const e = new Error('الخطة غير موجودة.'); e.status = 404; throw e; }
   await assertPlanInScope(plan);
@@ -271,12 +278,12 @@ export async function updateSelection({ planId, selections, special = [], userId
   const changes = []; const byId = new Map(plan.items.map((i) => [i.campaign_id, i]));
   const polOn = plan.type === 'OPEN' && !plan.simulated && !!j(plan.evidence_json, {}).openCpa && policyIsActive(await (deps.openCpaPolicy ? deps.openCpaPolicy() : getOpenCpaPolicy()));
   for (const [cid, want] of Object.entries(selections || {})) { const it = byId.get(cid); if (!it) continue; const v = !!want; { const viol = v ? cpaViolation(it, polOn) : null; if (viol && !(special || []).includes(cid)) { const e = new Error(`الحملة «${it.campaign_name || cid}» خارج سياسة CPA المعتمدة (${viol.cpa != null ? 'CPA ' + viol.cpa : 'CPA غير معروف'} — ${(viol.codes || []).map((c) => REASON_AR?.[c] || c).join('، ') || viol.verdict}) — محتاجة موافقة خاصة صريحة قبل اختيارها.`); e.status = 409; e.code = 'CPA_POLICY_SPECIAL_REQUIRED'; e.details = { violation: viol }; throw e; } } if (v && !it.selectable) { const e = new Error(`الحملة ${it.campaign_name || cid} ممنوعة/محمية — مينفعش تتختار.`); e.status = 400; throw e; } if (v && it.eligibility === 'NEEDS_SPECIAL_APPROVAL' && !(special || []).includes(cid)) { const e = new Error(`الحملة ${it.campaign_name || cid} اتوقفت لسبب غير معروف/يدويًا — محتاجة موافقة خاصة صريحة قبل اختيارها.`); e.status = 400; e.code = 'SPECIAL_APPROVAL_REQUIRED'; throw e; } if (it.selected !== v) changes.push({ campaignId: cid, name: it.campaign_name, from: it.selected, to: v, ev: j(it.evidence_json, {}), ...(v && it.eligibility === 'NEEDS_SPECIAL_APPROVAL' ? { specialApproval: true } : {}), ...(v && cpaViolation(it, polOn) ? { cpaSpecial: true } : {}) }); }
-  if (!changes.length) return { plan: shapePlan(plan, plan.items), changed: 0, newVersion: false };
+  if (!changes.length) return { plan: shapePlan(plan, plan.items, { lite }), changed: 0, newVersion: false };
   if (plan.status === 'PREPARED') {
     for (const c of changes) await prisma.ambDailyPlanItem.updateMany({ where: { plan_id: plan.id, campaign_id: c.campaignId }, data: { selected: c.to, evidence_json: JSON.stringify(c.cpaSpecial ? { ...withDeselectMark(c.ev, c.to, userId, now), cpaSpecial: { at: now.toISOString(), by: userId ?? null } } : (() => { const e = withDeselectMark(c.ev, c.to, userId, now); if (!c.to) delete e.cpaSpecial; return e; })()) } });
     await audit({ planId: plan.id, userId, note: `تعديل اختيارات (${changes.length})`, data: { action: 'SELECTION', version: plan.version, changes } });
     const fresh = await prisma.ambDailyPlan.findUnique({ where: { id: plan.id }, include: { items: { orderBy: { rank: 'asc' } } } });
-    return { plan: shapePlan(fresh, fresh.items), changed: changes.length, newVersion: false };
+    return { plan: shapePlan(fresh, fresh.items, { lite }), changed: changes.length, newVersion: false };
   }
   // APPROVED (scheduled) => never edit what was approved: a NEW version, the approved one is SUPERSEDED and cannot run
   const next = await prisma.$transaction(async (tx) => {
@@ -286,7 +293,7 @@ export async function updateSelection({ planId, selections, special = [], userId
       items: { create: plan.items.map((i) => ({ campaign_id: i.campaign_id, campaign_name: i.campaign_name, product_id: i.product_id, product_name: i.product_name, store_id: i.store_id, rank: i.rank, selected: want.has(i.campaign_id) ? want.get(i.campaign_id) : i.selected, selectable: i.selectable, eligibility: i.eligibility, block_codes_json: i.block_codes_json, risk: i.risk, risk_score: i.risk_score, evidence_json: want.has(i.campaign_id) ? JSON.stringify(withDeselectMark(j(i.evidence_json, {}), want.get(i.campaign_id), userId, now)) : i.evidence_json, reason: i.reason })) } }, include: { items: { orderBy: { rank: 'asc' } } } });
   });
   await audit({ planId: next.id, userId, note: `نسخة جديدة v${next.version} بعد تعديل خطة معتمدة — لازم تتعتمد من جديد، والنسخة القديمة اتلغت`, data: { action: 'NEW_VERSION', from: plan.version, to: next.version, supersededPlanId: plan.id, changes } });
-  return { plan: shapePlan(next, next.items), changed: changes.length, newVersion: true };
+  return { plan: shapePlan(next, next.items, { lite }), changed: changes.length, newVersion: true };
 }
 export async function excludeCampaign({ campaignId, scope = 'DAY', userId, now = new Date(), label = null }) {
   if (!['DAY', 'ALWAYS'].includes(scope)) { const e = new Error('scope لازم DAY أو ALWAYS.'); e.status = 400; throw e; }
@@ -524,12 +531,13 @@ async function evaluatePlan({ plan, policy, now, deps, dataAgeMin, reselect = []
 }
 const rowView = (r) => ({ campaignId: r.it.campaign_id, campaignName: r.it.campaign_name, productName: r.it.product_name, eligibility: r.it.eligibility, selected: r.it.selected, verdict: r.eval.verdict, matched: r.eval.matched, cpa: r.eval.cpa, spend: r.eval.spend, purchases: r.eval.purchases, codes: r.eval.codes, reasons: r.eval.reasons, guardCodes: r.eval.guardCodes, userDeselected: !!r.evd.userDeselected });
 /** The panel above the OPEN table: the saved policy, and a LIVE preview of how today's OPEN plan looks under it (persists nothing). */
-export async function getOpenCpaOverview({ now = new Date(), simulated = isTestClock(), deps = {} } = {}) {
+export async function getOpenCpaOverview({ now = new Date(), simulated = isTestClock(), deps = {}, lite = false } = {}) {
   const policy = await getOpenCpaPolicy(); const date = cairoDate(now); const plans = await todaysOpenPlans({ now, simulated }); const openKey = await keyOf('OPEN', date, simulated); const plan = plans.find((p) => p.plan_key === openKey) || plans[0] || null;
   const complete = policy.minCpa != null && policy.maxCpa != null && validateOpenCpa(policy, { today: date, requireRange: true }).length === 0;
   // stale = prepared before the SAVED policy version; v0 means no policy was ever saved, so there is nothing to be older than (never warn)
   const out = { policy: { ...policy, history: policy.history.slice(-10).reverse() }, window: complete ? windowRangeFor(policy, date) : null, plan: plan ? { id: plan.id, key: plan.plan_key, version: plan.version, status: plan.status, policyVersion: j(plan.evidence_json, {}).openCpa?.version ?? null, stale: policy.version > 0 && (j(plan.evidence_json, {}).openCpa?.version ?? null) !== policy.version } : null, preview: null };
-  if (complete && plan) { const sync = await (deps.syncStatus ? deps.syncStatus() : getSyncStatus()).catch(() => null); const age = dataAgeMinutes(sync?.lastSuccessAt || plan.data_as_of); const ev = await evaluatePlan({ plan, policy, now, deps, dataAgeMin: age }); out.preview = { dataAgeMin: age, counts: ev.counts, rows: ev.rows.map(rowView) }; }
+  // lite = the simple screen only needs the saved policy + the plan header: the live evaluation of EVERY plan item (hundreds of campaigns × up-to-90-day metrics) is skipped
+  if (!lite && complete && plan) { const sync = await (deps.syncStatus ? deps.syncStatus() : getSyncStatus()).catch(() => null); const age = dataAgeMinutes(sync?.lastSuccessAt || plan.data_as_of); const ev = await evaluatePlan({ plan, policy, now, deps, dataAgeMin: age }); out.preview = { dataAgeMin: age, counts: ev.counts, rows: ev.rows.map(rowView) }; }
   return out;
 }
 async function cloneAsNewVersion({ plan, now, itemUpdates, planEvidence, tx }) {
@@ -561,7 +569,7 @@ export async function prepareOpenCpaMatches({ planId = null, userId, reselect = 
   await requireAdmin(userId, deps); const policy = await getOpenCpaPolicy(); const errors = validateOpenCpa(policy, { today: cairoDate(now), requireRange: true });
   if (errors.length) { const e = new Error(errors.join(' ')); e.status = 400; e.code = 'INVALID_POLICY'; throw e; }
   if ((reselect || []).length && confirmSpecial !== true) { const e = new Error('إعادة اختيار حملة استبعدتها يدويًا محتاجة موافقة خاصة صريحة.'); e.status = 400; e.code = 'SPECIAL_APPROVAL_REQUIRED'; throw e; }
-  let plan = null; if (planId) plan = await prisma.ambDailyPlan.findUnique({ where: { id: Number(planId) }, include: { items: { orderBy: { rank: 'asc' } } } }); else plan = (await todaysOpenPlans({ now, simulated })).find((p) => p.plan_key === planKey('OPEN', cairoDate(now), simulated)) || null;
+  let plan = null; if (planId) plan = await prisma.ambDailyPlan.findUnique({ where: { id: Number(planId) }, include: { items: { orderBy: { rank: 'asc' } } } }); else { const stdKey = await keyOf('OPEN', cairoDate(now), simulated); plan = (await todaysOpenPlans({ now, simulated })).find((p) => p.plan_key === stdKey) || null; } // keyOf: the key of the account being worked on (a non-connected account's plan carries its |A- suffix)
   if (!plan || plan.type !== 'OPEN') { const e = new Error('مفيش خطة فتح لليوم — اتجهز الأول.'); e.status = 404; throw e; }
   const latest = await prisma.ambDailyPlan.findFirst({ where: { plan_key: plan.plan_key }, orderBy: { version: 'desc' } }); if (latest.id !== plan.id) { const e = new Error('دي نسخة قديمة — اشتغل على آخر نسخة.'); e.status = 409; throw e; }
   if (!['PREPARED', 'APPROVED'].includes(plan.status)) { const e = new Error(`الخطة ${plan.status} — مش قابلة للتعديل.`); e.status = 409; throw e; }
@@ -695,7 +703,7 @@ export async function runPauseAutomatic({ now = new Date(), deps = {} } = {}) {
   return out;
 }
 
-let ticking = false;
+const tickingSlot = new TenantSlot(); // per workspace
 /**
  * One tick = the connected account's pass (exactly as before) + — only when the owner switched "AI Operator on every account" on (settings.ambOperatorAllAccounts) — one pass per other account INSIDE that account's scope
  * (its own plans, its own limits, its own freshness). A failure in one account never stops another.
@@ -710,7 +718,7 @@ export async function runDailyPlanTick({ now = clockNow(), deps = {} } = {}) {
   return out;
 }
 async function runDailyPlanTickForScope({ now = clockNow(), deps = {}, extraAccount = false } = {}) {
-  if (ticking) return { skipped: 'ALREADY_TICKING' }; ticking = true;
+  if (tickingSlot.get()) return { skipped: 'ALREADY_TICKING' }; tickingSlot.set(true);
   try {
     const sim = isTestClock(); const out = await ensureDuePlans({ now, simulated: sim, deps });
     out.productSlots = await ensureProductSlotPlans({ now, simulated: sim, deps }).catch((e) => { logger.warn('[dailyPlans] product slot plans failed', { message: e.message }); return []; });
@@ -723,14 +731,14 @@ async function runDailyPlanTickForScope({ now = clockNow(), deps = {}, extraAcco
       out.executed = []; for (const p of due) { out.executed.push(await runPlanExecution({ planId: p.id, userId: p.approved_by_id, now, deps })); }
     }
     return out;
-  } finally { ticking = false; }
+  } finally { tickingSlot.clear(); }
 }
 let timer = null;
 export const dailyPlanSchedulerStarted = () => !!timer;
 export function startDailyPlanScheduler() {
   if (timer) return;
-  timer = setInterval(() => { runDailyPlanTick({ now: new Date() }).catch((e) => logger.error('[dailyPlans] tick failed', { message: e.message })); }, 60_000);
-  setTimeout(() => { import('./executionRecovery.js').then((m) => m.recoverInterrupted({ now: new Date(), onStartup: true })).catch((e) => logger.error('[dailyPlans] startup recovery failed', { message: e.message })); }, 20_000).unref?.(); // once per boot: settle what the previous process left in flight
+  timer = tenantInterval('dailyPlans', 'automation', () => runDailyPlanTick({ now: new Date() }).catch((e) => logger.error('[dailyPlans] tick failed', { message: e.message })), 60_000);
+  setTimeout(schedulerGate(() => { import('./executionRecovery.js').then((m) => m.recoverInterrupted({ now: new Date(), onStartup: true })).catch((e) => logger.error('[dailyPlans] startup recovery failed', { message: e.message })); }), 20_000).unref?.(); // once per boot: settle what the previous process left in flight
   timer.unref?.(); logger.info('Daily Operations scheduler started (60s tick, Africa/Cairo: OPEN 00:00 / PAUSE 13:00 — prepares + surfaces plans, never executes by itself)');
 }
 

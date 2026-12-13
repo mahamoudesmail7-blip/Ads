@@ -6,6 +6,7 @@
 import { getConnectionUnscoped as getConnection, getDecryptedToken } from '../metaAuth.js'; // always the stored (connected) account, never a request scope
 import { getAdAccountInfo } from '../metaGraphClient.js';
 import { getViewAccountIds, getAccountSyncInfo } from './snapshotSync.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 /**
  * Resolves the optional ?account= of a Home request.
@@ -24,7 +25,7 @@ export async function resolveViewAccountId(raw) {
   return id;
 }
 
-const NAME_CACHE = new Map(); // adAccountId -> { at, v } (Graph account info)
+const NAME_CACHE = new TenantMap(); // adAccountId -> { at, v } (Graph account info)
 
 /** The switchable accounts, the connected one first, with real names (Graph, cached) and the last successful sync of each. */
 export async function listViewAccounts() {

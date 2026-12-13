@@ -70,6 +70,8 @@ export const NAV_ITEMS = [
   { key: 'settings', href: 'settings.html', label: 'إعدادات النظام', icon: navIcon('settings') },
   { key: 'backuprecovery', href: 'backup-recovery.html', label: 'النسخ الاحتياطي والاسترجاع', icon: navIcon('backuprecovery') },
   { key: 'users', href: 'users.html', label: 'إدارة المستخدمين', icon: navIcon('users') },
+  { key: 'setup', href: 'setup.html', label: 'إعداد الشركة والربط', icon: navIcon('settings') }, // multi-tenant: the setup wizard (shown only when the system runs as a platform)
+  { key: 'platformadmin', href: 'platform-admin.html', label: 'إدارة المنصة', icon: navIcon('users') }, // platform owner only
   { key: 'test', href: 'test.html', label: 'اختبارات النظام', icon: navIcon('test') },
 ];
 
@@ -298,6 +300,8 @@ export async function renderSidebar(activeKey) {
 
   const visibleItems = NAV_ITEMS.filter((i) => {
     if (OWNER_ONLY_NAV.has(i.key)) return !!user.is_owner;
+    if (i.key === 'setup') return !!user.workspace && user.role === 'ADMIN';
+    if (i.key === 'platformadmin') return !!user.workspace?.platformAdmin;
     const allowedRoles = NAV_ROLE_REQUIREMENT[i.key];
     return !allowedRoles || allowedRoles.includes(user.role);
   });

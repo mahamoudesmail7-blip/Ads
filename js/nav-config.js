@@ -46,7 +46,7 @@ export const NAV_GROUPS = [
   { id: 'team', accent: '#fbbf24', label: 'الفريق والإدارة', icon: ic('users'), items: [page('work'), page('manager'), page('users')] },
   {
     id: 'system', accent: '#fb7fa8', label: 'النظام', icon: ic('sliders'),
-    items: [page('settings'), page('backuprecovery'), { key: 'aiusage', label: 'استهلاك الذكاء الاصطناعي', href: 'ai-usage.html', icon: ic('zap') }, page('test')],
+    items: [page('setup'), page('platformadmin'), page('settings'), page('backuprecovery'), { key: 'aiusage', label: 'استهلاك الذكاء الاصطناعي', href: 'ai-usage.html', icon: ic('zap') }, page('test')],
   },
 ];
 
@@ -66,6 +66,8 @@ export const ROLE_REQUIREMENT = {
 export const OWNER_ONLY = new Set(['users']);
 
 export function canSee(entry, user) {
+  if (user && entry.key === 'setup') return !!user.workspace && user.role === 'ADMIN';
+  if (user && entry.key === 'platformadmin') return !!user.workspace?.platformAdmin;
   if (!user) return true;
   if (OWNER_ONLY.has(entry.key)) return !!user.is_owner;
   const roles = ROLE_REQUIREMENT[entry.key];

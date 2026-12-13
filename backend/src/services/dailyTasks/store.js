@@ -2,10 +2,11 @@
 // Every read-modify-write of a day goes through `withLock` (one chain per key) so two clicks / the scheduler can never overwrite each other.
 import { prisma } from '../../prisma.js';
 import { DEFAULT_CONFIG, validDate, newId } from './core.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const CFG = 'dtk:cfg'; const DAY = 'dtk:day:';
 const parse = (s) => { try { return JSON.parse(s || 'null'); } catch { return null; } };
-const chains = new Map();
+const chains = new TenantMap();
 export function withLock(key, fn) {
   const prev = chains.get(key) || Promise.resolve();
   const run = prev.catch(() => {}).then(fn);

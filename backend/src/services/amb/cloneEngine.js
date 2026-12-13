@@ -31,7 +31,7 @@ import {
   setEntityStatus as _setEntityStatus, campaignInsightsRaw, getCloneJobLiveState, graphFetch,
 } from '../metaGraphClient.js';
 import { remainingRegainMs } from '../metaUsage.js';
-import { cachedMetaFetch, fingerprintToken, noteRateLimit, noteAccountThrottled } from '../metaAssetCache.js';
+import { cachedMetaFetch, fingerprintToken, noteRateLimit, noteAccountThrottled, isAccountThrottled } from '../metaAssetCache.js';
 import { getAmbSettings } from './settings.js';
 import { raiseAlert } from './alerts.js';
 import { assertMetaWritesAllowed, checkGlobalMetaWrite } from './writeGate.js';
@@ -39,6 +39,7 @@ import { preflightCampaignForDestination } from './clonePreflight.js';
 import { libraryDestHints, registerClonedCreativeRef } from './mediaLibrary.js';
 import { normalizeCreative } from './cloneAnalysis.js';
 import { jobHasActiveSchedule, cancelSchedulesForBatch } from './campaignSchedule.js';
+import { TenantMap, TenantSet } from '../../tenancy/tenantCollections.js';
 
 /** Lightweight "can this ad be copied at all?" check — no network. An ad is
  * NOT copyable only when its creative genuinely has nothing to reproduce (a
@@ -81,7 +82,7 @@ export function sanitizeTrackingSpecs(specs) {
   return out.length ? out : null;
 }
 export const TRACKING_SPEC_ERR_RE = /Action query missing object|subcode=1634005|1634005/i;
-const running = new Set(); // batch_ids with an in-flight runBatch()
+const running = new TenantSet(); // batch_ids with an in-flight runBatch()
 
 function j(v, d = null) { try { return v ? JSON.parse(v) : d; } catch { return d; } }
 function isoOrNull(d) { return d ? new Date(d).toISOString() : null; }
@@ -257,7 +258,7 @@ export function injectCreativeLink(payload, url) {
   if (p.asset_feed_spec && !(p.asset_feed_spec.link_urls || []).length) p.asset_feed_spec.link_urls = [{ website_url: url }];
   return p;
 }
-const jobLinks = new Map(); // jobId -> the product URL of this campaign (the sibling fallback above)
+const jobLinks = new TenantMap(); // jobId -> the product URL of this campaign (the sibling fallback above)
 /** URL out of a stored payload_json (it is cut at 6000 chars, so a plain regex is the fallback when it no longer parses). */
 export function linkFromPayloadJson(s) {
   if (!s) return null;
@@ -845,7 +846,7 @@ export async function cancelBatch({ batchId, userId }) {
 //   • one lane per destination ad account — Ahmed Samy's clones never wait for Hady's;
 //   • a scale (the copy lands in the SAME account it was copied from) has its OWN lane per account — a clone of 30 videos that takes an hour can no longer hold a 10-second scale behind it.
 // A real measurement (the last 12 days of this system): a scale itself takes 7–21 s of Meta calls; the waits of 5–38 MINUTES were all queue time behind slower clones.
-const laneChains = new Map(); // lane -> the tail of that lane's queue
+const laneChains = new TenantMap(); // lane -> the tail of that lane's queue
 let runChain = Promise.resolve(); // only keeps the ORDER in which batches are put into their lanes (never waits for a run)
 /** The lane a batch runs in (pure). */
 export function laneOfBatch(batch) {
@@ -1896,6 +1897,7 @@ export async function reconcileNativeScheduledJobs() {
   const now = Date.now();
   let delivering = 0; let rejected = 0; let fixed = 0;
   for (const job of jobs) {
+    if (isAccountThrottled(job.destination_ad_account_id)) continue; // this watch only OBSERVES (it never creates anything) — it stays off an ad account Meta is throttling instead of re-reading 50 campaigns every minute
     let idMap = j(job.id_map_json, {}) || {};
     try { idMap = await completeIdMapFromObjects(job, idMap); } catch (err) { logger.warn('AMB native reconcile: id-map completion failed', { jobId: job.id, message: err.message }); }
     let state;

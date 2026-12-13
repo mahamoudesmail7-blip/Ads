@@ -4,6 +4,7 @@
 // drift into applying a status differently. Moved here verbatim from
 // webhooks.js; its behavior is unchanged, only its location.
 import { prisma } from '../prisma.js';
+import { envForWorkspace } from '../tenancy/context.js';
 import { ensureLostOrderTracking } from './lostOrders.js';
 import { normalizeName } from '../../../js/product-mapping.js';
 import { linkOrderToCustomer, recomputeCustomerStats } from './customers.js';
@@ -256,7 +257,7 @@ export async function ingestOrder(order, storeId = 'default', { createdAt } = {}
  * its own key) keeps working exactly as before.
  */
 export async function fetchOrderById(orderId, storeId = null) {
-  const apiKey = (storeId && getStoreApiKey(storeId)) || process.env.EASYORDERS_API_KEY;
+  const apiKey = (storeId && getStoreApiKey(storeId)) || envForWorkspace().EASYORDERS_API_KEY;
   if (!apiKey) return null;
   const res = await fetch(`${EASYORDERS_API_BASE}/orders/${orderId}`, { headers: { 'Api-Key': apiKey } });
   if (!res.ok) return null;
@@ -275,7 +276,7 @@ export async function fetchOrderById(orderId, storeId = null) {
 
 /** Same as fetchOrderById but by the human-friendly short_id (e.g. 2169 / "#2169") — what a human actually has on hand, unlike the internal UUID. Used by the Lost Orders "add manually" flow. */
 export async function fetchOrderByShortId(shortId) {
-  const apiKey = process.env.EASYORDERS_API_KEY;
+  const apiKey = envForWorkspace().EASYORDERS_API_KEY;
   if (!apiKey) return null;
   const res = await fetch(`${EASYORDERS_API_BASE}/orders/short/${shortId}`, { headers: { 'Api-Key': apiKey } });
   if (!res.ok) return null;

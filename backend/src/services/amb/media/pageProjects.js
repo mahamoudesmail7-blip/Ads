@@ -11,6 +11,7 @@ import { scanClaims } from '../../creativeFactory/claimsGuard.js';
 import { MediaError } from './mediaJobs.js';
 import { PAGE_TEMPLATES, PAGE_IMAGE_SIZE, buildTemplatePrompt } from './pageTemplates.js';
 import { DEFAULT_STYLE, validStyle, styleRefsFor, PAGE_PACK } from './pageStyles.js';
+import { TenantMap } from '../../../tenancy/tenantCollections.js';
 
 const PREFIX = 'pp:';
 export const MAX_IMAGES_PER_PROJECT = 24;
@@ -29,7 +30,7 @@ const blobKey = (pid, asset) => `pp/${pid}/${asset}`;
 export const validProjectId = (id) => /^[0-9a-f]{12}$/.test(String(id || ''));
 
 // ---- per-project lock: the UI edits and a running job both read-modify-write the same JSON row
-const locks = new Map();
+const locks = new TenantMap();
 export function withProject(id, fn) {
   const prev = locks.get(id) || Promise.resolve();
   const next = prev.then(fn);                       // the caller gets this one (and handles its rejection)

@@ -1,5 +1,7 @@
 // 🔁 «دبلكيت للاسكيل» — after a (bulk) scale finished the page says so and asks whether to duplicate it as CBO or ABO, in a real headless browser against the local server on the ISOLATED test database.
 //   Every Meta-facing answer is an in-page fixture (nothing leaves the browser, no campaign is created). node src/scripts/scaleDuplicateUiTest.mjs   (expects the server on http://localhost:4002; LP_CAPTURE=1 saves a screenshot)
+import './_testGuard.js';
+import { TEST_OWNER_EMAIL, TEST_OWNER_PASSWORD } from './testDb.mjs'; // the seeded test owner, never a real login
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -80,7 +82,7 @@ const clickModal = (which) => js(`document.querySelector('.confirm-modal-overlay
 
 try {
   await send('Page.navigate', { url: `${BASE}/login.html` }); await sleep(1200);
-  await js(`localStorage.setItem('noShell','1')`); const login = await js(`fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'mahamoudesmail7@gmail.com',password:'Demo-View-2026!'})}).then(r=>r.status)`);
+  await js(`localStorage.setItem('noShell','1')`); const login = await js(`fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:${JSON.stringify(JSON.stringify({ email: TEST_OWNER_EMAIL, password: TEST_OWNER_PASSWORD }))}}).then(r=>r.status)`);
   if (login !== 200) { console.log('login failed (is the server running on the TEST database?) — stopping'); process.exit(2); }
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `${BASE}/ai-media-buyer.html#home` }); await waitFor(`document.readyState === 'complete'`, 15000);

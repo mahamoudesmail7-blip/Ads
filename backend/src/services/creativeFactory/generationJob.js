@@ -31,8 +31,9 @@ import { buildCorrectiveNote } from './regeneration.js';
 import { validatePlanConcepts } from './creativeStrategy.js';
 import { composeText, textCompositorAvailable } from './textCompositor.js';
 import { designedStyleOf, designedTemplateForItem, buildDesignedRequest, expectedTexts } from './designedMode.js';
+import { TenantSet } from '../../tenancy/tenantCollections.js';
 
-const running = new Set();     // job ids currently being processed in THIS process
+const running = new TenantSet();     // job ids currently being processed in THIS process
 const HEARTBEAT_STALE_MS = 3 * 60 * 1000;
 
 // ---------------------------------------------------------------------------

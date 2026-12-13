@@ -13,6 +13,7 @@
 import { logger } from '../../logger.js';
 import { EASYORDERS_API_BASE } from '../easyOrders.js';
 import { getStoreApiKey, defaultStoreId, listStores } from '../easyOrdersStores.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 // Multi-store (Product Marketing Center): both caches are now keyed by
 // store_id so two different stores' catalogues can never collide or
@@ -20,8 +21,8 @@ import { getStoreApiKey, defaultStoreId, listStores } from '../easyOrdersStores.
 // storeId keeps working exactly as before — it implicitly resolves to
 // defaultStoreId() (today: the one store backed by EASYORDERS_API_KEY),
 // which is the SAME single-store behavior this always had.
-let cache = new Map(); // storeId -> { at, list } — thumb-only (existing consumers: easyOrdersImageFor)
-let fullCache = new Map(); // storeId -> { at, list } — UN-filtered full catalogue (getAllEasyOrdersProductsStatus), kept apart from `cache` so neither invalidates the other
+let cache = new TenantMap(); // storeId -> { at, list } — thumb-only (existing consumers: easyOrdersImageFor)
+let fullCache = new TenantMap(); // storeId -> { at, list } — UN-filtered full catalogue (getAllEasyOrdersProductsStatus), kept apart from `cache` so neither invalidates the other
 const TTL_MS = 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 60 * 1000; // a partial (rate-limited) crawl is cached only this long before the next request re-crawls
 const LATER_PAGE_EXTRA_ROUNDS = Number(process.env.EASYORDERS_LATER_PAGE_ROUNDS_TEST_OVERRIDE) || 2;
@@ -38,8 +39,8 @@ const LATER_PAGE_ROUND_DELAY_MS = Number(process.env.EASYORDERS_LATER_PAGE_DELAY
 // every other concurrent caller AWAITS THAT SAME PROMISE instead of starting
 // a second one — N concurrent callers on a cold cache now produce exactly
 // ONE real HTTP crawl, not N.
-const inFlight = new Map(); // storeId -> Promise<thumb-only list>
-const fullInFlight = new Map(); // storeId -> Promise<{ok,products,source,error}>
+const inFlight = new TenantMap(); // storeId -> Promise<thumb-only list>
+const fullInFlight = new TenantMap(); // storeId -> Promise<{ok,products,source,error}>
 
 // Lightweight internal diagnostics (Phase 22 — never a customer-facing
 // dashboard, just enough to diagnose a future incident like this one

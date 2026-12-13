@@ -17,9 +17,11 @@
 // changes their export's column order, parseExportBuffer will silently read
 // the wrong field, so a spot-check of a fresh import's summary against a
 // few real orders is worth doing after any long gap since this was written.
+import { TenantSlot } from '../tenancy/tenantCollections.js';
 import ExcelJS from 'exceljs';
 import { ingestOrder } from './easyOrders.js';
 import { logger } from '../logger.js';
+import { TenantMap } from '../tenancy/tenantCollections.js';
 
 // The real export has exactly one row per order (confirmed: zero duplicate
 // Order IDs across the 6,988-row sample). Most rows sell a single product,
@@ -145,16 +147,16 @@ export async function parseExportBuffer(buffer) {
 // In-memory job registry — one Node process, no persistence. Acceptable for
 // a rare admin-triggered one-off: a job lost to a server restart is safe to
 // just re-run (idempotent upserts), never a duplicate or corrupted record.
-const jobs = new Map();
-let activeJobId = null;
+const jobs = new TenantMap();
+const activeJobSlot = new TenantSlot();
 
 export function getImportJob(jobId) {
   return jobs.get(jobId) || null;
 }
 
 export async function startImport({ buffer, storeId, userId }) {
-  if (activeJobId) {
-    const active = jobs.get(activeJobId);
+  if (activeJobSlot.get()) {
+    const active = jobs.get(activeJobSlot.get());
     if (active?.status === 'RUNNING') {
       const e = new Error('فيه عملية استيراد شغالة بالفعل — لازم تستنى تخلص الأول.');
       e.status = 409;
@@ -171,7 +173,7 @@ export async function startImport({ buffer, storeId, userId }) {
     startedAt: new Date().toISOString(), finishedAt: null,
   };
   jobs.set(jobId, job);
-  activeJobId = jobId;
+  activeJobSlot.set(jobId);
 
   // Fire-and-forget — the route responds immediately with jobId; the caller
   // polls GET .../:jobId for progress. Sequential (not parallel) so this
@@ -193,13 +195,13 @@ export async function startImport({ buffer, storeId, userId }) {
     }
     job.status = 'DONE';
     job.finishedAt = new Date().toISOString();
-    if (activeJobId === jobId) activeJobId = null;
+    if (activeJobSlot.get() === jobId) activeJobSlot.clear();
   })().catch((err) => {
     job.status = 'FAILED';
     job.finishedAt = new Date().toISOString();
     job.fatalError = err.message;
     logger.error('[EasyOrdersImport] job crashed', { jobId, message: err.message });
-    if (activeJobId === jobId) activeJobId = null;
+    if (activeJobSlot.get() === jobId) activeJobSlot.clear();
   });
 
   return { jobId, totalRows: rows.length, parseSkippedCount: skipped.length };

@@ -749,14 +749,14 @@ function pfCampaignsHtml(d) {
   const shown = new Set(fams.map((f) => f.key));
   const more = (pf.families || []).filter((f) => !shown.has(f.key));
   if (!fams.length && !list.length && !more.length) return '';
-  const chips = fams.map((f) => `<label class="pf-fam${f.selected ? ' on' : ''}"><input type="checkbox" data-f="${UI.escapeHtml(f.key)}" data-core="${f.core ? 1 : 0}"${f.selected ? ' checked' : ''}${d.family === f.key ? ' disabled' : ''}><b dir="auto">${UI.escapeHtml(f.label)}</b><small>${UI.fmtNum(f.campaigns)} حملة · ${UI.fmtNum(f.accounts)} حساب${f.otherProduct ? ` · مربوط بـ «${UI.escapeHtml(f.otherProduct)}»` : ''}</small></label>`).join('');
+  const chips = fams.map((f) => `<label class="pf-fam${f.selected ? ' on' : ''}"><input type="checkbox" data-f="${UI.escapeHtml(f.key)}" data-core="${f.core ? 1 : 0}"${f.selected ? ' checked' : ''}${d.family === f.key ? ' disabled' : ''}><b dir="auto">${UI.escapeHtml(f.label)}</b><small>${UI.fmtNum(f.campaigns)} حملة · ${UI.fmtNum(f.accounts)} حساب${f.fromPage ? ' · زي صفحة المنتج في المتجر' : ''}${f.otherProduct ? ` · مربوط بـ «${UI.escapeHtml(f.otherProduct)}»` : ''}</small></label>`).join('');
   const add = more.length ? `<select class="pf-add" aria-label="ضيف اسم حملة تاني"><option value="">＋ ضيف اسم حملة تاني…</option>${more.map((f) => `<option value="${UI.escapeHtml(f.key)}">${UI.escapeHtml(f.name)} — ${f.campaigns} حملة</option>`).join('')}</select>` : '';
   const rows = list.map((c) => `<div class="pf-camp"><span class="nm" dir="auto" title="${UI.escapeHtml(c.name)}">${UI.escapeHtml(c.name)}</span><span class="ac">${UI.escapeHtml(c.account)}</span><span class="ord">${UI.fmtNum(c.orders)}</span><span>${UI.fmtNum(Math.round(c.spend))} ج</span><span class="cpa">${c.cpa === null ? '—' : `${UI.fmtNum(Math.round(c.cpa))} ج`}</span><span class="via ${c.via === 'LINK' ? 'link' : 'name'}">${c.via === 'LINK' ? 'مربوطة' : 'بالاسم'}</span></div>`).join('');
   const byName = list.filter((c) => c.via === 'NAME').length;
   return `<div class="pf-camps">
     <div class="pf-chart-t">الحملات اللي اتحسبت <small>(${UI.fmtNum(list.length)} اشتغلت في الفترة${byName ? ` — منها ${UI.fmtNum(byName)} بالاسم` : ''})</small></div>
     <div class="pf-fams">${chips}${add}</div>
-    ${byName ? '<div class="pf-help">«بالاسم» = حملة مش مربوطة بالمنتج في السيستم، بس اسمها زي حملاته. لو فيه اسم مش تبع المنتج شيل علامته.</div>' : ''}
+    ${byName ? '<div class="pf-help">«بالاسم» = حملة مش مربوطة بالمنتج في السيستم، بس اسمها زي حملاته أو زي صفحته في المتجر. لو فيه اسم مش تبع المنتج شيل علامته.</div>' : ''}
     ${list.length ? `<details class="pf-list"${pf.listOpen ? ' open' : ''}><summary>شوف الحملات (${UI.fmtNum(list.length)})</summary><div class="pf-camp head"><span class="nm">الحملة</span><span class="ac">الحساب</span><span class="ord">أوردرات</span><span>صرف</span><span class="cpa">كوست</span><span class="via">الربط</span></div>${rows}</details>` : ''}
   </div>`;
 }

@@ -1,5 +1,6 @@
 // 📰 Daily AI Brief — a short, honest daily report where EVERY number states where it comes from and which period it covers. Reuses what already exists (buildDailyBrief for the account KPIs,
 // the persisted optimizer decisions, the executed actions, the alert table); computes nothing a second way. Meta purchases are Pixel purchases — never presented as delivered orders.
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { dashAcctWhere, planAcctWhere } from './acctFilter.js';
 import { prisma } from '../../prisma.js';
 import { entityWindowMetrics, resolveWindow } from './metricsEngine.js';
@@ -7,7 +8,7 @@ import { entityWindowMetrics, resolveWindow } from './metricsEngine.js';
 const MS_H = 3_600_000;
 const j = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const item = (key, label, value, source, window, extra = {}) => ({ key, label, value, source, window, ...extra });
-let cache = null;
+const briefCache = new TenantSlot();
 
 /** Pure: shapes the brief from already-gathered inputs (so it is testable and every number carries source + window). */
 export function composeBrief({ now, kpis, freshness, campaignsToday, campaignsLast3, decisions, executed, pendingDecisions, pendingPlans, alerts, activeCampaigns, window }) {
@@ -35,7 +36,7 @@ export function composeBrief({ now, kpis, freshness, campaignsToday, campaignsLa
 }
 
 export async function buildOperatorBrief({ now = new Date(), deps = {}, force = false } = {}) {
-  if (!force && !deps.kpis && cache && now.getTime() - cache.at < 5 * 60_000) return cache.v;
+  const cache = briefCache.get(); if (!force && !deps.kpis && cache && now.getTime() - cache.at < 5 * 60_000) return cache.v;
   const base = deps.base || await (await import('./dailyBrief.js')).buildDailyBrief({ windowName: 'today' }).catch(() => null);
   const adAccountId = deps.adAccountId || (await (await import('../metaAuth.js')).getConnection())?.selected_ad_account_id;
   const w3 = resolveWindow('last3');
@@ -49,6 +50,6 @@ export async function buildOperatorBrief({ now = new Date(), deps = {}, force = 
   const alertRows = deps.alerts || (await prisma.ambAlert.findMany({ where: { read: false, severity: { in: ['CRITICAL', 'WARNING'] }, created_at: { gte: new Date(now.getTime() - 24 * MS_H) } }, orderBy: { created_at: 'desc' }, take: 6, select: { severity: true, title: true, created_at: true } })).map((a) => ({ severity: a.severity, title: a.title, at: a.created_at }));
   const activeCampaigns = deps.activeCampaigns ?? (adAccountId ? await (await import('./approvalCenter.js')).activeCampaignCount(adAccountId, { now }) : null);
   const v = composeBrief({ now, kpis: base?.ok === false ? null : base, freshness: base?.freshness, campaignsToday: null, campaignsLast3, decisions: dec, executed: executedRows, pendingDecisions, pendingPlans, alerts: alertRows, activeCampaigns, window: base?.window });
-  if (!deps.kpis && !deps.base) cache = { at: now.getTime(), v };
+  if (!deps.kpis && !deps.base) briefCache.set({ at: now.getTime(), v });
   return v;
 }

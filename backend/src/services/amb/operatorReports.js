@@ -72,13 +72,17 @@ export async function decisionEvents(decisionId) {
 /** Top-of-page KPIs (spec §5). Counts come from persisted decisions + the live exceptions list; `monitored` from the synced campaign list. */
 export async function operatorOverview({ now = new Date(), monitored = null } = {}) {
   const [config, rules, exceptions] = await Promise.all([getOperatorConfig(), listRules(), listExceptions({ now })]);
-  const open = await prisma.ambOperatorDecision.findMany({ where: { ...(await dashAcctWhere()), status: { in: ['SHADOW', 'PREPARED', 'BLOCKED', 'SNOOZED'] } }, select: { action: true, status: true, blocked_codes_json: true } });
-  const dayAgo = new Date(now.getTime() - 24 * MS_H);
-  const executedToday = await prisma.ambOperatorDecision.count({ where: { ...(await dashAcctWhere()), status: { in: ['EXECUTED', 'VERIFIED'] }, executed_at: { gte: dayAgo } } });
-  const shadowToday = await prisma.ambOperatorDecision.count({ where: { ...(await dashAcctWhere()), created_at: { gte: dayAgo } } });
-  const live = open.filter((d) => d.status !== 'BLOCKED');
+  const acctW = await dashAcctWhere(); const dayAgo = new Date(now.getTime() - 24 * MS_H);
+  // counted in the database (they used to be loaded row by row): only the BLOCKED ones are read, and only the one column the safety split needs
+  const [liveGroups, blockedRows, executedToday, shadowToday] = await Promise.all([
+    prisma.ambOperatorDecision.groupBy({ by: ['action'], where: { ...acctW, status: { in: ['SHADOW', 'PREPARED', 'SNOOZED'] } }, _count: { _all: true } }),
+    prisma.ambOperatorDecision.findMany({ where: { ...acctW, status: 'BLOCKED' }, select: { blocked_codes_json: true } }),
+    prisma.ambOperatorDecision.count({ where: { ...acctW, status: { in: ['EXECUTED', 'VERIFIED'] }, executed_at: { gte: dayAgo } } }),
+    prisma.ambOperatorDecision.count({ where: { ...acctW, created_at: { gte: dayAgo } } }),
+  ]);
+  const liveN = (a) => liveGroups.filter((g) => g.action === a).reduce((t, g) => t + g._count._all, 0);
   let protectedN = 0, blockedSafety = 0, blockedDq = 0;
-  for (const d of open.filter((x) => x.status === 'BLOCKED')) {
+  for (const d of blockedRows) {
     const p = j(d.blocked_codes_json, []).find((b) => b.severity === 'BLOCK');
     if (p?.group === 'EXCEPTION' || p?.code === 'TESTING_PROTECTED') protectedN++; else if (p?.group === 'DATA_QUALITY' || p?.code === 'DATA_UNKNOWN') blockedDq++; else blockedSafety++;
   }
@@ -86,9 +90,9 @@ export async function operatorOverview({ now = new Date(), monitored = null } = 
     mode: config.mode, emergencyStop: config.emergency_stop, emergencyReason: config.emergency_reason, emergencyAt: config.emergency_at,
     kpis: {
       monitored: monitored ?? null,
-      readyToOpen: live.filter((d) => d.action === 'OPEN').length,
-      proposedPause: live.filter((d) => d.action === 'PAUSE').length,
-      scaleOpportunities: live.filter((d) => d.action === 'SCALE_UP').length,
+      readyToOpen: liveN('OPEN'),
+      proposedPause: liveN('PAUSE'),
+      scaleOpportunities: liveN('SCALE_UP'),
       excluded: exceptions.length + protectedN,
       blockedBySafety: blockedSafety + blockedDq, blockedByDataQuality: blockedDq, blockedOther: blockedSafety,
       actionsToday: executedToday, evaluationsToday: shadowToday,

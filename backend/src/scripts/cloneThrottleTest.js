@@ -297,6 +297,19 @@ ok('if Meta throttles again, the last COMPLETE list is served (stale) rather tha
   const rem = U.remainingRegainMs('act_1518142859790043');
   ok('a blocked account has remaining wait ≈ Meta\'s figure (act_ prefix or not), a free account 0, an unknown account 0', rem > 590_000 && rem <= 600_000 && U.remainingRegainMs('1518142859790043') > 590_000 && U.remainingRegainMs('act_907503341896278') === 0 && U.remainingRegainMs('act_999') === 0);
   ok('background readers treat a blocked / near-limit account as busy (and a calm one as free) — through the same switch the clone engine uses', U.isAccountBusy('act_1518142859790043') === true && MC.isAccountThrottled('act_1518142859790043') === true && U.isAccountBusy('act_907503341896278') === false && MC.isAccountThrottled('act_907503341896278') === false);
+  { // Meta says «20 minutes to regain access»: the account stays busy for the WHOLE block (the old 5-minute cut-off woke the readers in the middle of it and kept it blocked)
+    const U2 = await imp('../services/metaUsage.js'); const MC2 = await imp('../services/metaAssetCache.js'); U2._resetUsageForTests();
+    U2.noteUsageHeader(JSON.stringify({ 1518142859790043: [{ type: 'ads_management', call_count: 2, total_cputime: 172, total_time: 150, estimated_time_to_regain_access: 20 }] }));
+    const realNow = Date.now; const t0 = realNow();
+    try {
+      Date.now = () => t0 + 8 * 60_000;
+      ok('8 minutes later, with Meta still saying ~12 minutes to go, the account is STILL busy for the background readers', U2.isAccountBusy('act_1518142859790043') === true && MC2.isAccountThrottled('act_1518142859790043') === true && U2.remainingRegainMs('act_1518142859790043') > 11 * 60_000);
+      Date.now = () => t0 + 22 * 60_000;
+      ok('after Meta\'s own time is over (plus a minute of margin) the account is free again', U2.isAccountBusy('act_1518142859790043') === false && U2.remainingRegainMs('act_1518142859790043') === 0);
+    } finally { Date.now = realNow; U2._resetUsageForTests(); }
+    const aa = (await import('node:fs')).readFileSync(join(__dirname, '../services/amb/productAutoAnalysis.js'), 'utf8'); const ce = (await import('node:fs')).readFileSync(join(__dirname, '../services/amb/cloneEngine.js'), 'utf8');
+    ok('the heavy optional readers (audience-breakdown auto-analysis, the native-schedule watch) stay off a throttled ad account', aa.includes("isAccountThrottled(adAccountId)") && ce.includes('isAccountThrottled(job.destination_ad_account_id)'));
+  }
   U._resetUsageForTests();
   ok('the clone engine asks Meta for the quota before a copy starts (a tiny read per account), waits what Meta says, and logs it', src.includes('async function waitForQuota(') && src.includes('await waitForQuota(token,') && src.includes('remainingRegainMs'));
   const gc = (await import('node:fs')).readFileSync(join(__dirname, '../services/metaGraphClient.js'), 'utf8');

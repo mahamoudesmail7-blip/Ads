@@ -7,6 +7,7 @@
 // change) which (a) puts the campaign into the MANUAL_OVERRIDE_COOLDOWN guard (24h by default, all consequential actions) and (b) is read by the Dynamic Budget Optimizer as the
 // "last change" of that entity, so its own cooldown (24h scale / 48h reduce) and the new-evidence-since-change rule apply to the owner's edit too.
 // Read-only on Meta (uses only already-synced snapshots). Rows with a NULL status are failed-metadata rows (see snapshotSync) and are ignored.
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { getConnection } from '../metaAuth.js';
@@ -63,13 +64,13 @@ export function isSystemChange(change, systemTimes, windowMin = MANUAL_DEFAULTS.
 }
 const eventKey = (campaignId, d) => `${campaignId}|${d.entityId}|${d.field}|${d.to}|${new Date(d.seenAt).toISOString()}`;
 
-let lastRunAt = 0;
+const lastRunSlot = new TenantSlot(); // per workspace throttle
 /**
  * Detects and (record=true) stores the owner's manual changes of the last `lookbackHours`. Idempotent. `throttleMin` (scheduler use) skips the run when the previous one is recent.
  * deps (tests): activeCampaigns, campaignRows, adsetRows, systemTimes(entityId, campaignId) => Date[], existingKeys:Set.
  */
 export async function detectManualChanges({ now = new Date(), lookbackHours = MANUAL_DEFAULTS.lookbackHours, record = true, throttleMin = 0, deps = {} } = {}) {
-  if (throttleMin && now.getTime() - lastRunAt < throttleMin * MS_M) return { skipped: 'THROTTLED' };
+  if (throttleMin && now.getTime() - (lastRunSlot.get() || 0) < throttleMin * MS_M) return { skipped: 'THROTTLED' };
   const conn = deps.adAccountId ? { selected_ad_account_id: deps.adAccountId, status: 'CONNECTED' } : await getConnection();
   const adAccountId = conn?.selected_ad_account_id; if (!adAccountId || conn.status !== 'CONNECTED') return { skipped: 'NOT_CONNECTED' };
   const recordSince = new Date(now.getTime() - lookbackHours * MS_H); // changes seen after this are candidates to RECORD
@@ -107,9 +108,9 @@ export async function detectManualChanges({ now = new Date(), lookbackHours = MA
       existing.add(eventKey(f.campaignId, data)); recorded++;
     }
   }
-  lastRunAt = now.getTime();
+  lastRunSlot.set(now.getTime());
   if (recorded) logger.info('[manualChangeDetector] manual Meta changes recorded as MANUAL_OVERRIDE', { recorded, changes: found.length });
   return { checked: entities.size, recurringSchedule: { changes: recurring.length, entities: new Set(recurring.map((c) => c.entityId)).size }, changes: found.map((f) => ({ campaign: f.campaign, level: f.level, entityId: f.entityId, field: f.field, from: f.from, to: f.to, seenAt: f.seenAt.toISOString() })), recorded, systemAttributed };
 }
 /** Test helper: forget the throttle. */
-export const __resetManualDetectorThrottle = () => { lastRunAt = 0; };
+export const __resetManualDetectorThrottle = () => { lastRunSlot.clear(); };

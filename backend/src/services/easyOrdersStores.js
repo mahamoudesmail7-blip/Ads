@@ -28,6 +28,7 @@
 // included) keeps working with ZERO config changes.
 import { logger } from '../logger.js';
 import crypto from 'node:crypto';
+import { envForWorkspace, wsKey } from '../tenancy/context.js';
 
 const DEFAULT_STORE_ID = 'default';
 
@@ -48,12 +49,29 @@ const STORE_NAME_DISPLAY_OVERRIDE = {
   default: 'Trendy Storeee',
   'trendy-storeee': 'Trendy Store',
 };
-function displayName(id, configuredName) {
-  return STORE_NAME_DISPLAY_OVERRIDE[id] ?? configuredName;
+function displayName(id, configuredName, fromDb = false) {
+  return fromDb ? configuredName : (STORE_NAME_DISPLAY_OVERRIDE[id] ?? configuredName);
+}
+
+// ---- Stores connected FROM THE UI (a separate installation whose owner has no access to server env vars): the credentials live ENCRYPTED in the
+// settings table (services/easyOrdersDbStores.js) and are decrypted into this in-memory list at boot / after a save. Env-configured stores win on an id clash,
+// and with an empty list (today's production) every function below behaves exactly as before.
+const dbStoresByWs = new Map(); // workspace key -> [{ id, name, domain, enabled, apiKey, orderSecret, statusSecret }]  (one list PER workspace — a customer never sees another's stores)
+const dbList = () => dbStoresByWs.get(wsKey()) || [];
+export function setDbStores(list) { dbStoresByWs.set(wsKey(), Array.isArray(list) ? list.filter((s) => s && s.id) : []); }
+export function getDbStoreIds() { return dbList().map((s) => s.id); }
+const dbRecord = (s) => ({ id: s.id, name: s.name, apiKeyEnv: null, webhookSecretEnv: null, orderWebhookSecretEnv: null, statusWebhookSecretEnv: null, domain: s.domain || null, enabled: s.enabled !== false, fromDb: true, apiKey: s.apiKey || null, orderSecret: s.orderSecret || null, statusSecret: s.statusSecret || null });
+/** env stores + UI stores. null = nothing configured via the JSON (callers then fall back to the legacy single-store key, as before). */
+function configuredStores() {
+  const env = parseConfiguredStores();
+  const dbStores = dbList();
+  if (!dbStores.length) return env;
+  const base = env && env.length ? env : (envForWorkspace().EASYORDERS_API_KEY ? [{ id: DEFAULT_STORE_ID, name: 'المتجر الرئيسي', apiKeyEnv: 'EASYORDERS_API_KEY', webhookSecretEnv: 'EASYORDERS_WEBHOOK_SECRET', domain: null, enabled: true }] : []);
+  return [...base, ...dbStores.filter((d) => !base.some((b) => b.id === d.id)).map(dbRecord)];
 }
 
 function parseConfiguredStores() {
-  const raw = process.env.EASYORDERS_STORES_JSON;
+  const raw = envForWorkspace().EASYORDERS_STORES_JSON;
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
@@ -82,17 +100,17 @@ function parseConfiguredStores() {
 
 /** Every configured store, safe metadata only (id/name/domain/enabled — NEVER a key/secret value or env var name, which would leak which env var to target). */
 export function listStores() {
-  const configured = parseConfiguredStores();
-  if (configured && configured.length) return configured.map(({ id, name, domain, enabled }) => ({ id, name: displayName(id, name), domain, enabled }));
-  if (process.env.EASYORDERS_API_KEY) return [{ id: DEFAULT_STORE_ID, name: displayName(DEFAULT_STORE_ID, 'المتجر الرئيسي'), domain: null, enabled: true }];
+  const configured = configuredStores();
+  if (configured && configured.length) return configured.map(({ id, name, domain, enabled, fromDb }) => ({ id, name: displayName(id, name, fromDb), domain, enabled }));
+  if (envForWorkspace().EASYORDERS_API_KEY) return [{ id: DEFAULT_STORE_ID, name: displayName(DEFAULT_STORE_ID, 'المتجر الرئيسي'), domain: null, enabled: true }];
   return [];
 }
 
 /** Full internal record for one store (still no credential VALUE — apiKeyEnv/webhookSecretEnv are just env var NAMES to look up), or null if unknown. */
 function findStoreRecord(storeId) {
-  const configured = parseConfiguredStores();
+  const configured = configuredStores();
   if (configured && configured.length) return configured.find((s) => s.id === storeId) || null;
-  if ((!storeId || storeId === DEFAULT_STORE_ID) && process.env.EASYORDERS_API_KEY) {
+  if ((!storeId || storeId === DEFAULT_STORE_ID) && envForWorkspace().EASYORDERS_API_KEY) {
     return { id: DEFAULT_STORE_ID, name: 'المتجر الرئيسي', apiKeyEnv: 'EASYORDERS_API_KEY', webhookSecretEnv: 'EASYORDERS_WEBHOOK_SECRET', domain: null, enabled: true };
   }
   return null;
@@ -102,14 +120,15 @@ function findStoreRecord(storeId) {
 export function getStore(storeId) {
   const rec = findStoreRecord(storeId);
   if (!rec) return null;
-  return { id: rec.id, name: displayName(rec.id, rec.name), domain: rec.domain, enabled: rec.enabled };
+  return { id: rec.id, name: displayName(rec.id, rec.name, rec.fromDb), domain: rec.domain, enabled: rec.enabled };
 }
 
 /** The store's real API key, resolved server-side from its own env var. NEVER return this to a route response — callers use it only to call the Easy Orders API directly. Returns null if the store or its key is missing/misconfigured. */
 export function getStoreApiKey(storeId) {
   const rec = findStoreRecord(storeId);
   if (!rec || !rec.enabled) return null;
-  const key = process.env[rec.apiKeyEnv];
+  if (rec.fromDb) return rec.apiKey && String(rec.apiKey).trim() ? rec.apiKey : null;
+  const key = envForWorkspace()[rec.apiKeyEnv];
   return key && key.trim() ? key : null;
 }
 
@@ -123,6 +142,7 @@ const WEBHOOK_SUFFIX = '_WEBHOOK_SECRET';
 export function storeWebhookSecretEnvNames(storeId) {
   const rec = findStoreRecord(storeId);
   if (!rec || !rec.enabled) return null;
+  if (rec.fromDb) return { legacy: null, order: null, status: null }; // UI store: secrets are stored in the database, not in env vars
   const legacy = rec.webhookSecretEnv || null;
   const base = legacy && legacy.endsWith(WEBHOOK_SUFFIX) ? legacy.slice(0, -WEBHOOK_SUFFIX.length) : null;
   return {
@@ -133,10 +153,16 @@ export function storeWebhookSecretEnvNames(storeId) {
 }
 
 /** Which of a store's webhook secrets are actually set. `unsetNames` = per-event variables that are expected but empty (diagnostics only). */
-export function getStoreWebhookSecretEntries(storeId, env = process.env) {
+export function getStoreWebhookSecretEntries(storeId, env = envForWorkspace()) {
   const names = storeWebhookSecretEnvNames(storeId);
   const entries = []; const unsetNames = [];
   if (!names) return { entries, unsetNames };
+  const dbRec = findStoreRecord(storeId);
+  if (dbRec && dbRec.fromDb) {
+    if (dbRec.orderSecret) entries.push({ name: `db:${dbRec.id}:order`, value: dbRec.orderSecret, events: 'ORDER_CREATED' });
+    if (dbRec.statusSecret) entries.push({ name: `db:${dbRec.id}:status`, value: dbRec.statusSecret, events: 'STATUS_UPDATE' });
+    return { entries, unsetNames };
+  }
   for (const [kind, events] of [['order', 'ORDER_CREATED'], ['status', 'STATUS_UPDATE'], ['legacy', 'ANY']]) {
     const name = names[kind]; if (!name) continue;
     const v = env[name];
@@ -149,8 +175,9 @@ export function getStoreWebhookSecretEntries(storeId, env = process.env) {
 /** The store's real webhook secret, resolved server-side from its own env var. NEVER return this to a route response — used only to compare against an incoming webhook's `secret` header. Returns null if the store, its webhookSecretEnv, or the underlying env var is missing/misconfigured (the caller must treat that as "this store's webhook isn't set up", never as an open pass). */
 export function getStoreWebhookSecret(storeId) {
   const rec = findStoreRecord(storeId);
+  if (rec && rec.fromDb && rec.enabled) return rec.orderSecret || rec.statusSecret || null;
   if (!rec || !rec.enabled || !rec.webhookSecretEnv) return null;
-  const secret = process.env[rec.webhookSecretEnv];
+  const secret = envForWorkspace()[rec.webhookSecretEnv];
   return secret && secret.trim() ? secret : null;
 }
 
@@ -174,26 +201,28 @@ function fingerprint(value) {
  * env vars actually resolve to the same or different real credential in
  * THIS running process, without ever exposing or being able to reconstruct
  * the value itself. Resolves through the exact same getStoreApiKey() /
- * getStoreWebhookSecret() path real requests use (not a raw process.env
+ * getStoreWebhookSecret() path real requests use (not a raw envForWorkspace()
  * read), so this also catches a resolution bug, not just a Railway
  * misconfiguration. An admin can be told EXACTLY which Railway variable to
  * check/fix without Claude (or anyone else) ever needing to see the actual
  * key/secret value.
  */
 export function storeConfigDiagnostics() {
-  const configured = parseConfiguredStores();
+  const configured = configuredStores();
   const records = configured && configured.length
     ? configured
-    : (process.env.EASYORDERS_API_KEY ? [{ id: DEFAULT_STORE_ID, name: 'المتجر الرئيسي', apiKeyEnv: 'EASYORDERS_API_KEY', webhookSecretEnv: 'EASYORDERS_WEBHOOK_SECRET', enabled: true }] : []);
+    : (envForWorkspace().EASYORDERS_API_KEY ? [{ id: DEFAULT_STORE_ID, name: 'المتجر الرئيسي', apiKeyEnv: 'EASYORDERS_API_KEY', webhookSecretEnv: 'EASYORDERS_WEBHOOK_SECRET', enabled: true }] : []);
   return records.map((r) => ({
     id: r.id,
-    name: displayName(r.id, r.name),
+    name: displayName(r.id, r.name, r.fromDb),
     enabled: r.enabled,
+    source: r.fromDb ? 'db' : 'env',
     apiKeyEnv: r.apiKeyEnv,
-    apiKeyConfigured: !!(process.env[r.apiKeyEnv] && process.env[r.apiKeyEnv].trim()),
+    apiKeyConfigured: r.fromDb ? !!(r.apiKey && String(r.apiKey).trim()) : !!(envForWorkspace()[r.apiKeyEnv] && envForWorkspace()[r.apiKeyEnv].trim()),
     apiKeyFingerprint: fingerprint(getStoreApiKey(r.id)),
     webhookSecretEnv: r.webhookSecretEnv || null,
-    webhookSecretConfigured: !!(r.webhookSecretEnv && process.env[r.webhookSecretEnv] && process.env[r.webhookSecretEnv].trim()),
+    webhookSecretConfigured: r.fromDb ? !!(r.orderSecret || r.statusSecret) : !!(r.webhookSecretEnv && envForWorkspace()[r.webhookSecretEnv] && envForWorkspace()[r.webhookSecretEnv].trim()),
+    ...(r.fromDb ? { orderSecretConfigured: !!r.orderSecret, statusSecretConfigured: !!r.statusSecret } : {}),
   }));
 }
 
@@ -212,12 +241,12 @@ export function storeConfigDiagnostics() {
  */
 export function storeConnectionsOverview() {
   return storeConfigDiagnostics().map((s) => {
-    if (s.id === DEFAULT_STORE_ID) {
+    if (s.id === DEFAULT_STORE_ID && s.source !== 'db') {
       return {
         ...s,
         webhookMode: 'legacy-split', // one URL, two secrets (order-created vs status-update)
-        legacyOrderCreatedSecretConfigured: !!(process.env.EASYORDERS_WEBHOOK_SECRET && process.env.EASYORDERS_WEBHOOK_SECRET.trim()),
-        legacyStatusUpdateSecretConfigured: !!(process.env.EASYORDERS_STATUS_WEBHOOK_SECRET && process.env.EASYORDERS_STATUS_WEBHOOK_SECRET.trim()),
+        legacyOrderCreatedSecretConfigured: !!(envForWorkspace().EASYORDERS_WEBHOOK_SECRET && envForWorkspace().EASYORDERS_WEBHOOK_SECRET.trim()),
+        legacyStatusUpdateSecretConfigured: !!(envForWorkspace().EASYORDERS_STATUS_WEBHOOK_SECRET && envForWorkspace().EASYORDERS_STATUS_WEBHOOK_SECRET.trim()),
       };
     }
     return { ...s, webhookMode: 'per-store' }; // one URL, one secret, both event types

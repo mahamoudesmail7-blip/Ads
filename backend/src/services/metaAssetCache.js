@@ -24,13 +24,14 @@
 import crypto from 'node:crypto';
 import { logger } from '../logger.js';
 import { isAccountBusy } from './metaUsage.js';
+import { TenantMap, TenantSlot } from '../tenancy/tenantCollections.js';
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 1000;
 
-const store = new Map();     // key -> { value, expiresAt, at }
-const inFlight = new Map();  // key -> Promise
-let rateLimitedUntil = 0;    // epoch ms; while in the future, prefer cache
+const store = new TenantMap();     // key -> { value, expiresAt, at }
+const inFlight = new TenantMap();  // key -> Promise
+const rateLimitSlot = new TenantSlot(); // per workspace: one customer's Meta throttle never slows another's reads    // epoch ms; while in the future, prefer cache
 
 /** Meta rate-limit / throttle error codes. graphFetch tags err.isMetaRateLimit; this also sniffs a raw message. */
 export function isMetaRateLimitError(err) {
@@ -46,15 +47,15 @@ export function fingerprintToken(token) {
 }
 
 export function isRateLimitedNow() {
-  return Date.now() < rateLimitedUntil;
+  return Date.now() < (rateLimitSlot.get() || 0);
 }
 // A per-AD-ACCOUNT throttle memory. Meta's «Ad Account Has Too Many API Calls» is a bucket per ad account: while it is empty, every extra read we make (the owner's alerts, syncs) only keeps it empty longer
 // and holds the scale / clone behind it. The clone engine notes the accounts it was throttled on; the optional background readers leave those accounts alone until the pause is over.
-const accountThrottle = new Map(); const ACCOUNT_THROTTLE_MS = 10 * 60_000;
+const accountThrottle = new TenantMap(); const ACCOUNT_THROTTLE_MS = 10 * 60_000;
 export function noteAccountThrottled(accountId, ms = ACCOUNT_THROTTLE_MS) { if (accountId) accountThrottle.set(String(accountId), Date.now() + ms); }
 export function isAccountThrottled(accountId) { return !!accountId && ((accountThrottle.get(String(accountId)) || 0) > Date.now() || isAccountBusy(accountId)); } // noted by the engine, OR Meta's own latest reading says the account is near its limit
 export function noteRateLimit() {
-  rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+  rateLimitSlot.set(Date.now() + RATE_LIMIT_COOLDOWN_MS);
 }
 
 /**
@@ -122,5 +123,5 @@ export function invalidateForToken(token) {
 }
 
 export function cacheStats() {
-  return { entries: store.size, inFlight: inFlight.size, rateLimitedUntil, rateLimitedNow: isRateLimitedNow() };
+  return { entries: store.size, inFlight: inFlight.size, rateLimitedUntil: rateLimitSlot.get() || 0, rateLimitedNow: isRateLimitedNow() };
 }

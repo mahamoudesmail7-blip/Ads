@@ -9,6 +9,7 @@
 //   WHAT can stop it: Emergency Stop · deployment write lock · queue halted · stale Meta data · the autopilot readiness gate · the operation's own permission · hourly action limit · a Meta rate limit · a fresh LIVE re-evaluation
 //                    that no longer gives the same decision (BUDGET_CHANGED / DECISION_CHANGED / EVIDENCE_DRIFT → EXPIRED, never executed).
 //   Anti-oscillation: no change in the OPPOSITE direction within `flipHours` (72h default) of the last change.  Nothing is ever re-sent: an uncertain write is settled by an independent read-back only.
+import { TenantSlot } from '../../tenancy/tenantCollections.js';
 import crypto from 'node:crypto';
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
@@ -296,26 +297,26 @@ export async function performWrite({ row, params, ambAction, actor, source, user
 // =====================================================================================================================
 // the tick
 // =====================================================================================================================
-let lastRun = null; let running = false;
-export const getAutomationStatus = () => ({ running, lastRun });
+const lastRunSlot = new TenantSlot(), runningSlot = new TenantSlot(); // per workspace: one customer's automation status/run never shows or blocks another's
+export const getAutomationStatus = () => ({ running: !!runningSlot.get(), lastRun: lastRunSlot.get() });
 export async function runAutomationTick({ now = new Date(), deps = {} } = {}) {
-  if (running && !deps.allowConcurrent) return { skipped: 'ALREADY_RUNNING' };
-  running = true;
+  if (runningSlot.get() && !deps.allowConcurrent) return { skipped: 'ALREADY_RUNNING' };
+  runningSlot.set(true);
   try {
     const config = deps.config || await getOperatorConfig();
-    if (config.mode === 'OFF') return (lastRun = { at: now.toISOString(), skipped: 'MODE_MANUAL', note: 'MANUAL: الأتمتة لا تعمل — التشغيل يدوي فقط.' });
+    if (config.mode === 'OFF') return lastRunSlot.set({ at: now.toISOString(), skipped: 'MODE_MANUAL', note: 'MANUAL: الأتمتة لا تعمل — التشغيل يدوي فقط.' });
     const dcfg = deps.dcfg || await (await import('./dailyPlans.js')).getDailyPlanConfig();
     const ev = await evaluateAutomation({ now, live: false, deps: { ...(deps.evalDeps || {}), config } });
     const S = settingsOf(config);
     const apOk = deps.autopilotOk ?? (config.mode === 'AUTOPILOT' ? (await autopilotGate().catch(() => ({ ok: false }))).ok : true);
     const gate = tickGate({ config, dcfg, metaStale: ev.metaStale, autopilotOk: apOk });
     const out = { at: now.toISOString(), mode: config.mode, gate: gate.map((g) => g.code), evaluated: ev.candidates.length, summary: ev.summary, executed: [], deferred: [], skipped: ev.skipped.length };
-    if (ev.metaStale) { out.stale = true; lastRun = out; return out; } // nothing is recorded or executed on untrusted data
+    if (ev.metaStale) { out.stale = true; lastRunSlot.set(out); return out; } // nothing is recorded or executed on untrusted data
     for (const c of ev.candidates.filter((x) => x.productMode === 'AUTOMATIC' && x.autoBlockers.some((b) => b.code === 'NEEDS_CONFIGURATION'))) await raiseAlert({ severity: 'WARNING', category: 'OPERATOR', title: `AUTOMATIC متوقف على منتج ناقص: ${c.productName || c.productKey}`, message: c.autoBlockers.find((b) => b.code === 'NEEDS_CONFIGURATION').message.slice(0, 460), entityId: c.campaignId, dedupeKey: `automation:needs:${c.productKey}:${cairoDate(now)}` }).catch(() => {});
     const p = await persistCandidates(ev.candidates, { adAccountId: ev.adAccountId, mode: config.mode, now }); out.persisted = { created: p.created, updated: p.updated, superseded: p.superseded || 0 };
     if ((deps.sweepStale ?? !deps.evalDeps) && ev.adAccountId && !ev.skipped.some((x) => x.code === 'NO_ACTIVE_PRODUCT_POLICIES')) { // only after a FULL evaluation (a test that injects a partial world must opt in with deps.sweepStale)
        try { const sw = await sweepStale({ seenKeys: new Set(ev.candidates.map((x) => x.key)), today: cairoDate(now), adAccountId: ev.adAccountId }); out.persisted.expiredStale = sw.expired; } catch (e) { logger.warn('[automation] stale sweep failed', { message: e.message }); } } // open AUTO decisions this full tick did not produce are closed, never left as «actionable»
-    if (gate.length) { lastRun = out; return out; } // the owner still sees what WOULD run (PREPARED decisions), nothing executes
+    if (gate.length) { lastRunSlot.set(out); return out; } // the owner still sees what WOULD run (PREPARED decisions), nothing executes
     const policies = deps.policies || await loadActivePolicies().catch(() => new Map()); const dayStart = cairoDayStart(now); const sentByProduct = new Map();
     const changesToday = deps.changesToday || (async (productId) => (productId == null ? 0 : prisma.ambOperatorDecision.count({ where: { ...(await acctWhere()), product_id: productId, rule_name: { startsWith: AUTO_PREFIX }, NOT: { rule_name: { startsWith: `${AUTO_PREFIX}MANUAL` } }, action: { in: ['SCALE_UP', 'SCALE_DOWN'] }, status: { in: ['EXECUTING', 'EXECUTED', 'VERIFIED', 'UNCERTAIN'] }, updated_at: { gte: dayStart } } })));
     let sent = 0; const counters = deps.counters || await loadCounters({ now, campaigns: [] }).catch(() => ({ actionsLastHour: 0 })); const hourly = config.limits.maxActionsPerHour || null;
@@ -329,6 +330,6 @@ export async function runAutomationTick({ now = new Date(), deps = {} } = {}) {
       out.executed.push({ decisionId: id, campaignId: c.campaignId, kind: c.kind, status: r.status, verified: r.verified, message: r.message }); if (r.sentRequest || r.executed) { sent++; sentByProduct.set(c.productId, (sentByProduct.get(c.productId) || 0) + 1); }
       if (r.rateLimited) { out.deferred.push({ code: 'META_RATE_LIMIT_STOP' }); break; } // one rate-limit answer stops the whole tick; the rest waits for the next one
     }
-    lastRun = out; return out;
-  } finally { running = false; }
+    lastRunSlot.set(out); return out;
+  } finally { runningSlot.clear(); }
 }

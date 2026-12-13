@@ -5,6 +5,7 @@
 // restart (which campaign is next, whether a 5-minute gap is still pending)
 // lives in the amb_launch_jobs/amb_launch_campaigns rows themselves, read
 // fresh on every tick by runDueLaunchQueueTick().
+import { tenantInterval } from '../../tenancy/scheduling.js';
 import { logger } from '../../logger.js';
 import { runDueLaunchQueueTick, reconcileNativeScheduledLaunchCampaigns } from './launchPublish.js';
 
@@ -19,6 +20,6 @@ export function startLaunchScheduler() {
     try { await reconcileNativeScheduledLaunchCampaigns(); }
     catch (err) { logger.error('AMB launch native schedule reconcile tick failed', { message: err.message }); }
   };
-  timer = setInterval(tick, TICK_MS);
+  timer = tenantInterval('launch', 'automation', tick, TICK_MS);
   logger.info('AMB launch (Campaign Launch Builder) bulk-publish scheduler started (30s tick)');
 }

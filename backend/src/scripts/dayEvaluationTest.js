@@ -2,6 +2,7 @@
 //   · the evaluation day starts at Cairo 00:00 (DST-aware); a campaign opened later starts at its own opening time
 //   · time / spend / orders gate (OBSERVATION) · the product's own Hard Stop decides HIGH_CPA on TODAY, never on the 3-day CPA
 //   · Winner protection · the LAST active campaign of a product · urgent protections are untouched
+import './_testGuard.js'; // the isolated-test-database guard must be the FIRST import (see testGuardTest)
 import { dayStartUtc, evaluationStart, hoursSince, observationStatus, OBSERVATION_DEFAULT } from '../services/amb/dayEvaluation.js';
 import { decidePause, normalizePause } from '../services/amb/pausePolicy.js';
 let pass = 0, fail = 0;
