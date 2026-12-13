@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script src="js/embed-boot.js"></script>
+<title>تحليل المنتجات — AI Media Buyer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/embed.css" />
+<link rel="stylesheet" href="css/embed-fx.css" />
+<link rel="stylesheet" href="css/product-analytics.css" />
+</head>
+<body class="pa-page">
+<div class="app-shell">
+  <div id="sidebar" class="sidebar"></div>
+  <div class="main">
+  <div class="pa" id="pa">
+      <div class="head">
+        <div class="title">
+          <h1><span class="cube" id="titleIcon"></span> تحليل المنتجات</h1>
+          <p>متابعة شاملة لأداء وربحية كل منتج من الإعلان حتى التسليم</p>
+        </div>
+        <div class="controls">
+          <div class="pick product-pick" id="productPick">
+            <button type="button" class="pick-btn" id="productBtn"><span class="thumb" id="productThumb"></span><span class="label" id="productLabel">كل المنتجات</span><span class="chev"></span></button>
+            <div class="menu" id="productMenu" hidden><input type="search" id="productSearch" placeholder="ابحث عن منتج…" /><ul id="productList"></ul></div>
+          </div>
+          <button type="button" class="step" id="rangeStep" aria-label="الفترة السابقة"></button>
+          <div class="pick range-pick" id="rangePick">
+            <button type="button" class="pick-btn" id="rangeBtn"><span class="cal"></span><span class="label" id="rangeLabel">آخر 30 يوم</span><span class="chev side"></span></button>
+            <div class="menu" id="rangeMenu" hidden>
+              <ul>
+                <li data-preset="today">اليوم</li><li data-preset="yesterday">أمس</li><li data-preset="last7">آخر 7 أيام</li><li data-preset="last14">آخر 14 يوم</li><li data-preset="last30">آخر 30 يوم</li>
+              </ul>
+              <div class="custom"><label>من <input type="date" id="fromDate" /></label><label>إلى <input type="date" id="toDate" /></label><button type="button" class="pbtn small" id="customGo">تطبيق</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="banner" class="banner" hidden></div>
+      <div id="view"></div>
+      <p class="sync" id="sync"></p>
+      <div class="modal" id="modal" hidden><div class="box"><header><h3 id="modalTitle"></h3><button type="button" id="modalClose" aria-label="إغلاق">×</button></header><div id="modalBody"></div></div></div>
+  <div class="tip" id="tip" hidden></div>
+</div>
+  </div>
+</div>
+<script type="module" src="js/product-analytics.js"></script>
+</body>
+</html>

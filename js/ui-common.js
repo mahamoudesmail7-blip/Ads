@@ -23,6 +23,7 @@ const ICON_PATHS = {
   work: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
   manager: '<path d="M2 20h20"/><path d="M4 20l1.5-11L9 14l3-9 3 9 3.5-5L20 20"/>',
   inventory: '<path d="M21 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2"/><path d="M3 8l1.4 11.2A2 2 0 0 0 6.38 21h11.24a2 2 0 0 0 1.98-1.8L21 8"/><path d="M9 12h6"/>',
+  productanalytics: '<path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6" rx="1"/><rect x="12" y="7" width="3" height="10" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/>',
   products: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
   entry: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>',
   alerts: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
@@ -55,6 +56,7 @@ export const NAV_ITEMS = [
   { key: 'manager', href: 'manager.html', label: 'تحكم المدير', icon: navIcon('manager') },
   { key: 'inventory', href: 'inventory.html', label: 'إدارة المخزون', icon: navIcon('inventory') },
   { key: 'products', href: 'products.html', label: 'المنتجات', icon: navIcon('products') },
+  { key: 'productanalytics', href: 'product-analytics.html', label: 'تحليل المنتجات', icon: navIcon('productanalytics') },
   { key: 'entry', href: 'entry.html', label: 'إدخال الأوردرات', icon: navIcon('entry') },
   { key: 'easyorders', href: 'easy-orders.html', label: 'Easy Orders', icon: navIcon('easyorders') },
   { key: 'storeconnections', href: 'store-connections.html', label: 'ربط المتاجر', icon: navIcon('storeconnections') },
@@ -78,6 +80,7 @@ export const NAV_ITEMS = [
 // Nav items hidden per role — 'manager'/'work' need MANAGER or ADMIN,
 // 'settings' (holds the data-migration + integration controls) needs ADMIN.
 const NAV_ROLE_REQUIREMENT = {
+  productanalytics: ['ADMIN', 'MANAGER'],
   manager: ['ADMIN', 'MANAGER'],
   work: ['ADMIN', 'MANAGER'],
   settings: ['ADMIN'],

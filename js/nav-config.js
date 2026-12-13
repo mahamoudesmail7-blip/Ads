@@ -33,7 +33,7 @@ export const AMB_SECTIONS = [
 export const NAV_GROUPS = [
   { id: 'home', accent: '#6d8cff', label: 'الرئيسية', icon: ic('target'), items: [page('dashboard'), page('tasks')] },
   { id: 'orders', accent: '#2ec4e6', label: 'الأوردرات والعملاء', icon: ic('cart'), items: [page('entry'), page('easyorders'), page('lostorders'), page('storeconnections'), page('customers')] },
-  { id: 'catalog', accent: '#34d399', label: 'المنتجات والمخزون', icon: ic('package'), items: [page('products'), page('inventory'), page('compare'), page('ranking'), page('productresearch')] },
+  { id: 'catalog', accent: '#34d399', label: 'المنتجات والمخزون', icon: ic('package'), items: [page('products'), page('productanalytics'), page('inventory'), page('compare'), page('ranking'), page('productresearch')] },
   {
     id: 'ads', accent: '#a78bfa', label: 'الإعلانات والذكاء الاصطناعي', icon: ic('megaphone'),
     items: [
@@ -61,7 +61,7 @@ export const PAGE_ALIASES = {
 export const ROLE_REQUIREMENT = {
   manager: ['ADMIN', 'MANAGER'], work: ['ADMIN', 'MANAGER'], settings: ['ADMIN'], aiintel: ['ADMIN', 'MANAGER'], aimediabuyer: ['ADMIN', 'MANAGER'],
   creativefactory: ['ADMIN', 'MANAGER'], productresearch: ['ADMIN', 'MANAGER'], customers: ['ADMIN', 'MANAGER'], backuprecovery: ['ADMIN'], storeconnections: ['ADMIN'],
-  pmc: ['ADMIN', 'MANAGER'], aiusage: ['ADMIN'],
+  pmc: ['ADMIN', 'MANAGER'], aiusage: ['ADMIN'], productanalytics: ['ADMIN', 'MANAGER'],
 };
 export const OWNER_ONLY = new Set(['users']);
 
@@ -69,6 +69,8 @@ export const OWNER_ONLY = new Set(['users']);
 export function accessLevel(key, user) {
   if (!user || user.is_owner) return 'full';
   const tabs = user.permissions?.access?.tabs || {};
+  // the same rule as the server (access.js): this page repeats numbers the owner can hide on the home page
+  if (key === 'productanalytics' && ['dashboard', 'dashboard.profit', 'dashboard.orders', 'dashboard.total'].some((k) => tabs[k] === 'hidden')) return 'hidden';
   const own = tabs[key] || 'full';
   const parent = key.startsWith('amb:') ? 'aimediabuyer' : key.startsWith('dashboard.') ? 'dashboard' : null;
   const up = parent ? (tabs[parent] || 'full') : 'full';

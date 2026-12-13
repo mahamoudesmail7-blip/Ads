@@ -26,7 +26,7 @@ export const TAB_GROUPS = [
     t('storeconnections', 'ربط المتاجر', { roles: ADMINS }), t('customers', 'قاعدة العملاء', { roles: MANAGERS }),
   ] },
   { label: 'المنتجات والمخزون', tabs: [
-    t('products', 'المنتجات'), t('inventory', 'إدارة المخزون'), t('compare', 'مقارنة المنتجات'), t('ranking', 'ترتيب الربحية'), t('productresearch', 'بحث المنتجات', { roles: MANAGERS }),
+    t('products', 'المنتجات'), t('productanalytics', 'تحليل المنتجات (بتتقفل لو الأرباح أو الإجمالي مخفيين)', { roles: MANAGERS }), t('inventory', 'إدارة المخزون'), t('compare', 'مقارنة المنتجات'), t('ranking', 'ترتيب الربحية'), t('productresearch', 'بحث المنتجات', { roles: MANAGERS }),
   ] },
   { label: 'الإعلانات والذكاء الاصطناعي', tabs: [
     t('aimediabuyer', 'AI Media Buyer', { roles: MANAGERS, parts: [
@@ -56,10 +56,14 @@ export function sanitizeAccess(input) {
   return { tabs };
 }
 
+// a page that repeats numbers the owner can hide elsewhere is closed with them: it must never be a way around that choice
+const CLOSED_WITH = { productanalytics: ['dashboard.profit', 'dashboard.orders', 'dashboard.total'] };
+
 /** 'full' | 'view' | 'hidden' for one tab of one account. A part is never more open than its tab. */
 export function levelFor(user, key) {
   if (!user || user.is_owner) return 'full';
   const tabs = user.permissions?.access?.tabs || {};
+  if (CLOSED_WITH[key]?.some((k) => levelFor(user, k) === 'hidden')) return 'hidden';
   const own = tabs[key] || 'full';
   const up = PARENT.has(key) ? (tabs[PARENT.get(key)] || 'full') : 'full';
   const rank = { full: 0, view: 1, hidden: 2 };
@@ -111,6 +115,7 @@ export const API_RULES = [
   api('product-marketing', ['pmc', 'easyorders', 'storeconnections']),
   api('(product-research|winner-products)', ['productresearch']),
   api('creative-factory', ['creativefactory']),
+  api('product-analytics', ['productanalytics']),
   api('ai-intelligence', ['aiintel', 'manager', 'work']),
   api('daily-tasks', ['tasks']),
   api('ai-usage', ['aiusage']),

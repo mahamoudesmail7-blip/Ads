@@ -50,7 +50,7 @@ async function defaultDiscover({ adAccountId, from, to }) {
  * The snapshot table holds millions of rows, so this HOPS the (ad_account_id, level, campaign_id, date_start, snapshot_at) index — one probe per account and per campaign —
  * instead of reading and sorting every row (which took ~20 s).
  */
-async function loadDirectory({ force = false } = {}) {
+export async function loadDirectory({ force = false } = {}) {
   const rows = await cachedMetaFetch('prodDirectory', () => prisma.$queryRaw`
     WITH RECURSIVE accts AS (
       SELECT min(ad_account_id) AS acct FROM "meta_performance_snapshots"
@@ -86,7 +86,7 @@ function loadCampaignDays(ids, from, to) {
 }
 
 /** The system's own campaign → product links (the launch wizard wins over the owner / clone mapping). Linked campaigns that have no snapshot yet are added to the directory. */
-async function loadLinks(directory) {
+export async function loadLinks(directory) {
   const [mapped, launched] = await Promise.all([
     prisma.ambProductCampaignMap.findMany({ where: { status: 'MAPPED' }, select: { campaign_id: true, campaign_name: true, ad_account_id: true, amb_product: { select: { product_id: true, product_name: true, product: { select: { product_name: true } } } } } }),
     prisma.ambLaunchCampaign.findMany({ where: { meta_campaign_id: { not: null }, job: { product_id: { not: null } } }, select: { meta_campaign_id: true, name: true, job: { select: { product_id: true, ad_account_id: true, product: { select: { product_name: true } } } } } }),
@@ -102,7 +102,7 @@ async function loadLinks(directory) {
 }
 
 /** How many orders of each product landed on each store page, from every Easy Orders order that recorded its visit: [{ slug, productKey, orders }]. Cached for a few minutes. */
-function loadStorePages({ force = false } = {}) {
+export function loadStorePages({ force = false } = {}) {
   return cachedMetaFetch('prodStorePages', async () => {
     const [rows, products] = await Promise.all([
       prisma.$queryRaw`

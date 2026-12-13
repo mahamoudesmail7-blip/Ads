@@ -30,3 +30,6 @@ backend/tools/localpg/node_modules/
 backend/tools/localpg/*.pid
 backend/.test-timings.json
 backend/test-report.json
+
+# local store of «تحليل المنتجات» (costs + courier results)
+backend/data/
