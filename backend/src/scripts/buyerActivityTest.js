@@ -142,6 +142,9 @@ try {
     ok('an ad account Meta throttled is left alone (no call) — and the alerts still answer (system-made ones from the database)', (world.acts[ACC] || 0) === c2 && thr.people.flatMap((p) => p.campaigns).some((c) => c.id === sc.id));
     B.markFeedThrottled(ACC, -1); const c3 = world.acts[ACC] || 0; await B.getTodayCampaigns({ fast: false, maxAgeMs: 0 });
     ok('…and it is read again once the pause is over', (world.acts[ACC] || 0) > c3);
+    const U = await imp('../services/metaUsage.js'); U.noteUsageHeader(JSON.stringify({ [ACC.replace(/^act_/, '')]: [{ call_count: B.RESERVE_PCT + 5 }] })); const c4 = world.acts[ACC] || 0; await B.getTodayCampaigns({ fast: false, maxAgeMs: 0 });
+    ok('an account already past the reserved share of its quota is left to the scales (no history read)', (world.acts[ACC] || 0) === c4, String((world.acts[ACC] || 0) - c4)); U._resetUsageForTests();
+    ok('the alerts refresh Meta history every few minutes, not every minute', B.ALERT_REFRESH_MS >= 3 * 60_000);
   }
   ok('a campaign made today has NO result yet (it starts at 12 AM tomorrow): started=false, nothing counted — even though a snapshot exists for today', sc.results.started === false && sc.results.first === null && sc.results.total === null && man.results.first === null && sc.results.firstDay === addDays(today, 1));
   ok('the totals count what the day holds (tests / scales / campaigns); yesterday’s campaign is not in today', td.totals.campaigns >= 2 && td.totals.tests >= 1 && td.totals.scales >= 1 && !td.people.flatMap((p) => p.campaigns).some((c) => c.id === `${T}old1`));

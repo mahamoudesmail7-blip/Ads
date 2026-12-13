@@ -54,8 +54,9 @@ function renderUser() {
   if (!user) { $('shUser').hidden = true; return; }
   const initial = (String(user.name || '?').trim()[0] || '?').toUpperCase();
   const role = { ADMIN: 'مدير النظام', MANAGER: 'مدير', EMPLOYEE: 'موظف' }[user.role] || user.role || '';
-  $('shUser').innerHTML = `<span class="sh-avatar">${esc(initial)}</span><span class="sh-uinfo"><b>${esc(user.name)}</b><small>${esc(role)}</small></span><button type="button" class="sh-iconbtn" id="shLogout" aria-label="تسجيل الخروج" title="تسجيل الخروج"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>`;
+  $('shUser').innerHTML = `<span class="sh-avatar">${esc(initial)}</span><span class="sh-uinfo"><b>${esc(user.name)}</b><small>${esc(role)}</small></span><button type="button" class="sh-iconbtn" id="shPassword" aria-label="تغيير كلمة السر" title="تغيير كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg></button><button type="button" class="sh-iconbtn" id="shLogout" aria-label="تسجيل الخروج" title="تسجيل الخروج"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>`;
   $('shLogout').addEventListener('click', logout);
+  $('shPassword').addEventListener('click', async () => { const { openPasswordModal } = await import('./password-modal.js'); openPasswordModal(); });
 }
 
 /* ------------------------------------------------------------------ active state, breadcrumb, slides */

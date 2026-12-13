@@ -183,6 +183,7 @@ function scaleOrderCardHtml(p, progress) {
     <div>البداية: <b>${escapeHtml(when)}</b></div>
     <div>من حملة: ${escapeHtml(p.sourceCampaignName || '')} — حساب ${escapeHtml(p.accountName || '')}</div>
     <div>أرقامها (${escapeHtml(e.window || '')}): ${e.orders ?? '—'} أوردر، كوست ${e.cpa == null ? '—' : money(e.cpa)}، ${e.winningAds ?? '—'} إعلان رابح</div>
+    ${progress?.items?.some((it) => it.status === 'RUNNING') ? '<div>⏳ النسخ على Meta ممكن ياخد كام دقيقة — سيبه، وأنا هقولك لما يخلص.</div>' : ''}
     ${p.alreadyScaled ? '<div class="assistant-task-warning">⚠️ الحملة دي اتعملها اسكيل قبل كده.</div>' : ''}${p.lastAttemptFailed ? '<div class="assistant-task-warning">⚠️ آخر محاولة اسكيل ليها فشلت.</div>' : ''}${rows}`;
 }
 
@@ -269,7 +270,9 @@ function announceScaleOrder(messagesEl, task) {
   const p = task.preparedPayload || {};
   const pr = task.orderProgress || { done: 0, total: p.count || 0 };
   const detail = `المنتج ${p.product}: ${(p.copies || []).map((c) => `${c.count} ${c.budgetMode} بـ${c.budgetEgp}${c.adSets > 1 ? ` × ${c.adSets} مجموعات` : ''}`).join(' و ')}، البداية ${p.startMode === 'SCHEDULE' ? String(p.startAt).replace('T', ' ') : 'فوري'}، من حملة «${p.sourceCampaignName}».`;
-  const text = task.status === 'COMPLETED'
+  const text = pr.stillRunning
+    ? `لسه ماخلصش ⏳ Meta بطيئة، والاسكيل اللي شغال بيكمل لوحده — ماتطلبوش تاني قبل ما تبص على «سجل المهام».\nاتأكد ${pr.done} من ${pr.total}، وماابتداش ${pr.skipped || 0}.\n${detail}`
+    : task.status === 'COMPLETED'
     ? `خلصت ✅ اتعمل ${pr.done} من ${pr.total} اسكيل.\n${detail}\nتحب أعمل دبلكيت ولا كده تمام؟`
     : task.status === 'PARTIALLY_COMPLETED'
       ? `خلصت بس مش كله ⚠️ اتعمل ${pr.done} من ${pr.total}.\n${detail}\nالسبب: ${task.error || ''}`

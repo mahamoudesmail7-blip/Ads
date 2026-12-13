@@ -73,6 +73,15 @@ await approveScaleOrder({ task: await prisma.assistantTask.findUnique({ where: {
 await wait(async () => { last = (await resolveTaskStatus({ taskId: third.task.taskUuid })).task; return !['RUNNING', 'VERIFYING'].includes(last.status); });
 ok(last.status === 'FAILED' && /الطوارئ/.test(last.error), 'a blocked write ends FAILED with the reason', last);
 
+// 5) Meta slower than our patience: never told as «nothing was created»
+_resetForTests();
+const seen = [];
+const fourth = await prepareScaleOrder({ ...base, copies, startMode: 'RUN_NOW' }, deps);
+await approveScaleOrder({ task: await prisma.assistantTask.findUnique({ where: { task_uuid: fourth.task.taskUuid } }), userId: owner.id, approvalHash: fourth.task.approvalHash }, { exec: async (a) => { seen.push(a.waitTimeoutMs); throw new Error('انتهت مهلة الانتظار والنسخ لسه شغال على ميتا (CLONING)'); }, sleep: async () => {}, gapSeconds: 5 });
+await wait(async () => { last = (await resolveTaskStatus({ taskId: fourth.task.taskUuid })).task; return !['RUNNING', 'VERIFYING'].includes(last.status); });
+ok(seen[0] === 20 * 60_000, 'a chat order waits 20 minutes per clone', seen);
+ok(last.status === 'PARTIALLY_COMPLETED' && last.orderProgress.stillRunning === true && seen.length === 1 && last.orderProgress.skipped === 1, 'still cloning is not «failed», and the next copy is not piled on', last);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 await prisma.$disconnect();
 process.exit(fail ? 1 : 0);

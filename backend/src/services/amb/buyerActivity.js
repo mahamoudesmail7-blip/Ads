@@ -14,11 +14,14 @@ import { getAccountActivities } from '../metaGraphClient.js';
 import { logger } from '../../logger.js';
 import { anyBulkRunning } from './scaleBulk.js';
 import { noteAccountThrottled, isAccountThrottled } from '../metaAssetCache.js';
+import { isAccountBusy } from '../metaUsage.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const validDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const ACCOUNT_TIMEOUT_MS = 15_000; const CACHE_TODAY_MS = 90_000; const CACHE_PAST_MS = 10 * 60_000; const RESULT_DAYS = 7; const ALIAS_ID = 'ba:aliases';
+// the activity history was the biggest reader of an account's Meta quota (half of it on a busy account) — it is read less often, and leaves the quota to scales
+export const ALERT_REFRESH_MS = 3 * 60_000; export const RESERVE_PCT = 60; // above this share of an account's quota the alerts stop reading it
+const ACCOUNT_TIMEOUT_MS = 15_000; const CACHE_TODAY_MS = 3 * 60_000; const CACHE_PAST_MS = 10 * 60_000; const RESULT_DAYS = 7; const ALIAS_ID = 'ba:aliases';
 const cache = new Map(); // date -> { at, data }
 
 // ───────────── pure helpers ─────────────
@@ -146,7 +149,7 @@ export async function metaEvents(first, end, accounts, { maxAgeMs = CACHE_TODAY_
   const key = `${first}|${end}${light ? '|light' : ''}`; const hit = EVENTS_CACHE.get(key); if (hit && Date.now() - hit.at < maxAgeMs) return hit.v;
   if (light) {
     if (anyBulkRunning()) return hit?.v || { events: [], ok: true, failed: [], skipped: 'SCALE_RUNNING' }; // a scale is using the quota: the alerts wait
-    accounts = accounts.filter((a) => !isAccountThrottled(a.id));
+    accounts = accounts.filter((a) => !isAccountThrottled(a.id) && !isAccountBusy(a.id, RESERVE_PCT));
     if (!accounts.length) return hit?.v || { events: [], ok: true, failed: [], skipped: 'THROTTLED' };
   }
   let token = null; try { token = await getDecryptedToken(); } catch { return { events: [], ok: false, reason: 'مفيش اتصال Meta دلوقتي' }; }

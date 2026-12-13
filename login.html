@@ -3,35 +3,103 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>تسجيل الدخول — AI Media Buyer</title>
-<script>(function(){try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}})();</script>
-<link rel="stylesheet" href="css/style.css" />
+<meta name="theme-color" content="#0b0727" />
+<meta name="description" content="سيستم AI بيعمل حملاتك تلقائيًا ويحللها، يكتشف المنتجات الرابحة، وينفّذ الاسكيل حسب قواعدك، ويتابع طلباتك." />
+<title>AI Media Buyer — سيب الذكاء الاصطناعي يدير حملاتك</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" />
+<link rel="stylesheet" href="css/landing.css" />
 </head>
 <body>
-  <div style="min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px;">
-    <div class="card" style="width:380px; max-width:100%;">
-      <div style="text-align:center; margin-bottom:18px;">
-        <div style="font-size:22px; font-weight:700;">AI Media Buyer</div>
-        <div class="faint" style="font-size:13px;">مركز التحكم بالتجارة الإلكترونية</div>
+  <div class="wrap" id="top">
+    <header class="top">
+      <span class="brand"><svg viewBox="0 0 60 48" aria-hidden="true"><defs><linearGradient id="lg1" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#6a17f5"/><stop offset="1" stop-color="#e14bff"/></linearGradient></defs><path fill="url(#lg1)" d="M23 3h13l23 43H45L30 17 18 40c5-7 14-10 23-7l5 9c-11-6-23-4-29 4H1z"/></svg><span>AI Media Buyer</span></span>
+      <nav class="nav" aria-label="أقسام الصفحة">
+        <a href="#top" class="on">الرئيسية</a>
+        <a href="#features">المميزات</a>
+        <a href="#how">إزاي بيشتغل</a>
+      </nav>
+      <a class="cta" href="#signin" id="btnStart">ابدأ الآن</a>
+    </header>
+
+    <main class="hero">
+      <section class="auth" id="signin" aria-label="تسجيل الدخول">
+        <div class="card" id="loginForm">
+          <span class="brand"><svg viewBox="0 0 60 48" aria-hidden="true"><defs><linearGradient id="lg2" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#6a17f5"/><stop offset="1" stop-color="#e14bff"/></linearGradient></defs><path fill="url(#lg2)" d="M23 3h13l23 43H45L30 17 18 40c5-7 14-10 23-7l5 9c-11-6-23-4-29 4H1z"/></svg><span>AI Media Buyer</span></span>
+          <div class="fld">
+            <label for="fEmail">البريد الإلكتروني</label>
+            <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/></svg><input type="email" id="fEmail" autocomplete="username" placeholder="اكتب بريدك الإلكتروني" /></div>
+          </div>
+          <div class="fld">
+            <label for="fPassword">كلمة السر</label>
+            <div class="inp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 018 0V11"/></svg><input type="password" id="fPassword" autocomplete="current-password" placeholder="اكتب كلمة السر" /><button type="button" class="eye" id="btnEye" aria-label="إظهار كلمة السر" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button></div>
+          </div>
+          <div class="opts">
+            <label><input type="checkbox" id="fRemember" /> افتكر إيميلي</label>
+            <a class="lnk" href="reset-password.html">هل نسيت كلمة السر؟</a>
+          </div>
+          <button type="button" class="go" id="btnLogin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><path d="M14 4h4a2 2 0 012 2v12a2 2 0 01-2 2h-4M10 16l-4-4 4-4M6 12h10"/></svg><span>تسجيل الدخول</span></button>
+          <div class="msg" id="loginError" role="alert" style="display:none;"></div>
+          <div class="alt">معندكش حساب؟ <a class="lnk" href="register.html">اطلب وصول</a></div>
+        </div>
+      </section>
+
+      <section class="copy">
+        <p class="badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13v1M15 13v1M9 17h6M2 13v3M22 13v3"/></svg><span>نظام ذكي لإدارة إعلانات التجارة الإلكترونية</span></p>
+        <h1>
+          <span class="l1">سيب الذكاء الاصطناعي <br />يدير حملاتك</span>
+          <span class="l2">وإنت ركّز على نمو مبيعاتك</span>
+          <i class="glow" aria-hidden="true"></i>
+          <svg class="spark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1l2.3 8.7L23 12l-8.7 2.3L12 23l-2.3-8.7L1 12l8.7-2.3z"/></svg>
+        </h1>
+        <p class="lead">سيستم AI بيعمل حملاتك تلقائيًا ويحللها، يكتشف المنتجات الرابحة، وينفّذ الاسكيل التلقائي حسب قواعدك، ويتابع طلباتك لحظة بلحظة.</p>
+        <span class="rule" aria-hidden="true"></span>
+      </section>
+
+      <div class="art" id="how" role="img" aria-label="رسم توضيحي: إعلانات Meta بيحللها الذكاء الاصطناعي ويربطها بطلبات EasyOrder">
+        <div class="stage" aria-hidden="true">
+          <div class="ring"></div>
+          <div class="float">
+            <div class="flow">
+              <span class="chip meta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.4"><path d="M3 15c0-4 1.8-7 4-7 4 0 6 8 10 8 2.2 0 4-1.5 4-4s-1.6-4-3.600-4C13 8 11 16 7 16c-2.4 0-4 0-4-1z"/></svg>Meta Ads</span>
+              <span class="hop"></span>
+              <span class="chip ai">AI</span>
+              <span class="hop"></span>
+              <span class="chip shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/><path d="M2.5 3.5h3l2.3 11.2a1.6 1.6 0 001.6 1.3h8a1.6 1.6 0 001.6-1.25L20.8 8H6.4"/></svg>EasyOrder</span>
+            </div>
+            <div class="screen">
+              <div class="scr-head"><b><svg viewBox="0 0 60 48" aria-hidden="true"><defs><linearGradient id="lg3" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#6a17f5"/><stop offset="1" stop-color="#e14bff"/></linearGradient></defs><path fill="url(#lg3)" d="M23 3h13l23 43H45L30 17 18 40c5-7 14-10 23-7l5 9c-11-6-23-4-29 4H1z"/></svg>AI Media Buyer</b><span>مثال توضيحي</span></div>
+              <div class="grid">
+                <div class="tile graph">
+                  <svg viewBox="0 0 300 115" preserveAspectRatio="none">
+                    <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c65bff" stop-opacity=".45"/><stop offset="1" stop-color="#c65bff" stop-opacity="0"/></linearGradient></defs>
+                    <path class="area" d="M22 96C52 70 70 54 100 66s42 18 72-8 50 2 72-10 18-24 34-28V115H22z"/>
+                    <path class="line" pathLength="1" d="M22 96C52 70 70 54 100 66s42 18 72-8 50 2 72-10 18-24 34-28"/>
+                    <circle class="dot" cx="278" cy="20" r="5.5"/>
+                  </svg>
+                </div>
+                <div class="tile scale"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><path d="M5 15c-1.5 1-2 5-2 5s4-.5 5-2M9 15l-3-3c1-4 4-8.5 12-9 0 8-5 11-9 12z"/><circle cx="14" cy="9" r="1.6"/><path d="M9 15l1 4 3-2v-3M6 12l-3 1 2-4h3"/></svg><div class="bar"><i></i></div></div>
+                <div class="panel-row">
+                  <div class="tile orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/><path d="M2.5 3.5h3l2.3 11.2a1.6 1.6 0 001.6 1.3h8a1.6 1.6 0 001.6-1.25L20.8 8H6.4"/></svg><div class="ghost"><i></i><i></i></div>
+                    <div class="order-in"><span>طلب جديد<small>وصل من المتجر</small></span><em>✓</em></div>
+                  </div>
+                  <div class="tile bars"><i></i><i></i><i></i><i></i></div>
+                </div>
+              </div>
+            </div>
+            <div class="tag win"><i>👑</i><span>منتج رابح<small>الأقل تكلفة أوردر</small></span></div>
+            <div class="tag auto"><i>⚡</i><span>اسكيل تلقائي<small>حسب القواعد اللي حددتها</small></span></div>
+          </div>
+        </div>
       </div>
 
-      <div id="loginForm">
-        <div class="section-title" style="margin-top:0; font-size:15px;">تسجيل الدخول</div>
-        <div class="field" style="margin-bottom:10px;">
-          <label>البريد الإلكتروني</label>
-          <input type="email" id="fEmail" class="ltr" autocomplete="username" />
-        </div>
-        <div class="field" style="margin-bottom:14px;">
-          <label>كلمة السر</label>
-          <input type="password" id="fPassword" class="ltr" autocomplete="current-password" />
-        </div>
-        <button class="btn" id="btnLogin" style="width:100%;">دخول</button>
-        <div id="loginError" class="faint" style="margin-top:10px; color:var(--red, #e5484d); display:none;"></div>
-        <div style="text-align:center; margin-top:14px;">
-          <a href="register.html" class="faint" style="font-size:12.5px;">مفيش حساب؟ اعمل واحد</a>
-        </div>
-      </div>
-    </div>
+    <ul class="features" id="features" aria-label="المميزات">
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><path d="M5 15c-1.5 1-2 5-2 5s4-.5 5-2M9 15l-3-3c1-4 4-8.5 12-9 0 8-5 11-9 12z"/><circle cx="14" cy="9" r="1.6"/><path d="M9 15l1 4 3-2v-3M6 12l-3 1 2-4h3"/></svg><span>إدارة الحملات الذكية</span></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><path d="M12 2.8l8 4.4v9.6l-8 4.4-8-4.4V7.2zM4.2 7.3L12 11.6l7.8-4.3M12 11.6V21"/></svg><span>تحليل المنتجات</span></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/><path d="M2.5 3.5h3l2.3 11.2a1.6 1.6 0 001.6 1.3h8a1.6 1.6 0 001.6-1.25L20.8 8H6.4"/></svg><span>متابعة الطلبات</span></li>
+      <li class="wide-only"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ><path d="M5 20v-6M12 20V9M19 20V4" stroke-width="3.4"/></svg><span>تقارير وتحليلات</span></li>
+    </ul>
+    </main>
   </div>
 
   <script type="module" src="js/auth.js"></script>

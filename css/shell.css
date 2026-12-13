@@ -157,3 +157,17 @@ button { font-family: inherit; cursor: pointer; }
 }
 @media (max-width: 520px) { .sh-top { height: 56px; } .sh-crumb b { font-size: 15px; } .sh-actions #shNewTab { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important; } }
+
+/* windows and messages the shell itself opens (sign-out question, change password): the shell does not load style.css */
+.confirm-modal-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(8, 12, 28, .55); }
+.confirm-modal-card { width: 390px; max-width: 100%; max-height: 100%; overflow: auto; background: var(--sh-surface); color: var(--sh-ink); border: 1px solid var(--sh-line); border-radius: 18px; padding: 22px; box-shadow: 0 24px 60px rgba(8, 12, 28, .35); }
+.confirm-modal-card .section-title { font-size: 17px; font-weight: 800; margin: 0 0 8px; }
+.confirm-modal-card p { color: var(--sh-dim); font-size: 13px; }
+.confirm-modal-card label { display: block; font-size: 12.5px; color: var(--sh-dim); margin-bottom: 4px; }
+.confirm-modal-card input { width: 100%; box-sizing: border-box; direction: ltr; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--sh-line); background: var(--sh-bg); color: var(--sh-ink); font: inherit; }
+.confirm-modal-card .toolbar { display: flex; gap: 8px; justify-content: flex-end; }
+.confirm-modal-card .btn { border: 0; border-radius: 10px; padding: 9px 22px; font: inherit; font-weight: 700; cursor: pointer; background: var(--sh-grad); color: #fff; }
+.confirm-modal-card .btn.secondary { background: transparent; color: var(--sh-dim); border: 1px solid var(--sh-line); }
+.confirm-modal-card .btn.danger { background: #e5484d; }
+.confirm-modal-card .btn:disabled { opacity: .6; cursor: default; }
+.toast { position: fixed; z-index: 1100; bottom: 22px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 11px 20px; border-radius: 12px; background: #111a37; color: #fff; font-size: 13.5px; box-shadow: 0 12px 30px rgba(8, 12, 28, .35); }

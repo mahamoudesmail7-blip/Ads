@@ -7,7 +7,7 @@
 import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import { levelFor } from '../access/access.js';
-import { startBulk, getBatch, currentBatch, accountKeyOf, MAX_ITEMS, DEFAULT_GAP_S } from '../amb/scaleBulk.js';
+import { startBulk, getBatch, currentBatch, accountKeyOf, MAX_ITEMS, DEFAULT_GAP_S, WAIT_TIMEOUT_RE } from '../amb/scaleBulk.js';
 import { cairoLocalToUtc } from '../amb/cloneEngine.js';
 import { createTask, transitionTask, patchTask, enterWaitingForApproval, computeApprovalHash, serializeTask } from './taskEngine.js';
 
@@ -19,6 +19,8 @@ const WINDOWS = ['today', 'yesterday', 'last3', 'last7'];
 /** Time left for the owner to read the plan and press «نفّذ» before a scheduled start is considered too close. */
 const APPROVAL_LEAD_MS = 10 * 60_000;
 const MAX_ADSETS = 10;
+/** A chat order waits longer for each clone than the screen (Meta paces a busy account: a real 1-ad clone took over 5 minutes). The next copy still starts only after this one ended. */
+export const ORDER_WAIT_MS = 20 * 60_000;
 
 /** Arabic / Latin name matching: «Luma-Force» = «luma force», «إ/أ/آ» = «ا», «ة» = «ه», «ى» = «ي». */
 export const normName = (s) => String(s || '').toLowerCase()
@@ -210,7 +212,8 @@ export async function approveScaleOrder({ task, userId, approvalHash }, deps = {
 
   let batch;
   try {
-    const exec = deps.exec || (await import('../amb/scaleWinners.js')).executeScale;
+    const run = deps.exec || (await import('../amb/scaleWinners.js')).executeScale;
+    const exec = (args) => run({ ...args, waitTimeoutMs: ORDER_WAIT_MS });
     batch = startBulk({ items: plan.items, startMode: plan.startMode, startAt: plan.startAt, gapSeconds: deps.gapSeconds || DEFAULT_GAP_S, windowName: plan.windowName, userId, adAccountId: plan.accountId },
       { exec, toUtc: cairoLocalToUtc, sleep: deps.sleep || null, allowRepeat: true });
   } catch (err) {
@@ -224,6 +227,7 @@ export async function approveScaleOrder({ task, userId, approvalHash }, deps = {
 
 export const progressOf = (batch) => ({
   total: batch.counts.total, done: batch.counts.done, failed: batch.counts.failed, skipped: batch.counts.skipped,
+  stillRunning: batch.items.some((i) => WAIT_TIMEOUT_RE.test(i.error || '') && i.status === 'FAILED'), // we stopped waiting, Meta did not: that copy finishes on its own
   items: batch.items.map((i) => ({ label: i.label, status: i.status, name: i.result?.scaleCampaignName || null, error: i.error || null })),
 });
 
@@ -249,7 +253,7 @@ export async function refreshScaleOrder(task) {
     progress = { total: plan?.count || 0, done, failed: 0, skipped: Math.max(0, (plan?.count || 0) - done), items: [], restarted: true };
   }
 
-  const to = progress.done === progress.total && progress.total ? 'COMPLETED' : progress.done ? 'PARTIALLY_COMPLETED' : 'FAILED';
+  const to = progress.done === progress.total && progress.total ? 'COMPLETED' : progress.done || progress.stillRunning ? 'PARTIALLY_COMPLETED' : 'FAILED';
   const firstError = progress.items.find((i) => i.error)?.error || (progress.restarted ? 'السيرفر اتعمله إعادة تشغيل أثناء التنفيذ — راجع شاشة الاسكيل قبل ما تطلبه تاني.' : null);
   let t = task;
   await patchTask({ taskId: task.task_uuid, patch: { input_json: JSON.stringify({ batchId, result: progress }) } });
