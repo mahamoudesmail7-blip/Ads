@@ -410,5 +410,54 @@ console.log('\n13. «مهامي اليوم» — simple cards, one panel per tas
   ok('«منذ …» ages are plain Arabic', EMP.ago(new Date(Date.now() - 10 * 60000).toISOString()) === 'منذ 10 دقائق' && EMP.ago(new Date(Date.now() - 3 * 3600000).toISOString()) === 'منذ 3 ساعات' && EMP.ago(new Date(Date.now() - 2 * 86400000).toISOString()) === 'منذ يومين');
 }
 
+console.log('\n9. product ownership — one buyer answers for a product; its tasks go to them');
+{
+  const O = await imp('../services/dailyTasks/owners.js');
+  const keys = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const r1 = O.splitByCounts({ keys, owners: {}, counts: { m0: 3, m1: 2 } });
+  ok('each buyer gets exactly the number asked, biggest products spread between them, the rest stay free', Object.values(r1).filter((m) => m === 'm0').length === 3 && Object.values(r1).filter((m) => m === 'm1').length === 2 && r1.a === 'm0' && r1.b === 'm1' && !r1.f, JSON.stringify(r1));
+  const r2 = O.splitByCounts({ keys, owners: r1, counts: { m0: 3, m1: 3 } });
+  ok('running it again moves nothing that is already held', Object.entries(r1).every(([k, m]) => r2[k] === m) && r2.f === 'm1');
+  const r3 = O.splitByCounts({ keys, owners: r2, counts: { m0: 1 } });
+  ok('lowering a number releases the smallest ones; a buyer not mentioned is left alone', Object.values(r3).filter((m) => m === 'm0').length === 1 && r3.a === 'm0' && Object.values(r3).filter((m) => m === 'm1').length === 3, JSON.stringify(r3));
+
+  const team = members(3);
+  const owned = [task({ key: 'o1', product: { id: null, name: 'x' } }), task({ key: 'o2', product: { id: null, name: 'x2' } }), task({ key: 'o3', product: { id: null, name: 'x3' } })];
+  for (const t of owned) t.ownerId = 'm2';
+  C.distribute(owned, { members: team, date: '2026-11-22' });
+  ok('the fair distribution always gives an owned task to its owner', owned.every((t) => t.assigneeId === 'm2'));
+  const away = [task({ key: 'o4' })]; away[0].ownerId = 'gone';
+  C.distribute(away, { members: team, date: '2026-11-22' });
+  ok('owner off / gone today → the task is still given to someone', !!away[0].assigneeId && away[0].assigneeId !== 'gone');
+
+  const list = [task({ key: 'p1' }), task({ key: 'p2' }), task({ key: 'p3' }), task({ key: 'p4' })];
+  list[1].assigneeId = 'm0'; list[2].assigneeId = 'm0'; list[2].status = 'IN_PROGRESS'; list[3].assigneeId = 'm0'; list[3].source = 'MANUAL';
+  O.applyOwners(list, () => 'm1', team);
+  ok('building the day gives the owner only the tasks nobody has', list[0].assigneeId === 'm1' && list[1].assigneeId === 'm0' && list.every((t) => t.ownerId === 'm1'));
+  O.applyOwners(list, () => 'm1', team, { reassign: true });
+  ok('changing ownership moves not-started tasks, never a started one or a hand-given one', list[1].assigneeId === 'm1' && list[2].assigneeId === 'm0' && list[3].assigneeId === 'm0');
+  O.applyOwners(list, () => null, team, { reassign: true });
+  ok('a released product keeps its tasks where they are and drops the owner mark', list[1].assigneeId === 'm1' && !list[1].ownerId);
+
+  const cfg = await E.getConfig(); const [a, b] = cfg.team.filter((m) => m.active !== false);
+  await E.updateMember(a.id, { userId: 501 });
+  const names = { k1: 'كاب', k2: 'خاتم', k3: 'جورب' };
+  const lookup = async () => ({ canon: (k) => (k === 'k3old' ? 'k3' : k), keyOfCampaign: new Map([['c9', 'k2']]), keyOfName: (n) => Object.keys(names).find((k) => names[k] === n) || null, has: (k) => !!names[k], nameOf: (k) => names[k], idOf: () => 7 });
+  const overview = async () => ({ window: {}, activeKnown: true, rows: ['k1', 'k2'].map((key, i) => ({ key, id: i + 1, name: names[key], spend: 100 - i, orders: 2, cpa: 50, activeCampaigns: 1 })) });
+  const deps = { lookup, overview };
+  await O.setOwner({ keys: ['k1', 'k3old'], memberId: a.id }, { deps });
+  await O.setOwner({ keys: ['k2'], memberId: b.id }, { deps });
+  const resolve = await O.ownerResolver(deps);
+  ok('a task is placed by its campaign first, then by its product name; unknown ones have no owner', resolve({ campaignId: 'c9', product: { name: 'كاب' } }) === b.id && resolve({ product: { name: 'كاب' } }) === a.id && resolve({ product: { name: 'حاجة تانية' } }) === null);
+  const mine = await O.productsView({ id: 501, role: 'ADMIN' }, { deps });
+  ok('a buyer (whatever the account role) sees only their own products, including a quiet one', mine.admin === false && mine.linked && mine.rows.map((r) => r.key).sort().join() === 'k1,k3' && mine.members.length === 1, JSON.stringify(mine.rows.map((r) => r.key)));
+  const stranger = await O.productsView({ id: 999, role: 'ADMIN' }, { deps });
+  ok('an account that is no media buyer sees no product at all', stranger.rows.length === 0 && stranger.linked === false);
+  ok('a made-up member or product is refused', (await rejects(() => O.setOwner({ keys: ['k1'], memberId: 'nobody' }, { deps })))?.status === 404 && (await rejects(() => O.setOwner({ keys: ['zzz'], memberId: a.id }, { deps })))?.status === 400);
+  ok('a count must be a whole number', (await rejects(() => O.splitProducts({ keys: ['k1'], counts: { [a.id]: 1.5 } }, { deps })))?.status === 400);
+  await E.removeMember(b.id, { name: 'admin' });
+  ok('removing a buyer frees their products', !Object.values(JSON.parse(mem.get('dtk:owners'))).includes(b.id));
+}
+
 console.log(`\n${fail ? '❌' : '✅'} ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

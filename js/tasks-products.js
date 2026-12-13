@@ -1,0 +1,104 @@
+// «المنتجات / منتجاتي» — who answers for which product. The owner account hands products out (by number, then one by one); a media buyer sees only their own.
+import { api } from './api-client.js';
+import * as UI from './ui-common.js';
+
+const API = '/api/daily-tasks/products';
+const E = UI.escapeHtml;
+const st = { preset: 'last30', scope: 'all', who: 'ALL', q: '', counts: {}, data: null, timer: null, loading: false };
+const num = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
+const money = (n) => (n === null || n === undefined ? '—' : `${num(n)} ج`);
+const PERIODS = [['today', 'النهارده'], ['last7', 'آخر 7 أيام'], ['last30', 'آخر 30 يوم']];
+const opts = (list, sel) => list.map(([v, l]) => `<option value="${E(v)}" ${v === sel ? 'selected' : ''}>${E(l)}</option>`).join('');
+
+/** Running = it has a campaign switched on now (or spend, when Meta could not be asked). */
+const running = (r) => (r.activeCampaigns === null ? r.spend > 0 : r.activeCampaigns > 0);
+const scoped = () => st.data.rows.filter((r) => st.scope === 'all' || running(r));
+const listed = () => scoped().filter((r) => (st.who === 'ALL' || (st.who === 'NONE' ? !r.ownerId : r.ownerId === st.who)) && (!st.q || `${r.name} ${r.id}`.toLowerCase().includes(st.q.toLowerCase())));
+
+export function paintProducts(body) {
+  let root = body.querySelector('#poRoot');
+  if (!root) { body.innerHTML = '<div id="poRoot"></div>'; root = body.querySelector('#poRoot'); wire(root); st.data = null; }
+  if (st.data) render(root); else load(root);
+}
+
+async function load(root) {
+  if (st.loading) return;
+  st.loading = true; clearTimeout(st.timer);
+  if (!st.data) root.innerHTML = '<div class="dtk-empty">بحمّل المنتجات…</div>';
+  try {
+    const data = await api.get(API, { preset: st.preset });
+    if (data.pending) {
+      root.innerHTML = '<div class="dtk-empty">⏳ بنحسب أرقام المنتجات… أول مرة ممكن تاخد دقيقة أو اتنين، وبتظهر لوحدها.</div>';
+      st.timer = setTimeout(() => { if (root.isConnected) load(root); }, 5000);
+    } else { st.data = data; render(root); }
+  } catch (e) { root.innerHTML = `<div class="dtk-empty">${E(e.message || 'مقدرتش أحمّل المنتجات.')}</div>`; }
+  st.loading = false;
+}
+
+const totals = (rows) => { const spend = rows.reduce((s, r) => s + r.spend, 0), orders = rows.reduce((s, r) => s + r.orders, 0); return { spend, orders, cpa: orders && spend ? spend / orders : null }; };
+
+function splitCard(d) {
+  const all = scoped(), free = all.filter((r) => !r.ownerId).length;
+  const have = (id) => all.filter((r) => r.ownerId === id).length;
+  const typed = d.members.reduce((s, m) => s + (Number(st.counts[m.id] ?? have(m.id)) || 0), 0);
+  return `<div class="dx-card po-split"><header><h3>كل ميديا باير مسؤول عن كام منتج؟</h3><span class="po-hint">${num(all.length)} منتج معروض · ${num(free)} من غير مسؤول</span></header>
+    <div class="po-people">${d.members.map((m) => `<label class="po-person"><b>${E(m.name)}</b><small>معاه ${num(have(m.id))} منتج</small>
+      <input type="number" min="0" inputmode="numeric" data-po-count="${E(m.id)}" value="${E(String(st.counts[m.id] ?? have(m.id)))}">
+      ${m.linked ? '' : '<em>حسابه مش مربوط، مش هيشوف منتجاته</em>'}</label>`).join('')}</div>
+    <div class="po-actions"><span>المجموع اللي كتبته: <b id="poTyped">${num(typed)}</b> من ${num(all.length)}</span>
+      <button class="dx-btn" data-po="even">قسّم بالتساوي</button><button class="dx-btn primary" data-po="split">وزّع بالعدد ده</button></div></div>`;
+}
+
+function render(root) {
+  const d = st.data;
+  if (!d.admin && !d.linked) { root.innerHTML = '<div class="dtk-empty">حسابك لسه مش مربوط بميديا باير.<br><small>كلّم المدير يربطه من تبويب «الفريق».</small></div>'; return; }
+  const rows = listed(), t = totals(rows), nameOf = new Map(d.members.map((m) => [m.id, m.name]));
+  const whoOpts = [['ALL', 'كل المسؤولين'], ['NONE', 'من غير مسؤول'], ...d.members.map((m) => [m.id, m.name])];
+  const tiles = [['عدد المنتجات', num(rows.length)], ['صرف الإعلانات', money(t.spend)], ['الأوردرات', num(t.orders)], ['CPA', money(t.cpa)]];
+  const keepQ = document.activeElement && document.activeElement.id === 'poQ'; const caret = keepQ ? document.activeElement.selectionStart : 0;
+  root.innerHTML = `${d.admin ? splitCard(d) : ''}
+    <div class="po-tiles">${tiles.map(([l, v]) => `<div class="dx-card"><small>${l}</small><b>${v}</b></div>`).join('')}</div>
+    <div class="dx-card"><div class="po-tools">
+      <input id="poQ" placeholder="ابحث باسم المنتج أو رقمه…" value="${E(st.q)}">
+      <select data-po-sel="preset">${opts(PERIODS, st.preset)}</select>
+      <select data-po-sel="scope">${opts([['all', 'كل المنتجات اللي عليها حركة'], ['running', 'الشغالة دلوقتي بس']], st.scope)}</select>
+      ${d.admin ? `<select data-po-sel="who">${opts(whoOpts, st.who)}</select>` : ''}
+    </div>
+    ${rows.length ? `<div class="po-scroll"><table class="po-table"><thead><tr><th>المنتج</th><th>ID</th><th>صرف</th><th>أوردرات</th><th>CPA</th><th>حملات نشطة</th>${d.admin ? '<th>المسؤول</th>' : ''}</tr></thead><tbody>
+      ${rows.map((r) => `<tr><td class="po-name" title="${E(r.name)}">${E(r.name)}</td><td>${E(String(r.id ?? '—'))}</td><td>${money(r.spend)}</td><td>${num(r.orders)}</td><td>${money(r.cpa)}</td><td>${r.activeCampaigns === null ? '—' : num(r.activeCampaigns)}</td>
+        ${d.admin ? `<td><select data-po-owner="${E(r.key)}" class="${r.ownerId ? '' : 'none'}">${opts([['', '— من غير مسؤول —'], ...d.members.map((m) => [m.id, nameOf.get(m.id)])], r.ownerId || '')}</select></td>` : ''}</tr>`).join('')}
+    </tbody></table></div>` : `<div class="dtk-empty">${d.admin ? 'مفيش منتجات بالفلتر ده.' : 'لسه مفيش منتجات متسلّمالك.'}</div>`}</div>`;
+  if (keepQ) { const q = root.querySelector('#poQ'); q.focus(); try { q.setSelectionRange(caret, caret); } catch { /* ignore */ } }
+}
+
+async function save(root, path, body, okMsg) {
+  try { const r = await api.post(`${API}/${path}`, body); UI.toast(okMsg(r)); st.counts = {}; st.data = await api.get(API, { preset: st.preset }); }
+  catch (e) { UI.toast(e.message || 'حصلت مشكلة', 'error'); }
+  render(root);
+}
+
+function wire(root) {
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-po]'); if (!b) return;
+    const d = st.data;
+    if (b.dataset.po === 'even') {
+      const n = scoped().length, each = Math.floor(n / d.members.length), extra = n % d.members.length;
+      st.counts = Object.fromEntries(d.members.map((m, i) => [m.id, each + (i < extra ? 1 : 0)])); return render(root);
+    }
+    const counts = Object.fromEntries([...root.querySelectorAll('[data-po-count]')].map((i) => [i.dataset.poCount, i.value]));
+    const keys = [...scoped()].sort((a, c) => c.spend - a.spend || c.orders - a.orders).map((r) => r.key);
+    if (!confirm(`توزّع المنتجات المعروضة (${keys.length}) بالأعداد دي؟\nاللي مع كل واحد بيفضل معاه، ولو قلّلت عدده بترجع أقل منتجاته صرف.`)) return;
+    save(root, 'split', { keys, counts }, (r) => `اتوزّع ${r.assigned} منتج${r.left ? ` وفاضل ${r.left} من غير مسؤول` : ''}`);
+  });
+  root.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-po-sel]');
+    if (sel) { st[sel.dataset.poSel] = sel.value; if (sel.dataset.poSel === 'preset') { st.data = null; st.counts = {}; return load(root); } if (sel.dataset.poSel === 'scope') st.counts = {}; return render(root); }
+    const own = e.target.closest('[data-po-owner]');
+    if (own) save(root, 'owner', { keys: [own.dataset.poOwner], memberId: own.value || null }, () => 'اتسجّل');
+  });
+  root.addEventListener('input', (e) => {
+    const c = e.target.closest('[data-po-count]');
+    if (c) { st.counts[c.dataset.poCount] = c.value; const out = root.querySelector('#poTyped'); if (out) out.textContent = num([...root.querySelectorAll('[data-po-count]')].reduce((s, i) => s + (Number(i.value) || 0), 0)); return; }
+    if (e.target.id === 'poQ') { st.q = e.target.value; render(root); }
+  });
+}

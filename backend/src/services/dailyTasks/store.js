@@ -36,6 +36,11 @@ export async function loadRange(from, to) {
 }
 export const logEntry = (day, e) => { day.log.push({ id: newId('l'), at: new Date().toISOString(), ...e }); if (day.log.length > 800) day.log.splice(0, day.log.length - 800); };
 
+// Product ownership (`dtk:owners` = { productKey: memberId }) — see owners.js.
+const OWNERS = 'dtk:owners';
+export async function loadOwners() { const row = await prisma.settings.findUnique({ where: { id: OWNERS } }); const v = parse(row?.data); return v && typeof v === 'object' ? v : {}; }
+export const updateOwners = (fn) => withLock(OWNERS, async () => { const next = fn(await loadOwners()); const data = JSON.stringify(next); await prisma.settings.upsert({ where: { id: OWNERS }, create: { id: OWNERS, data }, update: { data } }); return next; });
+
 // Proof images: one settings row per task (`dtk:proof:<taskId>` = [{ name, type, data(base64) }]) so the day row never grows by megabytes.
 const PROOF = 'dtk:proof:';
 export async function saveProofFiles(taskId, files) { const data = JSON.stringify(files); await prisma.settings.upsert({ where: { id: PROOF + taskId }, create: { id: PROOF + taskId, data }, update: { data } }); }

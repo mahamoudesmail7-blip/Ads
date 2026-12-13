@@ -6,6 +6,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncRoute } from '../middleware/errorHandler.js';
 import * as E from '../services/dailyTasks/engine.js';
 import * as C from '../services/dailyTasks/core.js';
+import * as O from '../services/dailyTasks/owners.js';
 import { cairoDate } from '../services/amb/dailyPlanTime.js';
 import { TenantMap } from '../tenancy/tenantCollections.js';
 
@@ -26,6 +27,11 @@ router.get('/day', asyncRoute(async (req, res) => {
   }
   res.json({ ...view, building: building.has(date) });
 }));
+
+// product ownership: everyone reads (a buyer gets only their own products); only the owner account changes it, and today's not-started tasks follow
+router.get('/products', asyncRoute(async (req, res) => res.json(await O.productsView(req.user, { preset: String(req.query.preset || '') }))));
+router.post('/products/owner', mgr, asyncRoute(async (req, res) => { const out = await O.setOwner(req.body || {}); O.applySoon(cairoDate(), req.user); res.json(out); }));
+router.post('/products/split', mgr, asyncRoute(async (req, res) => { const out = await O.splitProducts(req.body || {}); O.applySoon(cairoDate(), req.user); res.json(out); }));
 
 router.post('/generate', mgr, asyncRoute(async (req, res) => { const date = dateOf(req); await E.generateDay(date, { actor: req.user }); res.json(await E.getDayView(date, req.user)); }));
 router.get('/rebalance/preview', mgr, asyncRoute(async (req, res) => res.json(await E.previewRebalance(dateOf(req)))));

@@ -83,12 +83,19 @@ export function loadsOf(tasks, members) {
 export function distribute(toAssign, { members, existing = [], date = '', stickyGap = 3 } = {}) {
   if (!members.length) return toAssign;
   const load = loadsOf(existing, members);
+  // a product's owner gets its tasks whatever the balance says; if they are off today the task is shared out like any other
+  const rest = [];
+  for (const t of toAssign) {
+    if (!t.ownerId || !load.has(t.ownerId)) { rest.push(t); continue; }
+    t.assigneeId = t.ownerId;
+    const l = load.get(t.ownerId), k = kindOf(t); l.w += weightOf(t); l.n += 1; l.cat[k] = (l.cat[k] || 0) + 1;
+  }
   const seed = [...String(date)].reduce((a, c) => a + c.charCodeAt(0), 0);
   const order = new Map(members.map((m, i) => [m.id, (i + seed) % members.length]));
   const owner = new Map(); // product key -> member currently holding an open task of it
   for (const t of existing) { const pk = t.product?.id != null ? `p:${t.product.id}` : t.product?.name ? `n:${t.product.name}` : null; if (pk && isOpen(t) && load.has(t.assigneeId)) owner.set(pk, t.assigneeId); }
   const groups = new Map();
-  toAssign.forEach((t, i) => { const pk = t.product?.id != null ? `p:${t.product.id}` : t.product?.name ? `n:${t.product.name}` : `solo:${i}`; const kd = kindOf(t); const gk = `${kd}|${pk}`; if (!groups.has(gk)) groups.set(gk, { pk, cat: kd, ts: [] }); groups.get(gk).ts.push(t); });
+  rest.forEach((t, i) => { const pk = t.product?.id != null ? `p:${t.product.id}` : t.product?.name ? `n:${t.product.name}` : `solo:${i}`; const kd = kindOf(t); const gk = `${kd}|${pk}`; if (!groups.has(gk)) groups.set(gk, { pk, cat: kd, ts: [] }); groups.get(gk).ts.push(t); });
   const catRank = { SCALE: 0, PROBLEM: 1, TEST: 2, MIX: 3 };
   const list = [...groups.values()].map((g) => ({ ...g, w: g.ts.reduce((a, t) => a + weightOf(t), 0) })).sort((a, b) => (catRank[a.cat] ?? 3) - (catRank[b.cat] ?? 3) || b.w - a.w || String(a.pk).localeCompare(String(b.pk)));
   // each bucket is spread evenly first (so everyone gets a similar share of scale / fix / mix), then the total weight, then task count

@@ -4,6 +4,7 @@ import { api } from './api-client.js';
 import * as UI from './ui-common.js';
 import * as X from './tasks-ui.js';
 import * as EMP from './tasks-emp.js';
+import { paintProducts } from './tasks-products.js';
 
 const $ = (id) => document.getElementById(id);
 const E = UI.escapeHtml;
@@ -49,10 +50,10 @@ function paint() {
   const root = $('dtkRoot'); root.dataset.mgr = S.mgr ? '1' : '0';
   $('dtkDate').value = S.date;
   $('dtkSub').textContent = `${dateAr(S.date)}${S.date === v.today ? ' — النهارده' : ''}${v.generatedAt ? ` · اتجهّزت ${hhmm(v.generatedAt)}` : ''}${v.dataAsOf ? ` · أرقام Meta لحد ${hhmm(v.dataAsOf)}` : ''}${v.lastReset && S.mgr ? ` · اتصفّر ${hhmm(v.lastReset.at)}` : ''}`;
-  document.querySelector('.dx-title h1').textContent = S.mgr || S.tab !== 'day' ? 'توزيع المهام' : 'مهامي اليوم';
-  document.querySelectorAll('#dtkTabs button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === S.tab); if (b.dataset.tab === 'day') { const l = b.querySelector('span'); if (l) l.textContent = S.mgr ? 'التوزيع' : 'مهامي'; } });
+  document.querySelector('.dx-title h1').textContent = S.tab === 'products' ? (S.mgr ? 'مسؤولية المنتجات' : 'منتجاتي') : S.mgr || S.tab !== 'day' ? 'توزيع المهام' : 'مهامي اليوم';
+  document.querySelectorAll('#dtkTabs button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === S.tab); const l = b.querySelector('span'); if (l && b.dataset.tab === 'day') l.textContent = S.mgr ? 'التوزيع' : 'مهامي'; if (l && b.dataset.tab === 'products') l.textContent = S.mgr ? 'المنتجات' : 'منتجاتي'; });
   $('dtkActions').style.display = S.tab === 'day' && S.mgr ? '' : 'none';
-  if (S.tab === 'day') paintDay(); else if (S.tab === 'follow') paintFollow(); else if (S.tab === 'team') paintTeam(); else paintSettings();
+  if (S.tab === 'day') paintDay(); else if (S.tab === 'products') paintProducts($('dtkBody')); else if (S.tab === 'follow') paintFollow(); else if (S.tab === 'team') paintTeam(); else paintSettings();
   paintDrawer();
 }
 
@@ -261,7 +262,7 @@ function setHeaderIcons() {
   const set = (id, icon, label, size = 17) => { const b = $(id); if (b) b.innerHTML = `${X.ic(icon, size)}${label ? `<span>${label}</span>` : ''}`; };
   set('dtkPrev', 'chevron-right', '', 16); set('dtkNext', 'chevron-left', '', 16); set('dtkToday', 'calendar', 'النهارده');
   set('dtkAdd', 'plus', 'إضافة مهمة'); set('dtkReset', 'rotate-ccw', 'تصفير وبداية جديدة'); set('dtkRefresh', 'refresh-cw', 'تحديث'); set('dtkRebalance', 'sparkles', 'توزيع المهام تلقائيًا');
-  const tabs = { day: ['layers', 'التوزيع'], follow: ['bar-chart', 'المتابعة'], team: ['users', 'الفريق'], settings: ['settings', 'الإعدادات'] };
+  const tabs = { day: ['layers', 'التوزيع'], products: ['layers', 'المنتجات'], follow: ['bar-chart', 'المتابعة'], team: ['users', 'الفريق'], settings: ['settings', 'الإعدادات'] };
   document.querySelectorAll('#dtkTabs button').forEach((b) => { const [i, l] = tabs[b.dataset.tab]; b.innerHTML = `${X.ic(i, 16)}<span>${l}</span>`; });
   document.querySelector('.dx-title-ico').innerHTML = X.ic('layers', 24);
 }

@@ -360,11 +360,38 @@ export async function getOverview({ preset, from, to, store }) {
   const kept = preset !== 'custom'; // the fixed periods survive a restart
   return tables.get(key, {
     build: () => buildOverview({ preset, from, to, store }),
-    load: kept ? () => store.getView(key) : null,
+    load: kept ? async () => { const saved = await store.getView(key); return saved?.data?.rows?.every((r) => r.key) ? saved : null; } : null, // one saved before rows carried their key is rebuilt
     save: kept ? (answer) => store.saveView(key, answer) : null,
     matches: (data) => data.window.from === win.from && data.window.to === win.to,
   });
 }
+/** campaign -> one product: its link wins; an unlinked campaign goes to the product that owns its name family (or its store page). */
+function campaignProducts(world) {
+  const owner = new Map();
+  const pageOwner = new Map();
+  for (const key of new Set(world.pages.map((p) => p.productKey))) for (const k of storePageKeys(world.pages, key)) pageOwner.set(k, key);
+  for (const f of groupFamilies(world.directory).values()) {
+    const tally = new Map();
+    for (const c of f.campaigns) { const l = world.links.get(c.id); if (l) tally.set(l.productKey, (tally.get(l.productKey) || 0) + 1); }
+    const best = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
+    const famOwner = best && familyOwnership(f, world.links, best[0]).share >= OWN_SHARE_MIN ? best[0] : !best ? pageOwner.get(pageMatchKey(f.key)) : null;
+    for (const c of f.campaigns) { const l = world.links.get(c.id); const k = l ? l.productKey : famOwner; if (k) owner.set(c.id, k); }
+  }
+  for (const [cid, l] of world.links) owner.set(cid, l.productKey);
+  return owner;
+}
+
+/** For other screens (product ownership): which product a key / name / campaign is, with the confirmed merges applied. */
+export async function productLookup({ store, campaigns = false }) {
+  const ix = await indexFor(store);
+  const keyOfCampaign = campaigns ? campaignProducts(await campaignWorld(ix.canon)) : new Map();
+  return {
+    canon: ix.canon, keyOfCampaign,
+    keyOfName: (name) => { const k = name ? ix.canon(sameProductKey(name)) : null; return k && ix.byKey.has(k) ? k : null; },
+    has: (k) => ix.byKey.has(k), nameOf: (k) => ix.byKey.get(k)?.name || null, idOf: (k) => ix.byKey.get(k)?.id || null,
+  };
+}
+
 // time spent in each step, written to the server log (to see which one is slow on the real system)
 const lapsOf = () => { const laps = {}; return { laps, timed: async (name, work) => { const s = Date.now(); try { return await work; } finally { laps[name] = Date.now() - s; } } }; };
 
@@ -373,19 +400,7 @@ async function buildOverview({ preset, from, to, store }) {
   const win = windowOf({ preset, from, to });
   const ix = await timed('products', indexFor(store));
   const [world, saved, shipments] = await Promise.all([timed('campaigns', campaignWorld(ix.canon)), store.getCosts(), store.getShipments()]);
-  // campaign -> one product: its link wins; an unlinked campaign goes to the product that owns its name family (or its store page)
-  const owner = new Map();
-  const fams = groupFamilies(world.directory);
-  const pageOwner = new Map();
-  for (const key of new Set(world.pages.map((p) => p.productKey))) for (const k of storePageKeys(world.pages, key)) pageOwner.set(k, key);
-  for (const f of fams.values()) {
-    const tally = new Map();
-    for (const c of f.campaigns) { const l = world.links.get(c.id); if (l) tally.set(l.productKey, (tally.get(l.productKey) || 0) + 1); }
-    const best = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
-    const famOwner = best && familyOwnership(f, world.links, best[0]).share >= OWN_SHARE_MIN ? best[0] : !best ? pageOwner.get(pageMatchKey(f.key)) : null;
-    for (const c of f.campaigns) { const l = world.links.get(c.id); const k = l ? l.productKey : famOwner; if (k) owner.set(c.id, k); }
-  }
-  for (const [cid, l] of world.links) owner.set(cid, l.productKey);
+  const owner = campaignProducts(world);
   const dir = new Map(world.directory.map((c) => [c.id, c]));
   const owned = [...owner.keys()].map((id) => dir.get(id)).filter(Boolean);
   // the directory already carries each campaign's last row; the slower status look-up is only for accounts Meta did not answer for
@@ -410,7 +425,7 @@ async function buildOverview({ preset, from, to, store }) {
     const f = funnelOf(list), pr = profitOf({ orders: list, spend: ads.spend, costs: costsFor(p, saved) });
     const ceiling = Number(p.targetCpa) || 150, cpa = list.length && ads.spend > 0 ? ads.spend / list.length : null; // no ad money on the product = no cost per order to show, not 0
     const health = pr.state !== 'INCOMPLETE' ? (pr.net > 0 ? 'good' : 'bad') : cpa !== null && ads.spend > 0 ? (cpa <= ceiling ? 'ok' : 'review') : ads.spend > 0 ? 'review' : 'idle';
-    rows.push({ id: p.id, name: p.name, image: p.image, activeCampaigns: live.known.size ? activeBy.get(key) || 0 : null, spend: r2(ads.spend), orders: list.length, cpa: cpa === null ? null : r2(cpa), confirmed: f.confirmed, delivered: f.delivered, cancelRate: f.cancelRate, returnRate: f.returnRate, deliveryRate: f.deliveryRate, cpaDelivered: f.delivered > 0 && ads.spend > 0 ? r2(ads.spend / f.delivered) : null, revenue: r2(list.reduce((s, o) => s + o.value, 0)), profit: pr.net, margin: pr.margin, profitState: pr.state, health });
+    rows.push({ key, id: p.id, name: p.name, image: p.image, activeCampaigns: live.known.size ? activeBy.get(key) || 0 : null, spend: r2(ads.spend), orders: list.length, cpa: cpa === null ? null : r2(cpa), confirmed: f.confirmed, delivered: f.delivered, cancelRate: f.cancelRate, returnRate: f.returnRate, deliveryRate: f.deliveryRate, cpaDelivered: f.delivered > 0 && ads.spend > 0 ? r2(ads.spend / f.delivered) : null, revenue: r2(list.reduce((s, o) => s + o.value, 0)), profit: pr.net, margin: pr.margin, profitState: pr.state, health });
   }
   rows.sort((a, b) => b.spend - a.spend || b.orders - a.orders);
   // ad money that is in no row of the table: campaigns tied to no product

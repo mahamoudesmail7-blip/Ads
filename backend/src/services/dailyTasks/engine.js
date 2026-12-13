@@ -6,6 +6,7 @@ import { cairoDate, addDays as addDaysAmb } from '../amb/dailyPlanTime.js';
 import * as C from './core.js';
 import * as S from './store.js';
 import { runGenerators, candidatesFromRoutines } from './generators.js';
+import { ownerResolver, applyOwners } from './owners.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const today = (now = new Date()) => cairoDate(now);
@@ -47,6 +48,7 @@ export async function removeMember(id, actor) {
   const cfg = await getConfig(); const m = cfg.team.find((x) => x.id === id); if (!m) throw bad('الشخص مش موجود.', 404);
   if (!cfg.team.some((x) => x.id !== id && x.active !== false)) throw bad('مينفعش تشيل آخر ميديا باير في الفريق.', 400);
   await updateMember(id, { active: false });
+  await S.updateOwners((o) => Object.fromEntries(Object.entries(o).filter(([, m]) => m !== id))); // their products are free again
   await redistributeFrom(today(), id, actor, `${m.name} اتشال من الفريق`);
   return { ok: true };
 }
@@ -63,6 +65,8 @@ export async function generateDay(date, { actor = null, deps = {}, now = new Dat
   const gen = await runGenerators({ date, options: cfg.options, members, deps }); // slow reads happen OUTSIDE the lock
   const routines = candidatesFromRoutines(cfg.options.routines, { date, dow: C.dayOfWeek(date), members });
   const stamp = now.toISOString();
+  // whose product is whose (slow read, outside the lock); if it fails the day is built exactly as before
+  const ownerOf = await ownerResolver(deps).catch((e) => { logger.warn('[dailyTasks] owners not read', { message: e.message }); return null; });
   return S.updateDay(date, (day) => {
     const first = !day.generatedAt;
     let carriedIn = [];
@@ -91,6 +95,7 @@ export async function generateDay(date, { actor = null, deps = {}, now = new Dat
     const autoDist = cfg.options.autoDistribute === true; // off by default: the day is built as a POOL and the admin hands it out with «توزيع بالتساوي»
     const mustPlace = autoDist ? [...carriedIn.filter((t) => !t.assigneeId), ...fresh.filter((t) => !t.assigneeId)] : [];
     day.tasks.push(...fresh);
+    if (ownerOf) for (const { task } of applyOwners(day.tasks, ownerOf, members)) if (!fresh.includes(task)) S.logEntry(day, { action: 'ASSIGNED', taskId: task.id, taskTitle: task.title, memberId: task.assigneeId, text: 'راحت لصاحب المنتج' });
     if (mustPlace.length) C.distribute(mustPlace, { members, existing: existing.filter((t) => !mustPlace.includes(t)), date });
     for (const t of carriedIn) S.logEntry(day, { action: 'CARRIED', taskId: t.id, taskTitle: t.title, memberId: t.assigneeId, text: `اتنقلت من ${t.carriedFromDate || 'إمبارح'} (مرة ${t.carryCount})` });
     for (const t of fresh) S.logEntry(day, { action: t.assigneeId ? 'ASSIGNED' : 'CREATED', taskId: t.id, taskTitle: t.title, memberId: t.assigneeId, text: t.assigneeId ? 'اتوزّعت تلقائيًا' : 'اتجهّزت وبتستنى التوزيع' });
