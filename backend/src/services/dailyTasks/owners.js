@@ -4,6 +4,7 @@ import { prisma } from '../../prisma.js';
 import { logger } from '../../logger.js';
 import * as C from './core.js';
 import * as S from './store.js';
+import { TenantMap } from '../../tenancy/tenantCollections.js';
 
 const PERIODS = ['today', 'last7', 'last30'];
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -163,4 +164,9 @@ export async function splitProducts({ keys, counts, exclude }, { deps = {} } = {
   return { ok: true, assigned: list.filter((k) => result[k]).length, left: list.filter((k) => !result[k]).length, excluded: rest.length };
 }
 
-export const applySoon = (date, actor) => { applyToDay(date, actor).catch((e) => logger.warn('[dailyTasks] owners not applied to the day', { message: e.message })); };
+// today's tasks follow a little after the LAST change: deleting many products one by one must not rebuild the day once per click
+const waiting = new TenantMap();
+export const applySoon = (date, actor) => {
+  clearTimeout(waiting.get(date));
+  waiting.set(date, setTimeout(() => { waiting.delete(date); applyToDay(date, actor).catch((e) => logger.warn('[dailyTasks] owners not applied to the day', { message: e.message })); }, 20_000));
+};

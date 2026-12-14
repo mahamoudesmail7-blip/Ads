@@ -78,9 +78,9 @@ function render(root) {
   const tiles = [['عدد المنتجات', num(rows.length)], ['صرف الإعلانات', money(t.spend)], ['الأوردرات', num(t.orders)], ['CPA', money(t.cpa)]];
   const keepQ = document.activeElement && document.activeElement.id === 'poQ'; const caret = keepQ ? document.activeElement.selectionStart : 0;
   const outCount = d.rows.filter((r) => r.out).length, on = ticked();
-  const scopes = [['all', 'كل المنتجات اللي عليها حركة'], ['running', 'الشغالة دلوقتي بس'], ...(d.admin ? [['out', `اللي خلصت / برّه التوزيع (${outCount})`]] : [])];
+  const scopes = [['all', 'كل المنتجات اللي عليها حركة'], ['running', 'الشغالة دلوقتي بس'], ...(d.admin ? [['out', `اللي اتحذف (${outCount})`]] : [])];
   const bulk = !d.admin ? '' : `<div class="po-bulk"><span>علّم على اللي هيتوزع ودوس «قسّم بالتساوي» فوق · <b id="poTicked">${num(on.length)}</b> متعلّم</span>
-      ${st.scope === 'out' ? '<button class="dx-btn primary" data-po="back" data-bulk>رجّعها للتوزيع</button>' : '<button class="dx-btn danger" data-po="out" data-bulk>خلصت، شيلها من التوزيع</button>'}
+      ${st.scope === 'out' ? '<button class="dx-btn primary" data-po="back" data-bulk>رجّعها للتوزيع</button>' : '<button class="dx-btn danger" data-po="out" data-bulk>احذف المتعلّمين</button>'}
       <select data-po-give data-bulk>${opts([['', 'سلّمها لـ…'], ...d.members.map((m) => [m.id, m.name])], '')}</select></div>`;
   root.innerHTML = `${d.admin ? splitCard(d) : ''}
     <div class="po-tiles">${tiles.map(([l, v]) => `<div class="dx-card"><small>${l}</small><b>${v}</b></div>`).join('')}</div>
@@ -90,8 +90,8 @@ function render(root) {
       <select data-po-sel="scope">${opts(scopes, st.scope)}</select>
       ${d.admin ? `<select data-po-sel="who">${opts(whoOpts, st.who)}</select>` : ''}
     </div>${bulk}
-    ${rows.length ? `<div class="po-scroll"><table class="po-table"><thead><tr>${d.admin ? `<th><input type="checkbox" data-po-all title="علّم على الكل" ${on.length && on.length === rows.length ? 'checked' : ''}></th>` : ''}<th>المنتج</th><th>ID</th><th>صرف</th><th>أوردرات</th><th>CPA</th><th>حملات نشطة</th>${d.admin ? '<th>المسؤول</th>' : ''}</tr></thead><tbody>
-      ${rows.map((r) => `<tr>${d.admin ? `<td><input type="checkbox" data-po-tick="${E(r.key)}" ${st.sel.has(r.key) ? 'checked' : ''}></td>` : ''}<td class="po-name" title="${E(r.name)}">${E(r.name)}</td><td>${E(String(r.id ?? '—'))}</td><td>${money(r.spend)}</td><td>${num(r.orders)}</td><td>${money(r.cpa)}</td><td>${r.activeCampaigns === null ? '—' : num(r.activeCampaigns)}</td>
+    ${rows.length ? `<div class="po-scroll"><table class="po-table"><thead><tr>${d.admin ? `<th><input type="checkbox" data-po-all title="علّم على الكل" ${on.length && on.length === rows.length ? 'checked' : ''}></th><th>${st.scope === 'out' ? 'رجّع' : 'حذف'}</th>` : ''}<th>المنتج</th><th>ID</th><th>صرف</th><th>أوردرات</th><th>CPA</th><th>حملات نشطة</th>${d.admin ? '<th>المسؤول</th>' : ''}</tr></thead><tbody>
+      ${rows.map((r) => `<tr>${d.admin ? `<td><input type="checkbox" data-po-tick="${E(r.key)}" ${st.sel.has(r.key) ? 'checked' : ''}></td><td>${r.out ? `<button type="button" class="po-del back" data-po-one="${E(r.key)}" title="رجّعه للقايمة">↩ رجّعه</button>` : `<button type="button" class="po-del" data-po-one="${E(r.key)}" title="خلص، احذفه من القايمة">🗑 حذف</button>`}</td>` : ''}<td class="po-name" title="${E(r.name)}">${E(r.name)}</td><td>${E(String(r.id ?? '—'))}</td><td>${money(r.spend)}</td><td>${num(r.orders)}</td><td>${money(r.cpa)}</td><td>${r.activeCampaigns === null ? '—' : num(r.activeCampaigns)}</td>
         ${d.admin ? `<td><select data-po-owner="${E(r.key)}" class="${r.ownerId ? '' : 'none'}">${opts([['', '— من غير مسؤول —'], ...d.members.map((m) => [m.id, nameOf.get(m.id)])], r.ownerId || '')}</select></td>` : ''}</tr>`).join('')}
     </tbody></table></div>` : `<div class="dtk-empty">${d.admin ? 'مفيش منتجات بالفلتر ده.' : 'لسه مفيش منتجات متسلّمالك.'}</div>`}</div>`;
   syncBulk(root);
@@ -123,14 +123,29 @@ async function save(root, path, body, okMsg) {
   render(root);
 }
 
+/** One product, one click: the row moves at once, the server is told behind it; a refusal puts it back. */
+async function toggleOne(root, key) {
+  const r = st.data.rows.find((x) => x.key === key); if (!r) return;
+  const before = { out: !!r.out, ownerId: r.ownerId };
+  const out = !before.out;
+  r.out = out; if (out) r.ownerId = null;
+  st.sel.delete(key); st.counts = {};
+  render(root);
+  try {
+    await api.post(`${API}/out`, { keys: [key], out });
+    UI.toast(out ? `اتحذف: ${r.name} — ترجّعه من «اللي اتحذف»` : `رجع: ${r.name}`);
+  } catch (e) { r.out = before.out; r.ownerId = before.ownerId; UI.toast(e.message || 'مقدرتش أحذفه', 'error'); render(root); }
+}
+
 function wire(root) {
   root.addEventListener('click', (e) => {
+    const one = e.target.closest('[data-po-one]'); if (one) return toggleOne(root, one.dataset.poOne);
     const b = e.target.closest('[data-po]'); if (!b) return;
     const d = st.data;
     if (b.dataset.po === 'out' || b.dataset.po === 'back') {
       const keys = ticked(), out = b.dataset.po === 'out';
-      if (!keys.length || (out && !confirm(`تشيل ${keys.length} منتج من التوزيع؟\nهيتشالوا من المسؤولين عنهم، وتقدر ترجّعهم في أي وقت.`))) return;
-      return save(root, 'out', { keys, out }, (r) => (out ? `${r.changed} منتج برّه التوزيع` : `${r.changed} منتج رجع`));
+      if (!keys.length || (out && !confirm(`تحذف ${keys.length} منتج من القايمة؟\nهيتشالوا من المسؤولين عنهم، وتقدر ترجّعهم من «اللي اتحذف».`))) return;
+      return save(root, 'out', { keys, out }, (r) => (out ? `${r.changed} منتج اتحذف` : `${r.changed} منتج رجع`));
     }
     if (b.dataset.po === 'add') {
       const name = st.newName.trim(), userId = st.newUser || null;
@@ -151,9 +166,9 @@ function wire(root) {
     const keys = [...pool()].sort((a, c) => c.spend - a.spend || c.orders - a.orders).map((r) => r.key);
     const only = picking(), exclude = only ? d.rows.filter((r) => !st.sel.has(r.key)).map((r) => r.key) : undefined;
     const typed = Object.values(counts).reduce((s, v) => s + (Number(v) || 0), 0), short = keys.length - typed;
-    const ask = only ? `توزّع الـ${keys.length} منتج المتعلّمين بس؟\nوالباقي (${exclude.length}) هيتشالوا من التوزيع، وتقدر ترجّعهم من «اللي خلصت».` : `توزّع المنتجات المعروضة (${keys.length}) بالأعداد دي؟`;
+    const ask = only ? `توزّع الـ${keys.length} منتج المتعلّمين بس؟\nوالباقي (${exclude.length}) هيتشالوا من التوزيع، وتقدر ترجّعهم من «اللي اتحذف».` : `توزّع المنتجات المعروضة (${keys.length}) بالأعداد دي؟`;
     if (!confirm(`${ask}${short > 0 ? `\n⚠️ الأعداد أقل من المنتجات، هيفضل ${short} من غير مسؤول.` : ''}`)) return;
-    save(root, 'split', { keys, counts, exclude }, (r) => `اتوزّع ${r.assigned} منتج${r.excluded ? ` · ${r.excluded} برّه التوزيع` : ''}${r.left ? ` · ${r.left} من غير مسؤول` : ''}`);
+    save(root, 'split', { keys, counts, exclude }, (r) => `اتوزّع ${r.assigned} منتج${r.excluded ? ` · ${r.excluded} اتحذفوا` : ''}${r.left ? ` · ${r.left} من غير مسؤول` : ''}`);
   });
   root.addEventListener('change', (e) => {
     const tick = e.target.closest('[data-po-tick]');

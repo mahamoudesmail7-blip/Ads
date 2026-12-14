@@ -269,6 +269,9 @@ body.dx-lock { overflow: hidden; }
 .po-bulk select { background: transparent; color: inherit; border: 1px solid var(--x-line); border-radius: 10px; padding: 7px 10px; font: inherit; width: auto; margin: 0; } .po-bulk select option { color: #111; }
 .po-bulk [data-bulk]:disabled { opacity: .45; cursor: default; }
 .po-table input[type=checkbox] { width: 17px; height: 17px; margin: 0; cursor: pointer; }
+.po-del { border: 1px solid rgba(239, 68, 68, .45); background: transparent; color: #ef4444; border-radius: 9px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.po-del:hover { background: rgba(239, 68, 68, .12); }
+.po-del.back { color: var(--x-acc); border-color: var(--x-line); }
 .po-scroll { overflow-x: auto; }
 .po-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .po-table th, .po-table td { padding: 8px 10px; border-bottom: 1px solid var(--x-line); text-align: start; white-space: nowrap; }
