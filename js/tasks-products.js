@@ -55,7 +55,7 @@ function addCard() {
   const taken = new Set((st.team?.team || []).filter((m) => m.active !== false).map((m) => m.userId));
   const users = (st.team?.users || []).filter((u) => !taken.has(u.id));
   return `<div class="po-person po-add"><b>ضيف شخص</b>
-    <select id="poNewUser">${opts([['', 'عايز تضيف مين؟ اختار…'], ...users.map((u) => [String(u.id), `${u.name} (${ROLE_AR[u.role] || u.role})`]), [NEW_PERSON, 'شخص من غير حساب (اكتب اسمه)']], st.newUser)}</select>
+    <select id="poNewUser">${opts([['', !st.team ? 'تعذّر تحميل المستخدمين' : users.length ? 'عايز تضيف مين؟ اختار…' : 'كل المستخدمين متضافين'], ...users.map((u) => [String(u.id), `${u.name} (${ROLE_AR[u.role] || u.role})`]), [NEW_PERSON, 'شخص من غير حساب (اكتب اسمه)']], st.newUser)}</select>
     ${st.newUser === NEW_PERSON ? `<input id="poNewName" placeholder="اسمه" value="${E(st.newName)}">` : ''}
     <button class="dx-btn" data-po="add">➕ ضيفه</button></div>`;
 }
