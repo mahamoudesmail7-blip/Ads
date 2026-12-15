@@ -52,10 +52,10 @@ const NEW_PERSON = '__new';
 
 /** A new person: picked from the people who already have an account on the system (or, if they have none, just a name). */
 function addCard() {
-  const taken = new Set((st.team?.team || []).filter((m) => m.active !== false).map((m) => m.userId));
-  const users = (st.team?.users || []).filter((u) => !taken.has(u.id));
+  const holderOf = (u) => (st.team?.team || []).find((m) => m.active !== false && m.userId === u.id); // who already uses this account
+  const users = st.team?.users || [];
   return `<div class="po-person po-add"><b>ضيف شخص</b>
-    <select id="poNewUser">${opts([['', !st.team ? 'تعذّر تحميل المستخدمين' : users.length ? 'عايز تضيف مين؟ اختار…' : 'كل المستخدمين متضافين'], ...users.map((u) => [String(u.id), `${u.name} (${ROLE_AR[u.role] || u.role})`]), [NEW_PERSON, 'شخص من غير حساب (اكتب اسمه)']], st.newUser)}</select>
+    <select id="poNewUser">${opts([['', !st.team ? 'تعذّر تحميل المستخدمين' : 'عايز تضيف مين؟ اختار…'], ...users.map((u) => [String(u.id), `${u.name} (${ROLE_AR[u.role] || u.role})${holderOf(u) ? ` — مربوط بـ ${holderOf(u).name}` : ''}`]), [NEW_PERSON, 'شخص من غير حساب (اكتب اسمه)']], st.newUser)}</select>
     ${st.newUser === NEW_PERSON ? `<input id="poNewName" placeholder="اسمه" value="${E(st.newName)}">` : ''}
     <button class="dx-btn" data-po="add">➕ ضيفه</button></div>`;
 }
@@ -155,7 +155,13 @@ function wire(root) {
       const name = account ? account.name : st.newName.trim(), userId = account ? account.id : null;
       if (!st.newUser) return UI.toast('اختار الشخص اللي عايز تضيفه.', 'error');
       if (!name) return UI.toast('اكتب اسم الشخص.', 'error');
-      return changeTeam(root, async () => { await api.post(TEAM, { name, userId }); st.newName = ''; st.newUser = ''; }, `${name} اتضاف`);
+      const holder = account ? (st.team?.team || []).find((m) => m.active !== false && m.userId === account.id) : null;
+      if (holder && !confirm(`حساب ${account.name} مربوط بـ ${holder.name} حاليًا.\nتفكّ ربطه منه وتضيفه كشخص لوحده؟\n(${holder.name} بيفضل في الفريق بمنتجاته، بس من غير حساب.)`)) return;
+      return changeTeam(root, async () => {
+        if (holder) await api.patch(`${TEAM}/${holder.id}`, { userId: null });
+        await api.post(TEAM, { name, userId });
+        st.newName = ''; st.newUser = '';
+      }, `${name} اتضاف`);
     }
     if (b.dataset.po === 'remove') {
       const who = d.members.find((m) => m.id === b.dataset.id), held = d.rows.filter((r) => r.ownerId === b.dataset.id).length;

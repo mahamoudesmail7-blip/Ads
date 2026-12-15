@@ -42,10 +42,12 @@ export function splitByCounts({ keys, owners, counts }) {
 /** (task) -> the member who owns its product, or null. A task is placed by its campaign first, then by its exact product name. */
 export async function ownerResolver(deps = {}) {
   const owners = await S.loadOwners();
-  if (!Object.keys(owners).length) return () => null;
+  if (!Object.keys(owners).length) { const none = () => null; none.any = false; return none; }
   const lk = await lookupOf(deps, { campaigns: true });
   const by = canonical(owners, lk.canon);
-  return (t) => by.get(lk.keyOfCampaign.get(t.campaignId || t.tech?.campaignId) || lk.keyOfName(t.product?.name)) || null;
+  const resolve = (t) => by.get(lk.keyOfCampaign.get(t.campaignId || t.tech?.campaignId) || lk.keyOfName(t.product?.name)) || null;
+  resolve.any = true; // product owners exist: automatic distribution then follows them and nothing else
+  return resolve;
 }
 
 /**

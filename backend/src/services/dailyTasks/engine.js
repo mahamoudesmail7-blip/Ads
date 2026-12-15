@@ -96,7 +96,7 @@ export async function generateDay(date, { actor = null, deps = {}, now = new Dat
     const mustPlace = autoDist ? [...carriedIn.filter((t) => !t.assigneeId), ...fresh.filter((t) => !t.assigneeId)] : [];
     day.tasks.push(...fresh);
     if (ownerOf) for (const { task } of applyOwners(day.tasks, ownerOf, members)) if (!fresh.includes(task)) S.logEntry(day, { action: 'ASSIGNED', taskId: task.id, taskTitle: task.title, memberId: task.assigneeId, text: 'راحت لصاحب المنتج' });
-    if (mustPlace.length) C.distribute(mustPlace, { members, existing: existing.filter((t) => !mustPlace.includes(t)), date });
+    if (mustPlace.length && !ownerOf?.any) C.distribute(mustPlace, { members, existing: existing.filter((t) => !mustPlace.includes(t)), date });
     for (const t of carriedIn) S.logEntry(day, { action: 'CARRIED', taskId: t.id, taskTitle: t.title, memberId: t.assigneeId, text: `اتنقلت من ${t.carriedFromDate || 'إمبارح'} (مرة ${t.carryCount})` });
     for (const t of fresh) S.logEntry(day, { action: t.assigneeId ? 'ASSIGNED' : 'CREATED', taskId: t.id, taskTitle: t.title, memberId: t.assigneeId, text: t.assigneeId ? 'اتوزّعت تلقائيًا' : 'اتجهّزت وبتستنى التوزيع' });
     day.generatedAt = day.generatedAt || stamp; day.refreshedAt = stamp;
@@ -108,12 +108,13 @@ export async function generateDay(date, { actor = null, deps = {}, now = new Dat
 
 /** Take the open tasks of one person (for a date) and give them to the others. */
 export async function redistributeFrom(date, memberId, actor, why = '') {
+  const strict = (await ownerResolver().catch(() => null))?.any === true; // with product owners, nobody takes over a product that is not theirs: the tasks go back to the pool
   const cfg = await getConfig(); const members = C.availableMembers(cfg.team, date).filter((m) => m.id !== memberId);
   return S.updateDay(date, (day) => {
     const mine = day.tasks.filter((t) => t.assigneeId === memberId && C.isOpen(t)); if (!mine.length) return day;
     for (const t of mine) t.assigneeId = null;
-    if (members.length) C.distribute(mine, { members, existing: day.tasks.filter((t) => !mine.includes(t)), date });
-    for (const t of mine) S.logEntry(day, { action: 'REASSIGNED', taskId: t.id, taskTitle: t.title, memberId: t.assigneeId, fromMemberId: memberId, actorName: actor?.name || 'السيستم', text: `اتنقلت لشخص تاني (${why})` });
+    if (members.length && !strict) C.distribute(mine, { members, existing: day.tasks.filter((t) => !mine.includes(t)), date });
+    for (const t of mine) S.logEntry(day, { action: 'REASSIGNED', taskId: t.id, taskTitle: t.title, memberId: t.assigneeId, fromMemberId: memberId, actorName: actor?.name || 'السيستم', text: strict ? `رجعت للمجمّعة (${why})` : `اتنقلت لشخص تاني (${why})` });
     return day;
   });
 }
@@ -121,9 +122,25 @@ export async function redistributeFrom(date, memberId, actor, why = '') {
 /** Re-balance every not-yet-started task of the day between the available people (done / in-progress work stays where it is). */
 const movableOf = (tasks) => tasks.filter((t) => t.status === 'PENDING' && (t.source !== 'CARRIED' || !t.assigneeId)); // yesterday's unfinished work stays with the same person
 
+/** Who owns which product, read before the automatic distribution; failing to read it must never fall back to an even split that would hand out other buyers' products. */
+async function readOwners(deps) {
+  try { return await ownerResolver(deps); } catch (e) { throw bad('مقدرتش أقرا مسؤولي المنتجات دلوقتي. جرّب كمان شوية.', 503); }
+}
+
+/** READ-ONLY twin of the owner-based distribution (same function, on a copy). */
+function previewByOwner({ date, cfg, members, day, resolve }) {
+  const tasks = JSON.parse(JSON.stringify(day.tasks));
+  const moved = applyOwners(tasks, resolve, members, { reassign: true });
+  const live = (t) => C.isOpen(t) || ['NEEDS_REVIEW', 'DONE'].includes(t.status);
+  const rows = cfg.team.filter((m) => m.active !== false).map((m) => { const was = day.tasks.filter((t) => t.assigneeId === m.id && C.isOpen(t)).length; const now = tasks.filter((t) => t.assigneeId === m.id && C.isOpen(t)); const cat = (c) => now.filter((t) => C.kindOf(t) === c).length; return { id: m.id, name: m.name, off: (m.off || []).includes(date), before: was, after: now.length, added: moved.filter((x) => x.task.assigneeId === m.id).length, SCALE: cat('SCALE'), PROBLEM: cat('PROBLEM'), TEST: cat('TEST'), MIX: cat('MIX') }; });
+  return { date, mode: 'OWNERS', moving: moved.length, fromPool: moved.filter((x) => !x.from).length, moved: moved.filter((x) => x.from).length, unplaced: 0, staying: tasks.filter((t) => C.isOpen(t) && !t.ownerId).length, members: rows, people: members.length, quota: null, hasLive: tasks.some(live) };
+}
+
 /** READ-ONLY: what «توزيع بالتساوي» WOULD do (same rule, same function, on a copy) — nothing is saved. */
-export async function previewRebalance(date) {
+export async function previewRebalance(date, deps = {}) {
   const cfg = await getConfig(); const members = C.availableMembers(cfg.team, date); const day = (await S.loadDay(date)) || S.emptyDay(date);
+  const resolve = await readOwners(deps);
+  if (resolve.any) return previewByOwner({ date, cfg, members, day, resolve });
   const tasks = JSON.parse(JSON.stringify(day.tasks)); const movable = movableOf(tasks); const before = new Map(movable.map((t) => [t.id, t.assigneeId]));
   for (const t of movable) t.assigneeId = null;
   C.distribute(movable, { members, existing: tasks.filter((t) => !movable.includes(t)), date, stickyGap: 0 });
@@ -150,8 +167,17 @@ export async function resetDay(date, actor, { now = new Date() } = {}) {
   });
 }
 
-export async function rebalance(date, actor) {
+export async function rebalance(date, actor, deps = {}) {
   const cfg = await getConfig(); const members = C.availableMembers(cfg.team, date);
+  const resolve = await readOwners(deps);
+  if (resolve.any) { // product owners set: each task goes to the owner of ITS product; tasks without an owner stay exactly where they are
+    return S.updateDay(date, (day) => {
+      const moved = applyOwners(day.tasks, resolve, members, { reassign: true });
+      for (const { task, from } of moved) S.logEntry(day, { action: from ? 'REASSIGNED' : 'ASSIGNED', taskId: task.id, taskTitle: task.title, memberId: task.assigneeId, fromMemberId: from || undefined, actorName: actor?.name || 'السيستم', text: 'راحت لصاحب المنتج' });
+      S.logEntry(day, { action: 'REBALANCED', actorName: actor?.name || 'السيستم', text: `وزّع ${moved.length} مهمة على أصحاب منتجاتها` });
+      return day;
+    });
+  }
   return S.updateDay(date, (day) => {
     const movable = movableOf(day.tasks);
     const before = new Map(movable.map((t) => [t.id, t.assigneeId]));

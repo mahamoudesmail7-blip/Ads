@@ -214,7 +214,7 @@ async function distribute() {
   const pv = await call(() => api.get(`${API}/rebalance/preview`, { date: S.date })); if (!pv) return;
   const ok = await modal(X.previewHtml(pv), { wide: true, onMount: (el, close) => { const b = el.querySelector('#mOk'); if (b) b.onclick = () => close(true); } });
   if (!ok) return;
-  const r = await call(() => api.post(`${API}/rebalance`, { date: S.date }), 'اتوزّعت المهام بالتساوي'); if (r) { S.view = r; S.f.who = 'ALL'; S.page = 1; paint(); }
+  const r = await call(() => api.post(`${API}/rebalance`, { date: S.date }), pv.mode === 'OWNERS' ? 'اتوزّعت المهام على أصحاب المنتجات' : 'اتوزّعت المهام بالتساوي'); if (r) { S.view = r; S.f.who = 'ALL'; S.page = 1; paint(); }
 }
 
 /** «ابدأ من جديد»: take every task off the media buyers and zero their numbers; the tasks stay ready in the pool for a fresh distribution. Needs an explicit, informed confirmation. */

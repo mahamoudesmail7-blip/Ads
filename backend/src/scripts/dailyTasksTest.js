@@ -469,6 +469,24 @@ console.log('\n9. product ownership — one buyer answers for a product; its tas
   const own = JSON.parse(mem.get('dtk:owners')), outNow = JSON.parse(mem.get('dtk:out'));
   ok('ticked products are the ones handed out (a taken-out one comes back); the rest leave the distribution', only.assigned === 2 && only.excluded === 1 && own.k2 === a.id && own.k3 === a.id && !own.k1 && outNow.join() === 'k1', JSON.stringify({ only, own, outNow }));
   ok('a bad count changes nothing, not even the exclusions', (await rejects(() => O.splitProducts({ keys: ['k1'], counts: { [a.id]: -1 }, exclude: ['k2'] }, { deps })))?.status === 400 && JSON.parse(mem.get('dtk:out')).join() === 'k1');
+  // — automatic distribution with owners: each task to the owner of ITS product, nothing else moves
+  await O.setOwner({ keys: ['k1'], memberId: a.id }, { deps }); await O.setOwner({ keys: ['k2'], memberId: b.id }, { deps });
+  const S2 = await imp('../services/dailyTasks/store.js'); const dayD = '2026-11-23'; const ids = {};
+  await S2.updateDay(dayD, (day) => {
+    const mk = (key, extra) => { const t = C.makeTask({ type: 'REVIEW', key, title: key, ...extra }, { date: dayD }); ids[key] = t.id; return t; };
+    const free = mk('t-free', { product: { id: null, name: 'حاجة تانية' } }); free.assigneeId = b.id;
+    const wrong = mk('t-wrong', { product: { id: null, name: 'كاب' } }); wrong.assigneeId = b.id;
+    day.tasks.push(mk('t-own', { product: { id: null, name: 'كاب' } }), mk('t-camp', { campaignId: 'c9' }), free, mk('t-none', { product: { id: null, name: 'حاجة تانية' } }), wrong);
+  });
+  const pv = await E.previewRebalance(dayD, deps);
+  ok('the preview says tasks go to their product’s owner, and how many stay as they are', pv.mode === 'OWNERS' && pv.moving === 3 && pv.moved === 1 && pv.fromPool === 2 && pv.staying === 2, JSON.stringify({ mode: pv.mode, moving: pv.moving, moved: pv.moved, staying: pv.staying }));
+  const before = (await S2.loadDay(dayD)).tasks.find((t) => t.id === ids['t-own']).assigneeId;
+  ok('…and the preview saves nothing', before === null);
+  await E.rebalance(dayD, { name: 'admin' }, deps);
+  const after = (await S2.loadDay(dayD)).tasks; const who = (k) => after.find((t) => t.id === ids[k]).assigneeId;
+  ok('automatic distribution: each task goes to the owner of its product (by name or by campaign)', who('t-own') === a.id && who('t-camp') === b.id);
+  ok('…a task with someone else’s product is taken back to its owner', who('t-wrong') === a.id);
+  ok('…a task with no owner stays exactly where it was (given or free) — no even split', who('t-free') === b.id && who('t-none') === null);
   await E.removeMember(b.id, { name: 'admin' });
   ok('removing a buyer frees their products', !Object.values(JSON.parse(mem.get('dtk:owners'))).includes(b.id));
 }
