@@ -47,13 +47,16 @@ async function load(root) {
 /** Who is in the team and which accounts can be linked — only the manager needs it. */
 async function loadTeam() { try { st.team = await api.get(TEAM); } catch { st.team = null; } }
 
-/** A new person: a name and, if they already have one, their sign-in account. */
+const ROLE_AR = { ADMIN: 'مدير النظام', MANAGER: 'مدير', EMPLOYEE: 'موظف' };
+const NEW_PERSON = '__new';
+
+/** A new person: picked from the people who already have an account on the system (or, if they have none, just a name). */
 function addCard() {
   const taken = new Set((st.team?.team || []).filter((m) => m.active !== false).map((m) => m.userId));
   const users = (st.team?.users || []).filter((u) => !taken.has(u.id));
   return `<div class="po-person po-add"><b>ضيف شخص</b>
-    <input id="poNewName" placeholder="اسمه" value="${E(st.newName)}">
-    <select id="poNewUser">${opts([['', 'حسابه على السيستم (اختياري)'], ...users.map((u) => [String(u.id), `${u.name} (${u.role})`])], st.newUser)}</select>
+    <select id="poNewUser">${opts([['', 'عايز تضيف مين؟ اختار…'], ...users.map((u) => [String(u.id), `${u.name} (${ROLE_AR[u.role] || u.role})`]), [NEW_PERSON, 'شخص من غير حساب (اكتب اسمه)']], st.newUser)}</select>
+    ${st.newUser === NEW_PERSON ? `<input id="poNewName" placeholder="اسمه" value="${E(st.newName)}">` : ''}
     <button class="dx-btn" data-po="add">➕ ضيفه</button></div>`;
 }
 
@@ -148,7 +151,9 @@ function wire(root) {
       return save(root, 'out', { keys, out }, (r) => (out ? `${r.changed} منتج اتحذف` : `${r.changed} منتج رجع`));
     }
     if (b.dataset.po === 'add') {
-      const name = st.newName.trim(), userId = st.newUser || null;
+      const account = st.newUser && st.newUser !== NEW_PERSON ? (st.team?.users || []).find((u) => String(u.id) === st.newUser) : null;
+      const name = account ? account.name : st.newName.trim(), userId = account ? account.id : null;
+      if (!st.newUser) return UI.toast('اختار الشخص اللي عايز تضيفه.', 'error');
       if (!name) return UI.toast('اكتب اسم الشخص.', 'error');
       return changeTeam(root, async () => { await api.post(TEAM, { name, userId }); st.newName = ''; st.newUser = ''; }, `${name} اتضاف`);
     }
@@ -180,7 +185,7 @@ function wire(root) {
       if (!who || !keys.length || !confirm(`تسلّم ${keys.length} منتج لـ ${who.name}؟`)) { give.value = ''; return; }
       return save(root, 'owner', { keys, memberId: who.id }, (r) => `${r.changed} منتج مع ${who.name}`);
     }
-    if (e.target.id === 'poNewUser') { st.newUser = e.target.value; return; }
+    if (e.target.id === 'poNewUser') { st.newUser = e.target.value; return render(root); }
     const sel = e.target.closest('[data-po-sel]');
     if (sel) { st[sel.dataset.poSel] = sel.value; if (sel.dataset.poSel === 'preset') { st.data = null; st.counts = {}; return load(root); } if (sel.dataset.poSel === 'scope') { st.counts = {}; st.sel.clear(); } return render(root); }
     const own = e.target.closest('[data-po-owner]');
