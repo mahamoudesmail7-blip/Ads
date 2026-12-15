@@ -30,7 +30,7 @@ export function candidatesFromRoutines(routines, { date, dow, members }) {
  * Read every source, build the tasks. Returns { candidates, okTypes, status } — status[type] = { ok, count, error? }.
  * `deps` lets tests inject fakes instead of the database: getAlerts, getRows, getWinners, getBatches, getPlan.
  */
-export async function runGenerators({ date, options, members, deps = {} }) {
+export async function runGenerators({ date, options, members, deps = {}, ownerOf = null }) {
   const on = options.types || {};
   const status = {}; const okTypes = new Set(); const src = { rows: null, cards: [], funds: [], batches: [], plan: null, zeroLimit: 150, minSpend: 150 };
   const mark = (types, ok, extra = {}) => { for (const t of types) { status[t] = ok ? { ok: true, ...extra } : { ok: false, ...extra }; if (ok) okTypes.add(t); } };
@@ -64,7 +64,7 @@ export async function runGenerators({ date, options, members, deps = {} }) {
     src.plan = await getPlan(); mark(['OPEN_PLAN'], true);
   } catch (e) { logger.warn('[dailyTasks] plan source failed', { message: e.message }); mark(['OPEN_PLAN'], false, { error: e.message }); }
 
-  const smartOpts = { ...SMART_DEFAULTS, ...Object.fromEntries(Object.keys(SMART_DEFAULTS).filter((k) => Number.isFinite(Number(options[k]))).map((k) => [k, Number(options[k])])), types: on, totals: Object.fromEntries(['SCALE', 'PROBLEM', 'TEST', 'MIX'].map((k) => [k, (Math.max(0, Number(options.quota?.[k]) || 0)) * members.length])) };
+  const smartOpts = { ...SMART_DEFAULTS, ...Object.fromEntries(Object.keys(SMART_DEFAULTS).filter((k) => Number.isFinite(Number(options[k]))).map((k) => [k, Number(options[k])])), types: on, memberIds: members.map((m) => m.id), ownerOf, totals: Object.fromEntries(['SCALE', 'PROBLEM', 'TEST', 'MIX'].map((k) => [k, (Math.max(0, Number(options.quota?.[k]) || 0)) * members.length])) };
   const built = buildSmartCandidates({ ...src, rows: src.rows || [] }, smartOpts);
   // a type whose source failed produces nothing AND is never auto-resolved (okTypes excludes it)
   const candidates = built.candidates.filter((c) => on[c.type] !== false);

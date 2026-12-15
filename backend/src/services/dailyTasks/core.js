@@ -16,6 +16,7 @@ export const TYPES = {
   CLONE: { label: 'اسكيل/كلون محتاج تدخّل', icon: '🧩' },
   TEST: { label: 'تيست جديد', icon: '🧪' },
   REVIEW: { label: 'مراجعة منتج', icon: '🔍' },
+  ANALYSIS: { label: 'تحليل أرقام', icon: '📊' },
   DECISIONS: { label: 'قرارات AI Operator', icon: '🤖' },
   OPEN_PLAN: { label: 'خطة فتح الحملات', icon: '🟢' },
   ROUTINE: { label: 'روتين يومي', icon: '🔁' },
@@ -36,8 +37,8 @@ export const categoryOf = (type) => (type === 'SCALE' ? 'SCALE' : ['ZERO_ORDERS'
 export const MAX_CARRY = 3; // after this many roll-overs the task is flagged «متأخر جدًا» and bumped to HIGH
 export const DEFAULT_CONFIG = {
   autoGenerate: true, generateAt: '00:05', refreshMinutes: 60, maxPerPerson: 15,
-  types: { ZERO_ORDERS: true, CPA: true, TEST: true, REVIEW: true, STOCK: true, FUNDS: true, SCALE: true, CLONE: true, OPEN_PLAN: true, DECISIONS: true },
-  scaleBudget: 500, strongCpa: 50, strongScales: 4, normalScales: 2, testMinOrders: 2, minTestStock: 30, testMaxCampaigns: 2, maxTest: 8, maxFix: 20, liteCpa: 100, perPersonTarget: 0, autoDistribute: false, quota: { SCALE: 15, PROBLEM: 4, TEST: 2, MIX: 3 }, // quota = the MINIMUM per media buyer; perPersonTarget is the old single number (unused)
+  types: { ZERO_ORDERS: true, CPA: true, TEST: true, ANALYSIS: true, REVIEW: true, STOCK: true, FUNDS: true, SCALE: true, CLONE: true, OPEN_PLAN: true, DECISIONS: true },
+  scaleBudget: 500, strongCpa: 50, strongScales: 4, normalScales: 2, testMinOrders: 2, minTestStock: 30, testMaxCampaigns: 2, maxTest: 8, maxFix: 20, liteCpa: 100, scaleMaxCpa: 80, minPerPerson: 20, perPersonTarget: 0, autoDistribute: false, quota: { SCALE: 0, PROBLEM: 0, TEST: 0, MIX: 0 }, // quota = the MINIMUM per media buyer; perPersonTarget is the old single number (unused)
   routines: [], // [{ id, title, detail, priority, days: [0..6] | [] (every day), mode: 'SPREAD' | 'ALL' }]
 };
 
@@ -135,7 +136,7 @@ export function rollOver(prevTasks, { date, members, now = new Date().toISOStrin
 export function jobKey(t) {
   const p = t.product && (t.product.id != null ? `p${t.product.id}` : t.product.name ? `n:${String(t.product.name).toLowerCase().replace(/\s+/g, ' ').trim()}` : null);
   if (!p) return null;
-  const job = t.type === 'SCALE' ? 'SCALE' : (t.type === 'ZERO_ORDERS' || t.type === 'CPA') ? 'PROBLEM' : (['TEST', 'REVIEW', 'STOCK'].includes(t.type) ? t.type : null);
+  const job = t.type === 'SCALE' ? 'SCALE' : (t.type === 'ZERO_ORDERS' || t.type === 'CPA') ? 'PROBLEM' : (['TEST', 'REVIEW', 'STOCK', 'ANALYSIS'].includes(t.type) ? t.type : null);
   return job ? `${job}|${p}` : null;
 }
 export function dedupeCandidates(cands, existing) {

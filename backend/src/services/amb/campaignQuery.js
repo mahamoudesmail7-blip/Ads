@@ -129,6 +129,12 @@ export function profitOf(orders, spend, info) {
   if (!info) return { value: null, reason: 'الحملة مش مربوطة بمنتج.' }; if (!info.complete || info.unitMargin == null) return { value: null, reason: 'اقتصاديات المنتج غير مكتملة (سعر/تكلفة).' }; if (orders == null) return { value: null, reason: 'عدد الأوردرات غير متاح.' };
   return { value: Math.round(orders * info.unitMargin - spend), basis: 'مشتريات Meta × هامش الوحدة − الصرف', estimated: true };
 }
+/** raw funnel numbers of the last 3 days vs the 3 before, plus the last 7 days one by one — Daily Tasks derives CPM / CTR / conversion changes and «was working then stopped» from it. Raw sums, never rates, so products can be summed. */
+const funnelRaw = (m) => (m ? { spend: round(m.spend, 2) ?? 0, impressions: m.impressions ?? null, clicks: m.clicks ?? null, orders: m.purchases == null ? null : Number(m.purchases) } : null);
+export function trendOf(series, today, now3, before3) {
+  const daily = []; for (let i = 6; i >= 0; i--) { const d = addDays(today, -i); const v = series.get(d); daily.push({ d, spend: v ? round(v.spend, 2) ?? 0 : 0, orders: v ? v.purchases : (i === 0 ? null : 0) }); }
+  return { daily, now: funnelRaw(now3), before: funnelRaw(before3) };
+}
 const hist = (m) => ({ orders: m ? Number(m.purchases ?? 0) : 0, spend: m ? round(m.spend, 2) ?? 0 : 0, cpa: m && Number(m.purchases) > 0 ? Math.round(Number(m.spend) / Number(m.purchases)) : null });
 
 /**
@@ -150,6 +156,7 @@ async function accountRows({ adAccountId, today, period, compare, now, ctx }) {
   const addR = (k, from, to) => { ranges[k] = { from, to }; };
   addR('today', today, today); addR('period', period.from, period.to); if (compare) addR('prev', period.prev.from, period.prev.to);
   for (const [k, n] of [['d3', 3], ['d7', 7], ['d14', 14], ['d30', 30], ['d60', 60]]) addR(k, addDays(today, -(n - 1)), today);
+  addR('p3', addDays(today, -5), addDays(today, -3)); // the 3 days BEFORE the last 3 (for «الـCPM زاد / الـCTR قل» comparisons)
   const maps = await entityWindowMetricsMulti({ level: 'campaign', adAccountId, ranges }, { force: !!ctx.force }); // ONE read of the widest window, every window cut out of it (same pure aggregation as before)
   const prodIndex = await buildCampaignProductIndex({ adAccountId }); const tags = await loadCampaignTags(adAccountId); const exceptions = ctx.exceptions;
   const ambIds = [...new Set([...prodIndex.values()].map((v) => v.ambProductId).filter(Boolean))];
@@ -195,6 +202,7 @@ async function accountRows({ adAccountId, today, period, compare, now, ctx }) {
       status: c.status, budget: cbo ? Number(c.budget) : ab?.budget ?? null, budgetLevel: cbo ? 'CBO' : ab?.budget ? 'ABO' : null, adsets: ab?.n ?? null,
       today: today_, period: period_, prev: prev_, compare: prev_ ? { spendPct: pct(period_.spend, prev_.spend), ordersPct: pct(period_.orders, prev_.orders), cpaPct: pct(period_.cpa, prev_.cpa) } : null,
       cpa: { d3: cpaOf(hist(m('d3')).spend, hist(m('d3')).orders), d7: cpaOf(hist(m('d7')).spend, hist(m('d7')).orders), d14: cpaOf(hist(m('d14')).spend, hist(m('d14')).orders), d30: cpaOf(hist(m('d30')).spend, hist(m('d30')).orders), d60: cpaOf(hist(m('d60')).spend, hist(m('d60')).orders) },
+      trend: trendOf(series, today, m('d3'), m('p3')),
       zones: zonesFor(ctx.globalBudget, pol), limits, bounds, automation, profit, operating, budgetImpact: budgetImpactOf(series, today, lastBudget), cpaVsLimits: cpaVs, stock, losingDays: losing, lastRun: run, winner, protectedC: excTypes.some((x) => ['NO_AUTOMATION', 'NO_AUTO_STOP'].includes(x)) || zs.protectedCampaignIds.includes(String(c.id)), excluded: excTypes.length > 0 || zs.excludeCampaignIds.includes(String(c.id)), exceptions: excTypes, tag: t,
       pendingDecision: dec ? { id: dec.id, action: dec.action, status: dec.status, rule: dec.rule_name } : null, planItem: plan ? { planId: plan.plan.id, type: plan.plan.type, eligibility: plan.eligibility, selected: plan.selected, status: plan.status } : null,
       approval: { code: approval[0], label: approval[1] }, eligibility: plan?.eligibility || 'NOT_EVALUATED',

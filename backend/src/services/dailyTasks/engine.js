@@ -62,11 +62,12 @@ export async function generateDay(date, { actor = null, deps = {}, now = new Dat
   if (date !== today(now)) throw bad('المهام بتتجهّز من أرقام Meta الحيّة، فينفع لليوم الحالي بس (مينفعش نبني يوم فات أو جاي من أرقام النهارده).');
   const cfg = await getConfig(); const members = C.availableMembers(cfg.team, date);
   const prev = date > today(now) ? null : await S.loadDay(C.addDays(date, -1));
-  const gen = await runGenerators({ date, options: cfg.options, members, deps }); // slow reads happen OUTSIDE the lock
-  const routines = candidatesFromRoutines(cfg.options.routines, { date, dow: C.dayOfWeek(date), members });
-  const stamp = now.toISOString();
   // whose product is whose (slow read, outside the lock); if it fails the day is built exactly as before
   const ownerOf = await ownerResolver(deps).catch((e) => { logger.warn('[dailyTasks] owners not read', { message: e.message }); return null; });
+  const groupOwner = ownerOf?.any ? (g) => ownerOf({ campaignId: g.campaigns.find((r) => r.campaignId)?.campaignId, product: { name: g.name } }) : null; // the per-buyer floor is filled from the buyer's OWN products
+  const gen = await runGenerators({ date, options: cfg.options, members, deps, ownerOf: groupOwner }); // slow reads happen OUTSIDE the lock
+  const routines = candidatesFromRoutines(cfg.options.routines, { date, dow: C.dayOfWeek(date), members });
+  const stamp = now.toISOString();
   return S.updateDay(date, (day) => {
     const first = !day.generatedAt;
     let carriedIn = [];
@@ -302,7 +303,7 @@ export async function saveOptions(patch) {
     if (Number.isFinite(+patch.perPersonTarget) && patch.perPersonTarget !== '' && patch.perPersonTarget !== null) o.perPersonTarget = Math.min(60, Math.max(0, Math.round(+patch.perPersonTarget)));
     if (Number.isFinite(+patch.liteCpa) && patch.liteCpa !== '' && patch.liteCpa !== null) o.liteCpa = Math.min(1000, Math.max(20, Math.round(+patch.liteCpa)));
     if (Number.isFinite(+patch.refreshMinutes) && +patch.refreshMinutes >= 15) o.refreshMinutes = Math.min(720, Math.round(+patch.refreshMinutes));
-    for (const [k, lo, hi] of [['scaleBudget', 100, 5000], ['strongCpa', 10, 500], ['strongScales', 1, 8], ['normalScales', 1, 8], ['testMinOrders', 1, 50], ['minTestStock', 0, 5000], ['testMaxCampaigns', 1, 20], ['maxTest', 0, 40], ['maxFix', 0, 60]]) if (Number.isFinite(+patch[k]) && patch[k] !== '' && patch[k] !== null) o[k] = Math.min(hi, Math.max(lo, Math.round(+patch[k])));
+    for (const [k, lo, hi] of [['scaleBudget', 100, 5000], ['strongCpa', 10, 500], ['strongScales', 1, 8], ['normalScales', 1, 8], ['testMinOrders', 1, 50], ['minTestStock', 0, 5000], ['testMaxCampaigns', 1, 20], ['maxTest', 0, 40], ['maxFix', 0, 60], ['minPerPerson', 0, 60], ['scaleMaxCpa', 20, 500]]) if (Number.isFinite(+patch[k]) && patch[k] !== '' && patch[k] !== null) o[k] = Math.min(hi, Math.max(lo, Math.round(+patch[k])));
     if (patch.types && typeof patch.types === 'object') for (const k of Object.keys(C.DEFAULT_CONFIG.types)) if (typeof patch.types[k] === 'boolean') o.types[k] = patch.types[k];
     if (Array.isArray(patch.routines)) o.routines = patch.routines.slice(0, 20).map((r) => ({ id: r.id || C.newId('r'), title: String(r.title || '').trim().slice(0, 160), detail: String(r.detail || '').slice(0, 300), priority: C.PRIORITY_WEIGHT[r.priority] ? r.priority : 'LOW', days: Array.isArray(r.days) ? r.days.filter((d) => d >= 0 && d <= 6) : [], mode: r.mode === 'ALL' ? 'ALL' : 'SPREAD' })).filter((r) => r.title);
     return c;

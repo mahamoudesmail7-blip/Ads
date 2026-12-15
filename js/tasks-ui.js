@@ -74,6 +74,7 @@ export const EXPECT = {
   OPEN_PLAN: 'خطة الفتح تتراجع وتتعتمد قبل ميعادها.',
   CLONE: 'الدفعة تكمل من غير اسكيل مكرر.',
   REVIEW: 'نمسك أي مشكلة بدري قبل ما تكبر.',
+  ANALYSIS: 'نفهم الرقم اللي اتحرّك عشان نصلّح الصح.',
 };
 
 export const tabOf = (t) => {
@@ -260,7 +261,7 @@ export function drawerHtml(S, v, t) {
   const steps = (t.steps || []).length ? `<ol class="dx-steps">${t.steps.map((s) => `<li>${E(s)}</li>`).join('')}</ol>` : '';
   const plan = (t.plan || []).length ? `<div class="dx-plan-chips">${t.plan.map((p, i) => `<span class="${p.mode}"><i>${i + 1}</i><b dir="ltr">${p.mode}</b><em>${num(p.budget)} ج</em></span>`).join('')}<span class="tot">الإجمالي ${num(planTotal(t))} ج</span></div>` : '';
   const facts = (t.facts || []).length ? `<div class="dx-facts">${t.facts.map((f) => `<span><small>${E(f.l)}</small><b>${E(f.v)}</b></span>`).join('')}</div>` : '';
-  const m = t.meta; const src = m && ['SCALE', 'ZERO_ORDERS', 'CPA', 'TEST', 'REVIEW', 'STOCK'].includes(t.type) ? `<div class="dx-src">${ic('shield-check', 14)} الأرقام: ${E(m.basis || 'Meta')}${m.window ? ` من ${E(dm(m.window.from))} لـ ${E(dm(m.window.to))} (شامل النهارده)` : ''}${m.asOf ? ` · آخر مزامنة ${hhmm(m.asOf)}` : ''}${t.numbersAt ? ` · اتحدّثت ${hhmm(t.numbersAt)}` : ''}</div>` : '';
+  const m = t.meta; const src = m && ['SCALE', 'ZERO_ORDERS', 'CPA', 'TEST', 'REVIEW', 'STOCK', 'ANALYSIS'].includes(t.type) ? `<div class="dx-src">${ic('shield-check', 14)} الأرقام: ${E(m.basis || 'Meta')}${m.window ? ` من ${E(dm(m.window.from))} لـ ${E(dm(m.window.to))} (شامل النهارده)` : ''}${m.asOf ? ` · آخر مزامنة ${hhmm(m.asOf)}` : ''}${t.numbersAt ? ` · اتحدّثت ${hhmm(t.numbersAt)}` : ''}</div>` : '';
   const logs = (v.log || []).filter((l) => l.taskId === t.id).slice(0, 8);
   // proof block
   let proof = '';

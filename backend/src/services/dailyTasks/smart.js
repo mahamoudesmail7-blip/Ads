@@ -14,7 +14,7 @@
 
 export const BUCKET_LABEL = { SCALE: 'اسكيل المنتجات الرابحة', FIX: 'حل مشاكل وتيست جديد', MIX: 'شغل متنوّع' };
 export const BUCKET_ICON = { SCALE: '🚀', FIX: '🔧', MIX: '🧩' };
-export const SMART_DEFAULTS = { scaleBudget: 500, strongCpa: 50, strongScales: 4, normalScales: 2, testMinOrders: 2, minTestStock: 30, testMaxCampaigns: 2, maxTest: 8, maxFix: 20, liteCpa: 100 };
+export const SMART_DEFAULTS = { scaleBudget: 500, strongCpa: 50, strongScales: 4, normalScales: 2, testMinOrders: 2, minTestStock: 30, testMaxCampaigns: 2, maxTest: 8, maxFix: 20, liteCpa: 100, scaleMaxCpa: 80, stopMinPrev: 3, stopMinSpend: 100, badTestFactor: 1.5, minPerPerson: 20, analysisMinSpend: 100, cpmUpPct: 20, ctrDownPct: 15, crDownPct: 25 };
 
 const n0 = (v) => Math.round(Number(v) || 0);
 const egp = (v) => `${n0(v).toLocaleString('en-US')} ج`;
@@ -39,13 +39,19 @@ const stockKnownOk = (stock, min) => stockAvailable(stock) && (stock.status === 
  * Rows (campaign level) → groups with the numbers the tasks need. A campaign linked to a product joins that product's group; a campaign that is NOT linked stays its own group named by its exact
  * name (no name-family guessing). Orders that are unknown (null) are tracked, never turned into zero.
  */
-export function groupByProduct(rows) {
+const shiftDay = (d, n) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const rate = (a, b) => (known(a) && known(b) && Number(b) > 0 ? Number(a) / Number(b) : null);
+export function groupByProduct(rows, today = null) {
   const g = new Map();
   for (const r of rows || []) {
     const linked = r.productId != null;
     const key = linked ? `p:${r.productId}` : `c:${r.campaignId}`;
-    const cur = g.get(key) || { key, linked, productId: r.productId ?? null, name: linked ? (r.productName || r.name) : r.name, campaigns: [], active: 0, spendToday: 0, ordersToday: 0, todayKnown: true, spend3: 0, orders3: 0, n3Known: true, stock: null, winner: false, decisions: [], reduceLimit: null, asOf: null };
+    const cur = g.get(key) || { key, linked, productId: r.productId ?? null, name: linked ? (r.productName || r.name) : r.name, campaigns: [], active: 0, spendToday: 0, ordersToday: 0, todayKnown: true, spend3: 0, orders3: 0, n3Known: true, stock: null, winner: false, decisions: [], reduceLimit: null, asOf: null, today, daily: new Map(), trendOk: true, nowF: { spend: 0, impressions: 0, clicks: 0, orders: 0 }, beforeF: { spend: 0, impressions: 0, clicks: 0, orders: 0 } };
     cur.campaigns.push(r);
+    if (r.trend) {
+      for (const x of r.trend.daily || []) { const c = cur.daily.get(x.d) || { spend: 0, orders: 0, known: true }; c.spend += Number(x.spend) || 0; if (known(x.orders)) c.orders += Number(x.orders); else if (Number(x.spend) > 0) c.known = false; cur.daily.set(x.d, c); }
+      for (const [w, dst] of [['now', cur.nowF], ['before', cur.beforeF]]) { const f = r.trend[w]; if (!f || !known(f.impressions) || !known(f.clicks) || !known(f.orders)) { if (Number(f?.spend) > 0 || !f) cur.trendOk = false; continue; } dst.spend += Number(f.spend) || 0; dst.impressions += Number(f.impressions); dst.clicks += Number(f.clicks); dst.orders += Number(f.orders); }
+    } else cur.trendOk = false;
     const isActive = r.status === 'ACTIVE' && r.dataFresh !== false;
     if (isActive) { cur.active += 1; if (!known(r.today?.orders)) cur.todayKnown = false; }
     cur.spendToday += Number(r.today?.spend) || 0; if (known(r.today?.orders)) cur.ordersToday += Number(r.today.orders);
@@ -57,7 +63,10 @@ export function groupByProduct(rows) {
     if (r.lastSeenAt && (!cur.asOf || r.lastSeenAt > cur.asOf)) cur.asOf = r.lastSeenAt;
     g.set(key, cur);
   }
-  for (const x of g.values()) x.cpa3 = x.n3Known && x.orders3 > 0 ? x.spend3 / x.orders3 : null;
+  for (const x of g.values()) {
+    x.cpa3 = x.n3Known && x.orders3 > 0 ? x.spend3 / x.orders3 : null;
+    for (const f of [x.nowF, x.beforeF]) { f.cpm = f.impressions > 0 ? (f.spend / f.impressions) * 1000 : null; f.ctr = rate(f.clicks, f.impressions); f.cr = rate(f.orders, f.clicks); }
+  }
   return g;
 }
 
@@ -91,11 +100,12 @@ export function scaleTasks(groups, cards, o) {
     const cpa3 = known(row?.period?.cpa) ? Number(row.period.cpa) : (known(card?.cpa) ? Number(card.cpa) : null);
     const cpa7 = known(row?.cpa?.d7) && Number(row.cpa.d7) > 0 ? Number(row.cpa.d7) : null;
     const worst = [cpa3, cpa7].filter((x) => x != null); const cpaForPlan = worst.length ? Math.max(...worst) : null; // judged on the WORSE of the two windows, never the flattering one
+    if (cpaForPlan == null || cpaForPlan > o.scaleMaxCpa) continue; // the owner's rule: a product needs a scale only while the winner's cost per order is at or under the limit (80 EGP)
     const { strong, plan } = scalePlan(cpaForPlan, o);
     const stockTxt = stockShort(g?.stock); const lowStock = g?.stock?.status === 'LOW';
     const isWinner = row?.winner?.status === 'WINNER';
     out.push({
-      key: `scale:${key}`, type: 'SCALE', category: 'SCALE', priority: strong ? 'HIGH' : 'MED',
+      key: `scale:${key}`, type: 'SCALE', category: 'SCALE', priority: strong ? 'HIGH' : 'MED', ruleNote: `تكلفة الأوردر ${n0(cpaForPlan)} ج (تحت ${n0(o.scaleMaxCpa)} ج)`,
       title: strong ? `اسكيل «${name}» — ${plan.length} اسكيلات، كل واحد ${n0(o.scaleBudget)} ج` : `اسكيل «${name}» — ABO بـ${n0(o.scaleBudget)} ج و CBO بـ${n0(o.scaleBudget)} ج`,
       why: `${campName ? `حملة «${campName}»` : `«${name}»`} ${orders != null ? `جابت ${orders} أوردر (حسب Meta)` : 'ماشية حلو'}${cpa3 != null ? ` بتكلفة ${n0(cpa3)} ج للأوردر في آخر 3 أيام` : ''}${cpa7 != null ? `${cpa3 != null ? '، و' : ' بتكلفة '}${n0(cpa7)} ج في آخر 7 أيام` : ''}.${isWinner ? ' السيستم مصنّفها «رابحة».' : ' مؤهلة للاسكيل في مركز التوسّع.'}${strong ? ' التكلفة ممتازة في الفترتين، فنكبّر بقوة.' : ''}${lowStock ? ` خد بالك: المخزون قليل (${stockTxt}).` : ''}`,
       steps: [
@@ -111,6 +121,7 @@ export function scaleTasks(groups, cards, o) {
     });
     used.add(key);
   }
+  for (const t of out) if (t.ruleNote) t.why = `المنتج ده محتاج اسكيل لأن ${t.ruleNote}. ${t.why}`;
   return { tasks: out.sort((a, b) => (b.priority === 'HIGH') - (a.priority === 'HIGH')), used };
 }
 
@@ -157,18 +168,32 @@ export function fixTasks(groups, scaleKeys, o, { zeroLimit = 150, minSpend = 150
   fixes.sort((a, b) => (b.priority === 'HIGH') - (a.priority === 'HIGH') || (b.weightHint || 0) - (a.weightHint || 0));
   const tests = [];
   for (const g of groups.values()) {
-    if (scaleKeys.has(g.key) || fixKeys.has(g.key) || g.winner) continue;
+    if (scaleKeys.has(g.key) || g.winner) continue; // a product can have a problem task AND a test task: the problem is «what is wrong», the test is «the new creatives that fix it»
     const active = g.campaigns.filter((r) => r.status === 'ACTIVE' && r.dataFresh !== false);
-    if (!g.n3Known || g.orders3 < o.testMinOrders || active.length === 0 || active.length > o.testMaxCampaigns || !stockKnownOk(g.stock, o.minTestStock)) continue;
-    if (active.some((r) => r.cpaVsLimits === 'ABOVE_HARDSTOP' || r.cpaVsLimits === 'ABOVE_REDUCE')) continue;
-    tests.push(testTask(g, o, 'MED', g.orders3));
+    if (active.length === 0 || !stockAvailable(g.stock)) continue;
+    const noOrders = g.n3Known && g.orders3 === 0 && g.spend3 > 0;
+    const expensive = active.some((r) => r.cpaVsLimits === 'ABOVE_HARDSTOP') || (g.cpa3 != null && g.reduceLimit && g.cpa3 >= g.reduceLimit * o.badTestFactor);
+    if (!noOrders && !expensive) continue;
+    tests.push(testTask(g, o, noOrders ? 'HIGH' : 'MED', g.spend3, noOrders ? 'NO_ORDERS' : 'EXPENSIVE'));
   }
+  fixes.push(...stoppedTasks(groups, fixKeys, o)); fixes.sort((a, b) => (b.priority === 'HIGH') - (a.priority === 'HIGH') || (b.weightHint || 0) - (a.weightHint || 0));
   tests.sort((a, b) => b.weightHint - a.weightHint);
   return { fixes: fixes.slice(0, o.maxFix), tests: tests.slice(0, o.maxTest) };
 }
 
-function testTask(g, o, priority, weightHint) {
+function testTask(g, o, priority, weightHint, reason = null) {
   const name = clean(g.name); const stockTxt = stockShort(g.stock);
+  if (reason) {
+    const noOrders = reason === 'NO_ORDERS';
+    return {
+      key: `test:${g.key}`, type: 'TEST', category: 'FIX', priority, weightHint,
+      title: noOrders ? `«${name}» مبيجيبش أوردرات — اعمله تيست فيديوهات وصور جديدة` : `«${name}» تكلفة الأوردر غالية جدًا — اعمله تيست فيديوهات وصور جديدة`,
+      why: noOrders ? `${g.linked ? `«${name}»` : `حملة «${name}»`} صرف ${egp(g.spend3)} في آخر 3 أيام من غير ولا أوردر (حسب Meta)${stockShort(g.stock) ? ` والمنتج عنده ${stockShort(g.stock)} في المخزون` : ''}. الكرياتيف الحالي مش شغّال، فنجرّب كرياتيف جديد بدل ما نكمّل عليه.` : `${g.linked ? `«${name}»` : `حملة «${name}»`} تكلفة الأوردر فيه ${n0(g.cpa3)} ج في آخر 3 أيام وده غالي جدًا${g.reduceLimit ? ` (حد التخفيض ${n0(g.reduceLimit)} ج)` : ''}. محتاجين كرياتيف جديد يرجّع التكلفة للمعقول.`,
+      steps: ['اعمل 3 فيديوهات جديدة وكذا صورة بزوايا مختلفة تمامًا عن اللي شغّال دلوقتي (Hook جديد في أول 3 ثواني).', `ارفعهم في تيست جديد بميزانية صغيرة (حوالي ${egp(200)}) وسيب القديم زي ما هو.`, 'راقب التيست 48 ساعة وقارن التكلفة بالحملة القديمة.', 'اكتب في الإثبات إيه الكرياتيفات الجديدة اللي اتعملت.'],
+      facts: [{ l: 'صرف (3 أيام)', v: egp(g.spend3) }, { l: 'أوردرات Meta (3 أيام)', v: String(g.orders3) }, ...(g.cpa3 != null ? [{ l: 'تكلفة الأوردر (3 أيام)', v: egp(g.cpa3) }] : []), ...(stockShort(g.stock) ? [{ l: 'المخزون', v: stockShort(g.stock) }] : [])],
+      product: { id: g.productId, name }, tech: { campaigns: g.campaigns.slice(0, 8).map((r) => clean(r.name)) }, link: { page: 'creative-factory.html', label: 'افتح مصنع الكرياتيفات' }, action: 'تيست جديد',
+    };
+  }
   return {
     key: `test:${g.key}`, type: 'TEST', category: 'FIX', priority, weightHint,
     title: `«${name}» بيطلع أوردرات — اعمله تيست جديد`,
@@ -182,6 +207,60 @@ function testTask(g, o, priority, weightHint) {
     facts: [{ l: 'أوردرات Meta (3 أيام)', v: String(g.orders3) }, ...(g.cpa3 != null ? [{ l: 'تكلفة الأوردر (3 أيام)', v: egp(g.cpa3) }] : []), { l: 'المخزون', v: stockTxt }],
     product: { id: g.productId, name }, tech: { campaigns: g.campaigns.slice(0, 8).map((r) => clean(r.name)) }, link: { page: 'creative-factory.html', label: 'افتح مصنع الكرياتيفات' }, action: 'تيست جديد',
   };
+}
+
+// ───────────── STOPPED SUDDENLY ─────────────
+// «كان شغال 3 أيام وفجأة وقف»: the 3 days before sold, and now (today or yesterday) it spends with ZERO orders. Needs every number of those days to be KNOWN.
+const dayOf = (g, d) => (g.daily && g.daily.get(d)) || null;
+export function stoppedTasks(groups, skipKeys, o) {
+  const out = [];
+  for (const g of groups.values()) {
+    if (!g.today || skipKeys.has(g.key) || g.stock?.status === 'OUT_OF_STOCK') continue;
+    const active = g.campaigns.filter((r) => r.status === 'ACTIVE' && r.dataFresh !== false); if (!active.length) continue;
+    const sum = (from, to) => { let orders = 0; for (let i = from; i <= to; i++) { const x = dayOf(g, shiftDay(g.today, -i)); if (!x || !x.known) return null; orders += x.orders; } return orders; };
+    const yst = dayOf(g, shiftDay(g.today, -1));
+    let when = null, base = null, spent = 0;
+    if (g.todayKnown && g.ordersToday === 0 && g.spendToday >= o.stopMinSpend) { const b = sum(1, 3); if (b != null && b >= o.stopMinPrev) { when = 'النهارده'; base = b; spent = g.spendToday; } }
+    if (!when && yst && yst.known && yst.orders === 0 && yst.spend >= o.stopMinSpend) { const b = sum(2, 4); if (b != null && b >= o.stopMinPrev) { when = 'إمبارح'; base = b; spent = yst.spend; } }
+    if (!when) continue;
+    const name = clean(g.name); const stockTxt = stockShort(g.stock);
+    out.push({
+      key: `stopped:${g.key}`, type: 'ZERO_ORDERS', category: 'FIX', priority: 'HIGH', weightHint: spent,
+      title: `«${name}» كان شغّال وفجأة وقف`,
+      why: `${g.linked ? `«${name}»` : `حملة «${name}»`} جاب ${base} أوردر (حسب Meta) في الـ3 أيام اللي قبل كده، و${when} صرف ${egp(spent)} من غير ولا أوردر${stockTxt ? ` والمنتج عنده ${stockTxt} في المخزون` : ''}. الوقفة المفاجئة معناها غالبًا إن حاجة اتغيّرت: إعلان اترفض أو اتوقف، ميزانية، سعر، أو اللاند بيدج.`,
+      steps: [`افتح حملات «${name}» وتأكد إن كل الإعلانات شغّالة ومفيش إعلان اترفض أو الـ Learning اتكسر.`, 'شوف لو حد غيّر ميزانية أو جمهور أو كرياتيف في آخر يومين.', 'افتح اللاند بيدج وتأكد إنها شغّالة وسريعة والسعر والعرض زي ما هما.', 'اكتب في الإثبات إيه اللي لقيته وإيه اللي عملته.'],
+      facts: [{ l: `صرف ${when}`, v: egp(spent) }, { l: 'أوردرات Meta (الـ3 أيام قبلها)', v: String(base) }, ...(stockTxt ? [{ l: 'المخزون', v: stockTxt }] : [])],
+      product: { id: g.productId, name }, campaignId: active[0]?.campaignId || null, tech: { campaigns: active.slice(0, 8).map((r) => clean(r.name)), campaignId: active[0]?.campaignId || null }, link: { page: 'ai-media-buyer.html', label: 'افتح AI Media Buyer' }, action: 'افحص ليه وقف',
+    });
+  }
+  return out;
+}
+
+// ───────────── ANALYSIS (متنوّع) ─────────────
+// For products that have (or just had) a problem: CPM up / CTR down / conversion down vs the 3 days before → «analyse the numbers» task that says which number moved and where to look.
+const pctChange = (now, before) => (now != null && before != null && before > 0 ? Math.round(((now - before) / before) * 100) : null);
+export function analysisTasks(groups, problemKeys, o) {
+  const out = [];
+  for (const g of groups.values()) {
+    if (!g.trendOk || !g.campaigns.some((r) => r.status === 'ACTIVE' && r.dataFresh !== false)) continue;
+    const a = g.nowF, b = g.beforeF; if (!(a.spend >= o.analysisMinSpend) || !(b.spend > 0) || !(a.impressions > 0) || !(b.impressions > 0)) continue;
+    const cpm = pctChange(a.cpm, b.cpm), ctr = pctChange(a.ctr, b.ctr), cr = pctChange(a.cr, b.cr);
+    const bits = []; const steps = []; const facts = [];
+    if (cpm != null && cpm >= o.cpmUpPct) { bits.push(`الـ CPM زاد ${cpm}%`); facts.push({ l: 'CPM', v: `${n0(b.cpm)} ← ${n0(a.cpm)} ج` }); steps.push('الـ CPM غلي: شوف الجمهور (ضيّق/مكرّر؟) والـ Frequency، وجرّب جمهور أوسع أو كرياتيف جديد.'); }
+    if (ctr != null && ctr <= -o.ctrDownPct) { bits.push(`الـ CTR قل ${-ctr}%`); facts.push({ l: 'CTR', v: `${(b.ctr * 100).toFixed(2)}% ← ${(a.ctr * 100).toFixed(2)}%` }); steps.push('الـ CTR نزل: الكرياتيف تعب. جهّز Hook جديد وغيّر أول 3 ثواني.'); }
+    if (cr != null && cr <= -o.crDownPct) { bits.push(`معدل التحويل وقع ${-cr}%`); facts.push({ l: 'التحويل (أوردر/نقرة)', v: `${(b.cr * 100).toFixed(1)}% ← ${(a.cr * 100).toFixed(1)}%` }); steps.push('الناس بتدوس بس مبتشتريش: افتح اللاند بيدج وشوف السعر والعرض والسرعة والصور، وقارنها بالنسخة اللي كانت شغّالة.'); }
+    if (!bits.length) continue;
+    if (!problemKeys.has(g.key) && !(a.orders === 0 || (b.orders > 0 && a.orders < b.orders))) continue; // only products with a problem, or whose results actually dropped
+    const name = clean(g.name);
+    out.push({
+      key: `analyze:${g.key}`, type: 'ANALYSIS', category: 'MIX', priority: problemKeys.has(g.key) ? 'MED' : 'LOW', weightHint: a.spend,
+      title: `حلّل أرقام «${name}»: ${bits.join(' و')}`,
+      why: `${g.linked ? `«${name}»` : `حملة «${name}»`} آخر 3 أيام مقارنة بالـ3 اللي قبلهم: ${bits.join('، ')} (حسب Meta). فهم الرقم اللي اتحرّك بيقولك تصلّح إيه.`,
+      steps: [...steps, 'اكتب في الإثبات الرقم اللي لقيته وإيه اللي هتعمله.'], facts: [...facts, { l: 'صرف (آخر 3 أيام)', v: egp(a.spend) }],
+      product: { id: g.productId, name }, tech: { campaigns: g.campaigns.slice(0, 8).map((r) => clean(r.name)) }, link: { page: 'ai-media-buyer.html', label: 'افتح AI Media Buyer' }, action: 'حلّل الأرقام',
+    });
+  }
+  return out.sort((x, y) => (y.weightHint || 0) - (x.weightHint || 0));
 }
 
 // ───────────── MIX ─────────────
@@ -216,7 +295,7 @@ export function mixTasks(groups, { funds = [], batches = [], plan = null, failed
 // ───────────── top-up: reach «at least N tasks per person» with REAL work, never invented tasks ─────────────
 // After the natural tasks, the day is filled — in the owner's proportions (50% scale / 25% fix+test / 25% mix) — with: a careful single scale for products that sell at a good cost but are not
 // proven winners yet · a new test for any selling product with stock · a quick daily review of every other active product. If the data cannot fill it, the day simply stays shorter.
-const pkeyOf = (t) => (/^(scale|fix|test|stock|scalelite|review):/.test(t.key || '') ? t.key.slice(t.key.indexOf(':') + 1) : null);
+const pkeyOf = (t) => (/^(scale|fix|test|stock|scalelite|review|stopped|analyze):/.test(t.key || '') ? t.key.slice(t.key.indexOf(':') + 1) : null);
 
 export const kindOfTask = (t) => (t.type === 'SCALE' ? 'SCALE' : t.type === 'ZERO_ORDERS' || t.type === 'CPA' ? 'PROBLEM' : t.type === 'TEST' ? 'TEST' : 'MIX');
 
@@ -248,7 +327,7 @@ export function topUp(groups, natural, o, totals) {
   // SCALE: tier 1 = careful (proven-ish), tier 2 = small experimental. A product that already has a natural scale / fix / stock task is skipped.
   const noScale = takenBy(['scale:', 'fix:', 'stock:']);
   const scaleBase = all.filter((g) => !noScale.has(g.key) && okStock(g) && !bad(g) && g.n3Known && g.cpa3 != null);
-  const lim = (g) => g.reduceLimit || o.liteCpa;
+  const lim = (g) => Math.min(g.reduceLimit || o.liteCpa, o.scaleMaxCpa);
   const tier1 = scaleBase.filter((g) => g.orders3 >= 3 && g.cpa3 <= lim(g)).sort((a, b) => b.orders3 - a.orders3).map((g) => liteScale(g, o));
   const tier2 = scaleBase.filter((g) => g.orders3 >= 1 && g.orders3 < 3 && g.cpa3 <= lim(g)).sort((a, b) => b.orders3 - a.orders3).map((g) => liteScale(g, o, true));
   const usedScale = new Set(); let got = take(tier1, need.SCALE, usedScale); if (got < need.SCALE) take(tier2, need.SCALE - got, usedScale);
@@ -275,15 +354,39 @@ function reviewTask(g) {
     facts: [{ l: 'صرف (3 أيام)', v: egp(g.spend3) }, { l: 'أوردرات Meta (3 أيام)', v: g.n3Known ? String(g.orders3) : 'غير متاح' }], product: { id: g.productId, name }, tech: { campaigns: g.campaigns.slice(0, 8).map((r) => clean(r.name)) }, link: { page: 'ai-media-buyer.html', label: 'افتح AI Media Buyer' }, action: 'فحص سريع' };
 }
 
+/**
+ * «At least N tasks per media buyer per day» (the owner's floor, default 20). After the natural tasks and the per-kind top-up, a buyer who is still under the floor gets a quick DAILY REVIEW of each of
+ * their own active products that has no task yet. Real products only — if the buyer has fewer active products than the floor, the day stays shorter and says so (never invented work).
+ * With product owners set (`ownerOf`), each buyer is counted and filled from THEIR products only; without owners the floor is spread over the whole pool (N × people).
+ */
+export function floorFill(groups, current, o, { members = [], ownerOf = null } = {}) {
+  const floor = Number(o.minPerPerson) || 0; if (!floor || !members.length) return [];
+  const byKey = groups; const busy = new Set(current.map(pkeyOf).filter(Boolean)); const keys = new Set(current.map((t) => t.key));
+  const ownerKey = (g) => (ownerOf ? ownerOf(g) : null);
+  const useOwners = !!ownerOf && [...groups.values()].some((g) => ownerKey(g));
+  const pool = [...groups.values()].filter((g) => !busy.has(g.key) && g.campaigns.some((r) => r.status === 'ACTIVE' && r.dataFresh !== false) && (g.spend3 > 0 || g.orders3 > 0)).sort((a, b) => b.spend3 - a.spend3);
+  const out = [];
+  const add = (g) => { const t = reviewTask(g); if (keys.has(t.key)) return false; keys.add(t.key); out.push({ ...t, filler: true }); return true; };
+  if (!useOwners) { let have = current.length; for (const g of pool) { if (have >= floor * members.length) break; if (add(g)) have += 1; } return out; }
+  for (const m of members) {
+    let have = current.filter((t) => { const pk = pkeyOf(t); return pk && byKey.has(pk) && ownerKey(byKey.get(pk)) === m; }).length;
+    for (const g of pool) { if (have >= floor) break; if (ownerKey(g) === m && add(g)) have += 1; }
+  }
+  return out;
+}
+
 /** Everything together. `src` = { rows, cards, funds, batches, plan, zeroLimit, minSpend, period, asOf }. Returns candidates + counts. Every candidate carries `meta` (source window + data time). */
 export function buildSmartCandidates(src, options = {}) {
   const totals = options.totals || null; // { SCALE, PROBLEM, TEST, MIX } = the per-person minimums × people
-  const o = { ...SMART_DEFAULTS, ...options }; if (totals) { o.maxFix = Math.max(o.maxFix, totals.PROBLEM || 0); o.maxTest = Math.max(o.maxTest, totals.TEST || 0); } const on = options.types || {}; const groups = groupByProduct(src.rows || []);
+  const o = { ...SMART_DEFAULTS, ...options }; if (totals) { o.maxFix = Math.max(o.maxFix, totals.PROBLEM || 0); o.maxTest = Math.max(o.maxTest, totals.TEST || 0); } const on = options.types || {}; const groups = groupByProduct(src.rows || [], src.period?.to || options.today || null);
   const sc = on.SCALE === false ? { tasks: [], used: new Set() } : scaleTasks(groups, src.cards, o);
   const fx = fixTasks(groups, sc.used, o, { zeroLimit: src.zeroLimit || 150, minSpend: src.minSpend || 150 });
   const mix = mixTasks(groups, { funds: src.funds, batches: on.CLONE === false ? [] : src.batches, plan: on.OPEN_PLAN === false ? null : src.plan, failedScales: on.CLONE === false ? [] : (src.cards || []).filter((c) => c.decisionStatus === 'FAILED') });
-  const all = [...sc.tasks, ...fx.fixes.filter((t) => on[t.type] !== false), ...(on.TEST === false ? [] : fx.tests), ...mix.filter((t) => on[t.type] !== false)];
+  const problemKeys = new Set([...fx.fixes, ...fx.tests].map(pkeyOf).filter(Boolean));
+  const analysis = on.ANALYSIS === false ? [] : analysisTasks(groups, problemKeys, o).slice(0, Math.max(o.analysisMax || 40, (totals?.MIX || 0)));
+  const all = [...sc.tasks, ...fx.fixes.filter((t) => on[t.type] !== false), ...(on.TEST === false ? [] : fx.tests), ...analysis, ...mix.filter((t) => on[t.type] !== false)];
   const filler = topUp(groups, all, o, totals).filter((t) => on[t.type] !== false);
+  filler.push(...floorFill(groups, [...all, ...filler], o, { members: options.memberIds || [], ownerOf: options.ownerOf || null }).filter((t) => on[t.type] !== false));
   const meta = { window: src.period || null, asOf: src.asOf || null, basis: 'مشتريات Meta' };
   return { candidates: [...all, ...filler].map((t) => ({ ...t, meta })), groups: groups.size, natural: all.length, filler: filler.length };
 }

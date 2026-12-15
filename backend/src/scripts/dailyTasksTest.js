@@ -57,10 +57,11 @@ console.log('\n2. FIX — products that HAVE stock but do not sell · TEST — p
   ok('CPA above the hard-stop limit → a FIX task with both numbers, HIGH', f4 && f4.type === 'CPA' && /150 ج/.test(f4.why) && /90 ج/.test(f4.why) && f4.priority === 'HIGH');
   ok('every fix has concrete steps (3-4) ending with «اكتب في الإثبات» (what was done is sent as the proof)', fixes.every((t) => t.steps.length >= 3 && /الإثبات/.test(t.steps[t.steps.length - 1])));
   ok('a product that is out of stock is NOT a fix (it is a stock job)', !fixes.some((t) => t.product.id === 6));
-  ok('a selling product with stock and few campaigns → a TEST task, with its numbers', tests.length === 1 && tests[0].product.id === 5 && /5 أوردر \(حسب Meta\)/.test(tests[0].why) && /120 قطعة/.test(tests[0].why));
-  ok('a product already being scaled or fixed is not also tested', !tests.some((t) => [1, 2, 3, 4].includes(t.product.id)));
-  const many = []; for (let i = 0; i < 20; i++) many.push(row({ id: `t${i}`, pid: 100 + i, product: `منتج ${i}`, spend3: 200, orders3: 3 + i, cpa: 60 }));
-  ok('tests are capped (maxTest) and the best sellers come first', SM.fixTasks(SM.groupByProduct(many), new Set(), { ...O, maxTest: 5 }, {}).tests.length === 5 && SM.fixTasks(SM.groupByProduct(many), new Set(), { ...O, maxTest: 5 }, {}).tests[0].product.name === 'منتج 19');
+  ok('a product whose cost per order is above the hard stop (and has stock) → a TEST task: new videos + photos, with its numbers', tests.length === 1 && tests[0].product.id === 4 && /فيديوهات وصور جديدة/.test(tests[0].title) && /150 ج/.test(tests[0].why), tests.map((t) => t.title));
+  ok('a product being scaled is not tested; a product with a problem CAN also get a test (problem = what is wrong, test = the new creatives)', !tests.some((t) => [1, 2].includes(t.product.id)) && fixes.some((t) => t.product.id === 4) && tests.some((t) => t.product.id === 4));
+  ok('a selling product at a normal cost is NOT given a natural test any more', !tests.some((t) => t.product.id === 5));
+  const many = []; for (let i = 0; i < 20; i++) many.push(row({ id: `t${i}`, pid: 100 + i, product: `منتج ${i}`, spend3: 200 + i, orders3: 0 }));
+  ok('tests are capped (maxTest) and the biggest spenders without orders come first', SM.fixTasks(SM.groupByProduct(many), new Set(), { ...O, maxTest: 5 }, {}).tests.length === 5 && SM.fixTasks(SM.groupByProduct(many), new Set(), { ...O, maxTest: 5 }, {}).tests[0].product.name === 'منتج 19');
 }
 
 console.log('\n2b. accuracy — an unknown is never a zero, no guessing, no overstatement');
@@ -141,8 +142,8 @@ const OWNER = 'mahamoudesmail7@gmail.com'; const admin = { id: 1, name: 'Mahmoud
 const now1 = new Date('2026-11-09T09:00:00Z'); const now2 = new Date('2026-11-10T09:00:00Z');
 {
   const cfg0 = await E.getConfig(); ok('first use seeds the 4 media buyers', cfg0.team.map((m) => m.name).join() === 'Ahmed Samy,Samy,Mohamed 3sam,Hady');
-  ok('defaults: minimum per media buyer = 15 scale · 4 problems · 2 tests · 3 mix; distribution waits for the admin', JSON.stringify(cfg0.options.quota) === JSON.stringify({ SCALE: 15, PROBLEM: 4, TEST: 2, MIX: 3 }) && cfg0.options.autoDistribute === false);
-  await E.saveOptions({ quota: { SCALE: 0, PROBLEM: 0, TEST: 0, MIX: 0 } }); // (the minimums have their own section below)
+  ok('defaults: at least 20 tasks per media buyer (no per-kind minimums), a scale needs cost ≤ 80; distribution waits for the admin', JSON.stringify(cfg0.options.quota) === JSON.stringify({ SCALE: 0, PROBLEM: 0, TEST: 0, MIX: 0 }) && cfg0.options.minPerPerson === 20 && cfg0.options.scaleMaxCpa === 80 && cfg0.options.autoDistribute === false);
+  await E.saveOptions({ quota: { SCALE: 0, PROBLEM: 0, TEST: 0, MIX: 0 }, minPerPerson: 0 }); // (the minimums have their own section below)
   await E.generateDay(day1, { deps: { ...dep(), getAlerts: async () => ({ unavailable: [], alerts: [{ id: 'funds:act_9', kind: 'FUNDS', title: 'حساب Ahmed Samy: الرصيد المتاح 800 ج بس', entity: { adAccountId: 'act_9' }, facts: [{ l: 'الرصيد المتاح', v: '800 ج' }] }] }) }, now: now1 });
   const pool = await E.getDayView(day1, admin); ok('the day is built as a POOL: nothing is handed to anyone until the admin presses «توزيع بالتساوي»', pool.tasks.length > 0 && pool.tasks.every((t) => !t.assigneeId));
   await E.rebalance(day1, admin);
@@ -174,8 +175,8 @@ console.log('\n6b. numbers stay true through the day');
   const after = (await E.getDayView(day1, admin)).tasks.find((t) => t.key === 'fix:p:4');
   ok('a still-open task is re-written from the latest numbers (CPA 150 → 200), same task, same owner', before && after.id === before.id && /200 ج/.test(after.why) && !/150 ج/.test(after.why) && after.assigneeId === before.assigneeId && after.numbersAt > before.numbersAt, after && after.why);
   ok('…and shows the data time + window of its numbers', after.meta && after.meta.window && after.meta.window.to === day1 && after.meta.window.from === '2026-11-07' && after.meta.asOf === '2026-11-09T10:00:00.000Z' && (await E.getDayView(day1, admin)).dataAsOf === '2026-11-09T10:00:00.000Z');
-  const donePick = (await E.getDayView(day1, admin)).tasks.find((t) => t.key === 'test:p:5'); await E.actOnTask(day1, donePick.id, 'done', { note: 'ok' }, admin);
-  curRows = baseRows().map((r) => (r.campaignId === 'c5' ? { ...r, period: { spend: 999, orders: 1, cpa: 999 } } : r));
+  const donePick = (await E.getDayView(day1, admin)).tasks.find((t) => t.key === 'test:p:4'); await E.actOnTask(day1, donePick.id, 'done', { note: 'ok' }, admin);
+  curRows = baseRows().map((r) => (r.campaignId === 'c4' ? { ...r, period: { spend: 900, orders: 3, cpa: 300 } } : r));
   await E.generateDay(day1, { deps: dep(), now: new Date('2026-11-09T13:00:00Z') });
   ok('a DONE task keeps the numbers it was done with (never rewritten afterwards)', (await E.getDayView(day1, admin)).tasks.find((t) => t.id === donePick.id).why === donePick.why);
   const pr = (await E.getDayView(day1, admin)).tasks.find((t) => t.key === 'scale:p:2'); await E.actOnTask(day1, pr.id, 'priority', { priority: 'LOW' }, admin); await E.generateDay(day1, { deps: dep(), now: new Date('2026-11-09T14:00:00Z') });
@@ -295,12 +296,61 @@ console.log('\n10. only the admin sees everything');
   }
 }
 
+console.log('\n10b. the owner daily rules: scale ≤ 80 · stopped suddenly · test = no orders / very expensive · numbers analysis · at least 20 per buyer');
+{
+  const T = '2026-11-09'; const dayN = (i) => { const d = new Date(`${T}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - i); return d.toISOString().slice(0, 10); };
+  const daily = (orders, spends) => [6, 5, 4, 3, 2, 1, 0].map((i, k) => ({ d: dayN(i), spend: spends[k] ?? 0, orders: orders[k] ?? 0 }));
+  const funnel = (spend, impressions, clicks, orders) => ({ spend, impressions, clicks, orders });
+  const R = (o) => ({ ...row(o), trend: o.trend || null });
+  const O2 = { ...O, types: {} };
+  // — scale only while the winner's cost per order is ≤ 80
+  const w = (id, cpa) => row({ id: 'w' + id, pid: id, product: 'رابح ' + id, winner: true, cpa, spend3: cpa * 6, orders3: 6 });
+  const sc = SM.scaleTasks(SM.groupByProduct([w(1, 79), w(2, 80), w(3, 95)], T), [], O2).tasks;
+  ok('scale: a winner at 79 and 80 ج is scaled; one at 95 ج is not (cost must be ≤ 80)', sc.length === 2 && !sc.some((t) => t.product.id === 3));
+  ok('…and the task says WHY: «محتاج اسكيل لأن تكلفة الأوردر … (تحت 80 ج)»', sc.every((t) => /محتاج اسكيل لأن تكلفة الأوردر \d+ ج \(تحت 80 ج\)/.test(t.why)));
+  // — stopped suddenly: 3 good days, then zero orders with spend
+  const stoppedToday = R({ id: 's1', pid: 11, product: 'كان شغال', spendToday: 130, ordersToday: 0, spend3: 400, orders3: 6, trend: { daily: daily([0, 0, 0, 2, 2, 2, 0], [0, 0, 0, 100, 100, 100, 130]), now: null, before: null } });
+  const stoppedYest = R({ id: 's2', pid: 12, product: 'وقف إمبارح', spendToday: 20, ordersToday: 0, spend3: 300, orders3: 3, trend: { daily: daily([0, 0, 2, 2, 2, 0, 0], [0, 0, 100, 100, 100, 140, 20]), now: null, before: null } });
+  const neverSold = R({ id: 's3', pid: 13, product: 'عمره ما باع', spendToday: 130, ordersToday: 0, spend3: 400, orders3: 1, trend: { daily: daily([0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 100, 100, 100, 130]), now: null, before: null } });
+  const fine = R({ id: 's4', pid: 14, product: 'شغال عادي', spendToday: 130, ordersToday: 2, spend3: 400, orders3: 6, trend: { daily: daily([0, 0, 0, 2, 2, 2, 2], [0, 0, 0, 100, 100, 100, 130]), now: null, before: null } });
+  const gS = SM.groupByProduct([stoppedToday, stoppedYest, neverSold, fine], T); const st = SM.stoppedTasks(gS, new Set(), O2);
+  ok('stopped: 6 orders in the 3 days before and ZERO today with spend → «كان شغّال وفجأة وقف» (PROBLEM, HIGH)', st.some((t) => t.product.name === 'كان شغال' && t.type === 'ZERO_ORDERS' && t.priority === 'HIGH' && /كان شغّال وفجأة وقف/.test(t.title) && /6 أوردر/.test(t.why) && /النهارده/.test(t.why)));
+  ok('stopped: also when it was YESTERDAY that it stopped', st.some((t) => t.product.name === 'وقف إمبارح' && /إمبارح/.test(t.why)));
+  ok('stopped: a product that never really sold, or one still selling, is not flagged', !st.some((t) => ['عمره ما باع', 'شغال عادي'].includes(t.product.name)) && st.length === 2);
+  ok('stopped: an unknown day (orders not synced) is never treated as zero', SM.stoppedTasks(SM.groupByProduct([R({ id: 's5', pid: 15, product: 'ناقص', spendToday: 130, ordersToday: 0, spend3: 400, orders3: 6, trend: { daily: [{ d: dayN(3), spend: 100, orders: null }, { d: dayN(2), spend: 100, orders: 3 }, { d: dayN(1), spend: 100, orders: 3 }, { d: dayN(0), spend: 130, orders: 0 }], now: null, before: null } })], T), new Set(), O2).length === 0);
+  ok('stopped: without the daily numbers nothing is claimed', SM.stoppedTasks(SM.groupByProduct([row({ id: 's6', pid: 16, product: 'من غير تريند', spendToday: 130, ordersToday: 0, spend3: 400, orders3: 6 })], T), new Set(), O2).length === 0);
+  // — tests: no orders at all, or a very expensive cost per order
+  const noOrd = row({ id: 't1', pid: 21, product: 'صفر أوردر', spend3: 300, orders3: 0 }); const exp = row({ id: 't2', pid: 22, product: 'غالي', spend3: 600, orders3: 3, cpa: 200, vs: 'ABOVE_HARDSTOP', limits: { hardStop: 100 } });
+  const okp = row({ id: 't3', pid: 23, product: 'سليم', spend3: 300, orders3: 6, cpa: 50 }); const noStock = row({ id: 't4', pid: 24, product: 'خلص', spend3: 300, orders3: 0, stock: { status: 'OUT_OF_STOCK', current: 0 } });
+  const tt = SM.fixTasks(SM.groupByProduct([noOrd, exp, okp, noStock], T), new Set(), O2, {}).tests;
+  ok('test: a product with spend and no orders → «اعمله تيست فيديوهات وصور جديدة» (HIGH)', tt.some((t) => t.product.name === 'صفر أوردر' && t.priority === 'HIGH' && /مبيجيبش أوردرات/.test(t.title) && /فيديوهات وصور/.test(t.title)));
+  ok('test: a very expensive cost per order → the same kind of test', tt.some((t) => t.product.name === 'غالي' && /غالية جدًا/.test(t.title)));
+  ok('test: a healthy product and an out-of-stock product are not given one', !tt.some((t) => ['سليم', 'خلص'].includes(t.product.name)) && tt.length === 2);
+  // — analysis: CPM up / CTR down / conversion down vs the 3 days before
+  const bad = R({ id: 'a1', pid: 31, product: 'متحلل', spendToday: 100, ordersToday: 0, spend3: 450, orders3: 2, trend: { daily: daily([0, 0, 0, 3, 3, 1, 1], [0, 0, 0, 150, 150, 150, 150]), now: funnel(450, 30000, 300, 2), before: funnel(450, 40000, 600, 9) } });
+  const same = R({ id: 'a2', pid: 32, product: 'ثابت', spendToday: 100, ordersToday: 2, spend3: 450, orders3: 9, trend: { daily: daily([0, 0, 0, 3, 3, 3, 3], [0, 0, 0, 150, 150, 150, 150]), now: funnel(450, 40000, 600, 9), before: funnel(450, 40000, 600, 9) } });
+  const gA = SM.groupByProduct([bad, same], T); const an = SM.analysisTasks(gA, new Set([gA.get('p:31').key]), O2);
+  ok('analysis: CPM up 33% + CTR down 33% + conversion down 56% → one «حلّل أرقام» task naming each number and where to look', an.length === 1 && an[0].type === 'ANALYSIS' && /الـ CPM زاد 33%/.test(an[0].title) && /الـ CTR قل 33%/.test(an[0].title) && /معدل التحويل وقع 56%/.test(an[0].title) && an[0].steps.some((s) => /اللاند بيدج/.test(s)), an.map((t) => t.title));
+  ok('analysis: a stable product gets none', !an.some((t) => t.product.name === 'ثابت'));
+  ok('analysis: missing impressions/clicks → nothing is claimed', SM.analysisTasks(SM.groupByProduct([{ ...bad, trend: { ...bad.trend, now: { spend: 450, impressions: null, clicks: null, orders: 2 } } }], T), new Set(['p:31']), O2).length === 0);
+  // — the floor: at least N tasks per media buyer, from the buyer's OWN products
+  const mine = []; const theirs = []; let q = 0; for (let i = 0; i < 30; i++) mine.push(row({ id: `f${++q}`, pid: 700 + i, product: `ليا ${i}`, spend3: 100 + i, orders3: 2, cpa: 90 })); for (let i = 0; i < 30; i++) theirs.push(row({ id: `f${++q}`, pid: 800 + i, product: `ليهم ${i}`, spend3: 100 + i, orders3: 2, cpa: 90 }));
+  const own = (g) => (String(g.name).startsWith('ليا') ? 'mA' : 'mB'); const fl = SM.buildSmartCandidates({ rows: [...mine.slice(0, 12), ...theirs], cards: [], funds: [], batches: [], plan: null, period: { from: dayN(2), to: T } }, { ...O2, minPerPerson: 20, memberIds: ['mA', 'mB'], ownerOf: own });
+  const cnt = (m) => fl.candidates.filter((t) => { const pk = t.key.slice(t.key.indexOf(':') + 1); return t.product?.name && own({ name: t.product.name }) === m; }).length;
+  ok('floor: a buyer with 30 active products reaches 20 tasks; a buyer with only 12 gets 12 (never invented)', cnt('mB') === 20 && cnt('mA') === 12, `${cnt('mA')}/${cnt('mB')}`);
+  ok('floor: a buyer is filled from HIS products only', fl.candidates.filter((t) => t.filler).every((t) => t.title.includes('«')));
+  const noOwners = SM.buildSmartCandidates({ rows: [...mine, ...theirs], cards: [], funds: [], batches: [], plan: null, period: { from: dayN(2), to: T } }, { ...O2, minPerPerson: 20, memberIds: ['mA', 'mB', 'mC'] });
+  ok('floor without owners: spread over the whole pool (3 buyers × 20 = 60)', noOrders60(noOwners));
+  ok('floor off (0) adds nothing', SM.buildSmartCandidates({ rows: [...mine], cards: [], funds: [], batches: [], plan: null, period: { from: dayN(2), to: T } }, { ...O2, minPerPerson: 0, memberIds: ['mA'] }).filler === 0);
+}
+function noOrders60(r) { return r.candidates.length === 60; }
+
 console.log('\n11. per-kind minimums: every media buyer gets at least N scale / problem / test / mix tasks, evenly');
 {
   const many = []; let k = 0; const R = (o) => row({ id: `m${++k}`, ...o });
   for (let i = 0; i < 6; i++) many.push(R({ pid: 200 + i, product: `رابح ${i}`, winner: true, cpa: 40, spend3: 300, orders3: 8 }));
   for (let i = 0; i < 12; i++) many.push(R({ pid: 300 + i, product: `كويس ${i}`, cpa: 70, spend3: 280, orders3: 4 + (i % 3) }));
-  for (let i = 0; i < 12; i++) many.push(R({ pid: 400 + i, product: `بيبيع ${i}`, cpa: 90, spend3: 180, orders3: 2 }));
+  for (let i = 0; i < 12; i++) many.push(R({ pid: 400 + i, product: `بيبيع ${i}`, cpa: 75, spend3: 150, orders3: 2 }));
   for (let i = 0; i < 20; i++) many.push(R({ pid: 500 + i, product: `عادي ${i}`, spend3: 150, orders3: 0 }));
   for (let i = 0; i < 6; i++) many.push(R({ pid: 600 + i, product: `مشكلة ${i}`, spendToday: 320, ordersToday: 0, spend3: 400, orders3: 0 }));
   const o = { ...O, types: {} }; const src = { rows: many, cards: [], funds: [], batches: [], plan: null };
