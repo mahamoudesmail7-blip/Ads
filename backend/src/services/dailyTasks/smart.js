@@ -388,5 +388,7 @@ export function buildSmartCandidates(src, options = {}) {
   const filler = topUp(groups, all, o, totals).filter((t) => on[t.type] !== false);
   filler.push(...floorFill(groups, [...all, ...filler], o, { members: options.memberIds || [], ownerOf: options.ownerOf || null }).filter((t) => on[t.type] !== false));
   const meta = { window: src.period || null, asOf: src.asOf || null, basis: 'مشتريات Meta' };
-  return { candidates: [...all, ...filler].map((t) => ({ ...t, meta })), groups: groups.size, natural: all.length, filler: filler.length };
+  // every product-level task carries one of its campaign ids: that is how the product's OWNER is found later (a review / analysis task has only the product name, which does not always match exactly)
+  const withCampaign = (t) => { if (t.campaignId || t.tech?.campaignId) return t; const pk = pkeyOf(t); const cid = pk ? groups.get(pk)?.campaigns.find((r) => r.campaignId)?.campaignId : null; return cid ? { ...t, campaignId: cid, tech: { ...(t.tech || {}), campaignId: cid } } : t; };
+  return { candidates: [...all, ...filler].map((t) => ({ ...withCampaign(t), meta })), groups: groups.size, natural: all.length, filler: filler.length };
 }

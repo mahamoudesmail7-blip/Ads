@@ -338,6 +338,7 @@ console.log('\n10b. the owner daily rules: scale ≤ 80 · stopped suddenly · t
   const own = (g) => (String(g.name).startsWith('ليا') ? 'mA' : 'mB'); const fl = SM.buildSmartCandidates({ rows: [...mine.slice(0, 12), ...theirs], cards: [], funds: [], batches: [], plan: null, period: { from: dayN(2), to: T } }, { ...O2, minPerPerson: 20, memberIds: ['mA', 'mB'], ownerOf: own });
   const cnt = (m) => fl.candidates.filter((t) => { const pk = t.key.slice(t.key.indexOf(':') + 1); return t.product?.name && own({ name: t.product.name }) === m; }).length;
   ok('floor: a buyer with 30 active products reaches 20 tasks; a buyer with only 12 gets 12 (never invented)', cnt('mB') === 20 && cnt('mA') === 12, `${cnt('mA')}/${cnt('mB')}`);
+  ok('every product task (review, analysis, test…) carries a campaign id, so the product owner can always be found', fl.candidates.filter((t) => t.product?.name).every((t) => t.campaignId && t.tech?.campaignId === t.campaignId));
   ok('floor: a buyer is filled from HIS products only', fl.candidates.filter((t) => t.filler).every((t) => t.title.includes('«')));
   const noOwners = SM.buildSmartCandidates({ rows: [...mine, ...theirs], cards: [], funds: [], batches: [], plan: null, period: { from: dayN(2), to: T } }, { ...O2, minPerPerson: 20, memberIds: ['mA', 'mB', 'mC'] });
   ok('floor without owners: spread over the whole pool (3 buyers × 20 = 60)', noOrders60(noOwners));
