@@ -6,6 +6,9 @@ import { logger } from '../../logger.js';
 import { buildSmartCandidates, SMART_DEFAULTS } from './smart.js';
 import { addDays } from './core.js';
 
+// The campaign rows of ALL ad accounts take 2-6 minutes to build on production (a few accounts have hundreds of campaigns and months of snapshots). A 2-minute limit made EVERY build and refresh fail with
+// «alerts timeout» (and the shared in-flight work was thrown away each time), so the day was never rebuilt. The reads run in the background (scheduler / first visit), so they get a realistic budget.
+export const SOURCE_TIMEOUT_MS = { alerts: 10 * 60_000, winners: 5 * 60_000 };
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} timeout`)), ms))]);
 
 /** Pure: FUNDS alerts → { id, name, accountId, balanceText }. */
@@ -38,7 +41,7 @@ export async function runGenerators({ date, options, members, deps = {}, ownerOf
 
   try {
     const getAlerts = deps.getAlerts || (async () => (await import('../amb/alertsCenter.js')).getAlertsCenter({ force: false }));
-    const r = await withTimeout(getAlerts(), 120_000, 'alerts');
+    const r = await withTimeout(getAlerts(), deps.alertsTimeoutMs ?? SOURCE_TIMEOUT_MS.alerts, 'alerts');
     if ((r.unavailable || []).includes('الحملات')) throw new Error('الحملات غير متاحة وقت القراءة'); // a partial read must not auto-resolve anything
     let last = deps.getRows ? await deps.getRows() : (await import('../amb/alertsCenter.js')).getLastCampaignRows();
     if (!last && !deps.getRows) { await (await import('../amb/alertsCenter.js')).getAlertsCenter({ force: true }); last = (await import('../amb/alertsCenter.js')).getLastCampaignRows(); }
@@ -49,7 +52,7 @@ export async function runGenerators({ date, options, members, deps = {}, ownerOf
 
   try {
     const getWinners = deps.getWinners || (async () => (await import('../amb/scaleWinners.js')).listScaleWinners({ windowName: 'last3' }));
-    const r = await withTimeout(getWinners(), 120_000, 'winners');
+    const r = await withTimeout(getWinners(), deps.winnersTimeoutMs ?? SOURCE_TIMEOUT_MS.winners, 'winners');
     if (r && r.connected === false) throw new Error('Meta غير متصل');
     src.cards = r.cards || []; mark(['SCALE'], src.rows != null);
   } catch (e) { logger.warn('[dailyTasks] winners source failed', { message: e.message }); mark(['SCALE'], false, { error: e.message }); }

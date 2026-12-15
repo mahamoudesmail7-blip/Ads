@@ -34,7 +34,13 @@ router.post('/products/owner', mgr, asyncRoute(async (req, res) => { const out =
 router.post('/products/out', mgr, asyncRoute(async (req, res) => { const out = await O.setOut(req.body || {}); O.applySoon(cairoDate(), req.user); res.json(out); }));
 router.post('/products/split', mgr, asyncRoute(async (req, res) => { const out = await O.splitProducts(req.body || {}); O.applySoon(cairoDate(), req.user); res.json(out); }));
 
-router.post('/generate', mgr, asyncRoute(async (req, res) => { const date = dateOf(req); await E.generateDay(date, { actor: req.user }); res.json(await E.getDayView(date, req.user)); }));
+router.post('/generate', mgr, asyncRoute(async (req, res) => {
+  const date = dateOf(req);
+  // the build can take minutes (it reads every ad account): run it in the background and answer with the board as soon as it finishes — or, after 25s, with «بيتجهّز» so the screen keeps polling
+  if (!building.has(date)) { building.set(date, true); const run = E.generateDay(date, { actor: req.user }); run.catch(() => {}).finally(() => building.delete(date)); await Promise.race([run.catch(() => {}), new Promise((r) => setTimeout(r, 25_000))]); }
+  const view = await E.getDayView(date, req.user);
+  res.json({ ...view, refreshing: building.has(date) });
+}));
 router.get('/rebalance/preview', mgr, asyncRoute(async (req, res) => res.json(await E.previewRebalance(dateOf(req)))));
 router.post('/reset', mgr, asyncRoute(async (req, res) => { const date = dateOf(req); await E.resetDay(date, req.user); res.json(await E.getDayView(date, req.user)); }));
 router.post('/rebalance', mgr, asyncRoute(async (req, res) => { const date = dateOf(req); await E.rebalance(date, req.user); res.json(await E.getDayView(date, req.user)); }));

@@ -60,7 +60,7 @@ function paint() {
 // ───────────── التوزيع (the board) ─────────────
 function paintDay() {
   const v = S.view; const body = $('dtkBody'); const keepQ = document.activeElement && document.activeElement.id === 'dxQ'; const caret = keepQ ? document.activeElement.selectionStart : 0;
-  if (v.building) { body.innerHTML = '<div class="dtk-empty">⏳ بجهّز مهام اليوم من بيانات الحملات… دقيقة وتظهر لوحدها.</div><div class="dtk-skel" style="margin-top:14px"><div></div><div></div><div></div></div>'; return; }
+  if (v.building && !v.exists) { body.innerHTML = '<div class="dtk-empty">⏳ بجهّز مهام اليوم من بيانات الحملات… دقيقة وتظهر لوحدها.</div><div class="dtk-skel" style="margin-top:14px"><div></div><div></div><div></div></div>'; return; }
   if (!v.exists && S.date !== v.today) { body.innerHTML = `<div class="dtk-empty">مفيش مهام متسجّلة ليوم ${E(dateAr(S.date))}.</div>`; return; }
   if (!S.mgr) { // a buyer sees only their own day — no other person, no other numbers
     body.innerHTML = v.linked ? EMP.employeeBoard(S, v) : '<div class="dtk-empty">حسابك لسه مش مربوط بميديا باير.<br><small>كلّم المدير يربطه من تبويب «الفريق» وهتلاقي مهامك هنا.</small></div>';
@@ -205,7 +205,7 @@ async function act(a, id) {
   }
 }
 
-async function doRefresh() { const b = $('dtkRefresh'); if (b) b.disabled = true; const r = await call(() => api.post(`${API}/generate`, { date: S.date }), 'اتحدّثت المهام'); if (b) b.disabled = false; if (r) { S.view = r; paint(); } }
+async function doRefresh() { const b = $('dtkRefresh'); if (b) b.disabled = true; const r = await call(() => api.post(`${API}/generate`, { date: S.date }), 'اتحدّثت المهام'); if (b) b.disabled = false; if (r) { S.view = r; paint(); if (r.refreshing) { UI.toast('التحديث شغّال في الخلفية — المهام هتتحدّث لوحدها.'); S.timer = setTimeout(() => load({ quiet: true }), 8000); } } }
 
 /** The distribution: first a PREVIEW (read-only), only «أكّد التوزيع» changes anything. */
 async function distribute() {

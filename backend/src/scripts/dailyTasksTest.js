@@ -345,6 +345,16 @@ console.log('\n10b. the owner daily rules: scale ≤ 80 · stopped suddenly · t
 }
 function noOrders60(r) { return r.candidates.length === 60; }
 
+console.log('\n10c. a slow read of the campaigns is waited for (the real cause of «alerts timeout»), not thrown away');
+{
+  ok('the build budget for the campaigns read is minutes, not 2 minutes', G.SOURCE_TIMEOUT_MS.alerts >= 5 * 60_000 && G.SOURCE_TIMEOUT_MS.winners >= 2 * 60_000);
+  const slow = (ms) => ({ ...dep(), getAlerts: async () => { await new Promise((r) => setTimeout(r, ms)); return { unavailable: [], alerts: [] }; } });
+  const tight = await G.runGenerators({ date: '2026-11-09', options: { types: {} }, members: members(2), deps: { ...slow(150), alertsTimeoutMs: 30 } });
+  ok('a read slower than its budget is reported as «alerts timeout» and never auto-resolves anything', tight.status.ZERO_ORDERS.ok === false && /alerts timeout/.test(tight.status.ZERO_ORDERS.error) && !tight.okTypes.includes('ZERO_ORDERS'));
+  const roomy = await G.runGenerators({ date: '2026-11-09', options: { types: {} }, members: members(2), deps: { ...slow(150), alertsTimeoutMs: 5000 } });
+  ok('the same slow read inside a realistic budget succeeds and builds the tasks', roomy.status.ZERO_ORDERS.ok === true && roomy.okTypes.includes('ZERO_ORDERS'));
+}
+
 console.log('\n11. per-kind minimums: every media buyer gets at least N scale / problem / test / mix tasks, evenly');
 {
   const many = []; let k = 0; const R = (o) => row({ id: `m${++k}`, ...o });
