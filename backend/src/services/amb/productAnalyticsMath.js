@@ -128,6 +128,49 @@ export function cleanCosts(input = {}) {
   return out;
 }
 
+// ── numbers the owner types by hand until the shipping API is connected: «من كل N أوردر: اتأكد كذا، اتشحن كذا، اتسلّم كذا…» (kept per product, next to its costs) ──
+export const MANUAL_FIELDS = ['manualOrders', 'manualConfirmed', 'manualShipped', 'manualDelivered', 'manualReturned', 'manualCancelled'];
+const MANUAL_AR = { manualOrders: 'عدد الأوردرات', manualConfirmed: 'تم التأكيد', manualShipped: 'تم الشحن', manualDelivered: 'تم التسليم', manualReturned: 'المرتجعات', manualCancelled: 'الإلغاء' };
+/** Blank = not entered. Throws (Arabic message) when the numbers contradict each other: a wrong entry must not turn into a profit figure. */
+export function cleanManual(input = {}) {
+  const out = {};
+  const no = (message) => { const e = new Error(message); e.status = 400; throw e; };
+  for (const k of MANUAL_FIELDS) {
+    const v = input[k];
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 10_000_000) no(`«${MANUAL_AR[k]}» لازم تكون رقم صحيح.`);
+    out[k] = n;
+  }
+  if (!Object.keys(out).length) return out;
+  if (!(out.manualOrders > 0)) no('اكتب «من كام أوردر» الأول.');
+  if (out.manualDelivered === undefined) no('اكتب عدد الأوردرات اللي اتسلّمت.');
+  for (const k of MANUAL_FIELDS.slice(1)) if (out[k] > out.manualOrders) no(`«${MANUAL_AR[k]}» مينفعش تبقى أكتر من عدد الأوردرات.`);
+  if (out.manualShipped !== undefined && out.manualConfirmed !== undefined && out.manualShipped > out.manualConfirmed) no('«تم الشحن» مينفعش يبقى أكتر من «تم التأكيد».');
+  if (out.manualDelivered + (out.manualReturned || 0) > (out.manualShipped ?? out.manualOrders)) no('«التسليم» + «المرتجعات» أكتر من «تم الشحن».');
+  if (out.manualDelivered + (out.manualCancelled || 0) > out.manualOrders) no('«التسليم» + «الإلغاء» أكتر من عدد الأوردرات.');
+  return out;
+}
+export const hasManual = (c = {}) => c.manualOrders > 0 && c.manualDelivered !== undefined;
+/** The typed shares of orders become the «expected» delivery / return rates of the estimate (they beat a single typed percentage, being the fuller statement). */
+export function withManual(costs = {}) {
+  if (!hasManual(costs)) return costs;
+  const rate = (n) => Math.round(((n || 0) / costs.manualOrders) * 10000) / 100;
+  return { ...costs, expectedDeliveryRate: rate(costs.manualDelivered), expectedReturnRate: rate(costs.manualReturned) };
+}
+/** The funnel of a period from the typed shares, scaled to the period's orders. A stage that was not typed stays null (never zero). */
+export function manualFunnel(recorded, costs) {
+  const at = (n) => (n === undefined ? null : Math.round((recorded * n) / costs.manualOrders));
+  const delivered = at(costs.manualDelivered), returned = at(costs.manualReturned), cancelled = at(costs.manualCancelled);
+  const share = (n, of) => (n === undefined || !(of > 0) ? null : n / of);
+  const finished = costs.manualReturned === undefined ? null : costs.manualDelivered + costs.manualReturned;
+  return {
+    recorded, withData: recorded, coverage: 0, confirmed: at(costs.manualConfirmed), shipped: at(costs.manualShipped), delivered, deliveredOnce: delivered, cancelled, returned,
+    eligibleShipped: finished === null ? null : at(finished), deliveryRate: finished ? costs.manualDelivered / finished : share(costs.manualDelivered, costs.manualShipped ?? costs.manualOrders), returnRate: finished ? costs.manualReturned / finished : null,
+    cancelRate: share(costs.manualCancelled, costs.manualOrders), byCurrent: {}, manual: Object.fromEntries(MANUAL_FIELDS.filter((k) => costs[k] !== undefined).map((k) => [k, costs[k]])),
+  };
+}
+
 export const ACTUAL_MIN_COVERAGE = 0.8;
 /**
  * The profit waterfall.
@@ -176,7 +219,7 @@ export function profitOf({ orders, spend, costs = {}, basis = 'cohort' }) {
     returns = count * back * n('returnShipping');
     cod = revenue * (n('codFeePct') / 100);
     other = count * d * n('other');
-    note = `تقدير مش تحصيل: على نسبة استلام ${costs.expectedDeliveryRate}% إنت اللي حاططها${costs.expectedReturnRate !== undefined ? ` ومرتجعات ${costs.expectedReturnRate}%` : ''}.`;
+    note = hasManual(costs) ? `تقدير مش تحصيل: على أرقامك اليدوية (من كل ${costs.manualOrders} أوردر اتسلّم ${costs.manualDelivered}${costs.manualReturned !== undefined ? ` ورجع ${costs.manualReturned}` : ''}).` : `تقدير مش تحصيل: على نسبة استلام ${costs.expectedDeliveryRate}% إنت اللي حاططها${costs.expectedReturnRate !== undefined ? ` ومرتجعات ${costs.expectedReturnRate}%` : ''}.`;
   }
   const net = revenue - cogs - packaging - shipping - returns - cod - other - spend;
   const lines = [

@@ -142,5 +142,25 @@ is('an order at 23:30 universal time is the next Cairo day', cairoDay('2026-12-1
 is('midday stays', cairoDay('2026-12-12', '2026-12-12T12:00:00Z'), '2026-12-12');
 is('an import keeps its own day', cairoDay('2026-11-01', '2026-12-12T23:30:00Z'), '2026-11-01');
 
+// — hand-typed order journey (until the shipping API is connected)
+{
+  const { cleanManual, withManual, manualFunnel, hasManual } = await import('../services/amb/productAnalyticsMath.js');
+  const typed = cleanManual({ manualOrders: '100', manualConfirmed: '80', manualShipped: '75', manualDelivered: '60', manualReturned: '15', manualCancelled: '20', unitCost: '5' });
+  is('manual numbers are kept as typed (cost fields are not mixed in)', typed, { manualOrders: 100, manualConfirmed: 80, manualShipped: 75, manualDelivered: 60, manualReturned: 15, manualCancelled: 20 });
+  is('an empty form is simply nothing', cleanManual({ manualOrders: '', manualDelivered: '' }), {});
+  const refused = (input) => { try { cleanManual(input); return false; } catch (e) { return e.status === 400; } };
+  is('contradicting numbers are refused', [refused({ manualDelivered: 5 }), refused({ manualOrders: 10 }), refused({ manualOrders: 10, manualDelivered: 11 }), refused({ manualOrders: 10, manualShipped: 5, manualDelivered: 4, manualReturned: 3 }), refused({ manualOrders: 10, manualDelivered: 8, manualCancelled: 3 }), refused({ manualOrders: 10, manualDelivered: 2.5 })], [true, true, true, true, true, true]);
+  const c = withManual({ unitCost: 100, shipping: 50, returnShipping: 40, expectedDeliveryRate: 90, ...typed });
+  is('the typed shares become the estimate rates (and beat a single typed percentage)', [c.expectedDeliveryRate, c.expectedReturnRate], [60, 15]);
+  const fn = manualFunnel(200, c);
+  is('the journey of a period = the typed shares scaled to its orders', [fn.recorded, fn.confirmed, fn.shipped, fn.delivered, fn.returned, fn.cancelled, fn.deliveryRate, fn.cancelRate], [200, 160, 150, 120, 30, 40, 0.8, 0.2]);
+  is('a stage that was not typed stays empty, never zero', [manualFunnel(50, { manualOrders: 100, manualDelivered: 60 }).confirmed, manualFunnel(50, { manualOrders: 100, manualDelivered: 60 }).returned, hasManual({ manualOrders: 100 })], [null, null, false]);
+  const orders = Array.from({ length: 10 }, (_, i) => order({ order_id: 'm' + i, value: 500 }));
+  const p = profitOf({ orders, spend: 1000, costs: c });
+  is('profit from manual numbers is an ESTIMATE and says whose numbers it uses', [p.state, p.delivered, p.revenue, /أرقامك اليدوية/.test(p.note)], ['ESTIMATED', 6, 3000, true]);
+  is('profit = revenue − goods − shipping − returns − ads', p.net, 3000 - 6 * 100 - 10 * 0.75 * 50 - 10 * 0.15 * 40 - 1000);
+  is('still no profit without the unit cost', profitOf({ orders, spend: 1000, costs: withManual({ ...typed }) }).state, 'INCOMPLETE');
+}
+
 console.log(`productAnalyticsTest: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

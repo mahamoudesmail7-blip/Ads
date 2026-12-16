@@ -159,9 +159,12 @@ function funnelPanel(d) {
   }).join('');
   const current = Object.entries(f.byCurrent || {}).filter(([s]) => ['IN_TRANSIT', 'FAILED_ATTEMPT', 'POSTPONED', 'REJECTED', 'RETURNED', 'PARTIAL_DELIVERED', 'RETURNED_AFTER_DELIVERY', 'REFUNDED'].includes(s));
   const AR = { IN_TRANSIT: 'في الطريق', FAILED_ATTEMPT: 'محاولة فاشلة', POSTPONED: 'متأجل', REJECTED: 'رفض استلام', RETURNED: 'مرتجع للمخزن', PARTIAL_DELIVERED: 'تسليم جزئي', RETURNED_AFTER_DELIVERY: 'مرتجع بعد التسليم', REFUNDED: 'استرداد' };
-  const note = !f.withData
-    ? `مفيش بيانات شحن: حالات Easy Orders كلها «PENDING». <button class="pbtn small" data-open="import">ارفع شيت شركة الشحن</button>`
-    : `معروف ${share(f.coverage)} من الأوردرات • تسليم ${share(f.deliveryRate)} <button class="pbtn small" data-open="import">ارفع شيت</button>`;
+  const typed = '<button class="pbtn small primary" data-open="manual">أدخل الأرقام يدوي</button>';
+  const note = f.manual
+    ? `<b style="color:var(--orange)">أرقام تقديرية من إدخالك اليدوي</b>: من كل ${num(f.manual.manualOrders)} أوردر اتسلّم ${num(f.manual.manualDelivered)} — تسليم ${share(f.deliveryRate)}. <button class="pbtn small" data-open="manual">عدّل الأرقام</button> <button class="pbtn small" data-open="import">ارفع شيت</button>`
+    : !f.withData
+    ? `مفيش بيانات شحن: حالات Easy Orders كلها «PENDING». ${typed} <button class="pbtn small" data-open="import">ارفع شيت شركة الشحن</button>`
+    : `معروف ${share(f.coverage)} من الأوردرات • تسليم ${share(f.deliveryRate)} <button class="pbtn small" data-open="import">ارفع شيت</button> <button class="pbtn small" data-open="manual">إدخال يدوي</button>`;
   return `<section class="panel funnel"><header><h3>رحلة الطلبات <small>(من الإعلان حتى التسليم)</small></h3></header>${bars}
     <div class="outs">
       <div class="out bad"><i>${ic('x', 26)}</i><b class="num">${num(f.cancelled)}</b><span>إلغاء</span><small>${share(f.cancelRate)}</small></div>
@@ -330,6 +333,23 @@ async function costsModal() {
   } catch (err) { $('#modalBody').textContent = err.message; }
 }
 
+const MANUAL_LABELS = [['manualOrders', 'من كام أوردر؟ *'], ['manualConfirmed', 'تم التأكيد'], ['manualShipped', 'تم الشحن'], ['manualDelivered', 'تم التسليم *'], ['manualReturned', 'المرتجعات'], ['manualCancelled', 'الإلغاء']];
+async function manualModal() {
+  modal('أرقام رحلة الطلبات — إدخال يدوي', '<div class="skeleton" style="height:180px"></div>');
+  try {
+    const c = await api(`/costs/${state.product}`);
+    const has = c.saved.manualOrders !== undefined;
+    const orders = c.saved.manualOrders ?? state.data?.funnel?.recorded ?? '';
+    $('#modalBody').innerHTML = `<p style="margin-bottom:10px">${esc(c.name)} — اكتب من شيت أو سيستم الشحن: من كل كام أوردر، كام اتأكد واتشحن واتسلّم. السيستم بيطبّق النسب دي على أي فترة ويحسب ربح <b>تقديري</b> لحد ما الربط التلقائي يتعمل.</p>
+      <form class="form" id="manualForm">${MANUAL_LABELS.map(([k, label]) => `<label>${label}<input type="number" min="0" step="1" name="${k}" value="${k === 'manualOrders' ? orders : c.saved[k] ?? ''}"></label>`).join('')}</form>
+      <p style="margin-top:14px"><button class="pbtn primary" id="saveManual">حفظ</button> ${has ? '<button class="pbtn" id="clearManual">امسح الأرقام اليدوية</button>' : ''} <span id="manualMsg" style="color:var(--orange)"></span></p>
+      <p style="margin-top:8px;opacity:.75">عشان يطلع صافي الربح لازم كمان تكون دخلت <button class="pbtn small" data-open="costs">تكلفة القطعة</button></p>`;
+    const send = async (body) => { try { await api(`/costs/${state.product}`, { method: 'POST', body: JSON.stringify(body) }); closeModal(); state.overview = null; load(); } catch (err) { $('#manualMsg').textContent = err.message; } };
+    $('#saveManual').addEventListener('click', () => send(Object.fromEntries(new FormData($('#manualForm')))));
+    $('#clearManual')?.addEventListener('click', () => send(Object.fromEntries(MANUAL_LABELS.map(([k]) => [k, '']))));
+  } catch (err) { $('#modalBody').textContent = err.message; }
+}
+
 function importModal() {
   modal('رفع شيت شركة الشحن', `<p style="margin-bottom:10px">ملف Excel (xlsx) أو CSV فيه على الأقل: <b>حالة الشحنة</b> + (<b>رقم الأوردر</b> أو <b>تليفون العميل</b>). والأفضل كمان: السبب، التاريخ، المبلغ المحصل، مصاريف الشحن.</p>
     <p><input type="file" id="sheet" accept=".xlsx,.csv" /></p><div id="importStep"></div>
@@ -397,7 +417,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const open = t.closest('[data-open]');
-  if (open) { e.preventDefault(); const kind = open.dataset.open; if (kind === 'costs') costsModal(); else if (kind === 'import') importModal(); else if (kind === 'campaigns') campaignsModal(); else if (kind === 'plan') planModal(); return; }
+  if (open) { e.preventDefault(); const kind = open.dataset.open; if (kind === 'costs') costsModal(); else if (kind === 'manual') manualModal(); else if (kind === 'import') importModal(); else if (kind === 'campaigns') campaignsModal(); else if (kind === 'plan') planModal(); return; }
   const basis = t.closest('[data-basis]');
   if (basis) { state.basis = basis.dataset.basis; load(); return; }
   const merge = t.closest('[data-merge]');

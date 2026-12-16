@@ -15,7 +15,7 @@ import { TenantMap } from '../../tenancy/tenantCollections.js';
 import { createShelf } from './productAnalyticsShelf.js';
 import { normalizeEgyptianPhone } from '../phoneNormalize.js';
 import { readSheet, guessMapping, toRecords, FIELDS } from './productAnalyticsSheet.js';
-import { outcomeOf, funnelOf, reasonsOf, profitOf, sumAds, adMetrics, actionsOf, diagnose, pctChange, normalizeShipmentStatus, cleanCosts, campaignState } from './productAnalyticsMath.js';
+import { outcomeOf, funnelOf, reasonsOf, profitOf, sumAds, adMetrics, actionsOf, diagnose, pctChange, normalizeShipmentStatus, cleanCosts, campaignState, cleanManual, withManual, manualFunnel, hasManual, COST_FIELDS, MANUAL_FIELDS, ACTUAL_MIN_COVERAGE } from './productAnalyticsMath.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -117,7 +117,8 @@ export async function mergeProducts(id, { otherId, otherKey, undo }, { store }) 
   tables.markStale();
   return { ok: true };
 }
-const costsFor = (product, saved) => ({ ...product.systemCosts, ...cleanCosts(saved?.[product.key] || {}) });
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
+const costsFor = (product, saved) => ({ ...product.systemCosts, ...cleanCosts(saved?.[product.key] || {}), ...pick(saved?.[product.key], MANUAL_FIELDS) });
 
 export async function getCosts(id, { store }) {
   const p = findIn(await indexFor(store), id);
@@ -126,7 +127,10 @@ export async function getCosts(id, { store }) {
 }
 export async function saveCosts(id, input, { store }) {
   const p = findIn(await indexFor(store), id);
-  await store.saveCosts(p.key, cleanCosts(input));
+  // two forms write here (costs, and the hand-typed order journey): a field a form did not send is kept, a field sent empty is removed
+  const merged = { ...((await store.getCosts())[p.key] || {}) };
+  for (const k of [...COST_FIELDS, ...MANUAL_FIELDS]) if (input[k] !== undefined) { if (input[k] === '' || input[k] === null) delete merged[k]; else merged[k] = input[k]; }
+  await store.saveCosts(p.key, { ...cleanCosts(merged), ...cleanManual(merged) });
   tables.markStale();
   return getCosts(id, { store });
 }
@@ -254,7 +258,7 @@ export async function getProductDetail({ id, preset, from, to, basis = 'cohort',
   const win = windowOf({ preset, from, to });
   const cash = basis === 'cash';
   const [world, saved, shipments, settings, names] = await Promise.all([campaignWorld(ix.canon), store.getCosts(), store.getShipments(), getAmbSettings(), accountNames()]);
-  const costs = costsFor(product, saved);
+  const costs = withManual(costsFor(product, saved));
   const campaigns = selectFor(world, product.key, linkedOnly);
   const today = todayISO();
   const [adRows, orderRows, state, live] = await Promise.all([
@@ -271,7 +275,8 @@ export async function getProductDetail({ id, preset, from, to, basis = 'cohort',
 
   const cur = adRows.filter((r) => inWin(r.date, win));
   const now = adMetrics(sumAds(cur)), prev = adMetrics(sumAds(adRows.filter((r) => inWin(r.date, win.prev))));
-  const funnel = funnelOf(cohort);
+  const tracked = funnelOf(cohort); // what the shipping company / store really reported
+  const funnel = hasManual(costs) && !(tracked.withData > 0 && tracked.coverage >= ACTUAL_MIN_COVERAGE) ? manualFunnel(cohort.length, costs) : tracked;
   const profit = profitOf({ orders, spend: now.spend, costs, basis });
   const prevProfit = profitOf({ orders: prevOrders, spend: prev.spend, costs, basis: 'cohort' });
   const value = (list) => r2(list.reduce((s, o) => s + o.value, 0));
@@ -422,7 +427,7 @@ async function buildOverview({ preset, from, to, store }) {
     const p = ix.byKey.get(key);
     if (!p) continue;
     const list = ordersBy.get(key) || [], ads = sumAds(adsBy.get(key) || []);
-    const f = funnelOf(list), pr = profitOf({ orders: list, spend: ads.spend, costs: costsFor(p, saved) });
+    const f = funnelOf(list), pr = profitOf({ orders: list, spend: ads.spend, costs: withManual(costsFor(p, saved)) });
     const ceiling = Number(p.targetCpa) || 150, cpa = list.length && ads.spend > 0 ? ads.spend / list.length : null; // no ad money on the product = no cost per order to show, not 0
     const health = pr.state !== 'INCOMPLETE' ? (pr.net > 0 ? 'good' : 'bad') : cpa !== null && ads.spend > 0 ? (cpa <= ceiling ? 'ok' : 'review') : ads.spend > 0 ? 'review' : 'idle';
     rows.push({ key, id: p.id, name: p.name, image: p.image, activeCampaigns: live.known.size ? activeBy.get(key) || 0 : null, spend: r2(ads.spend), orders: list.length, cpa: cpa === null ? null : r2(cpa), confirmed: f.confirmed, delivered: f.delivered, cancelRate: f.cancelRate, returnRate: f.returnRate, deliveryRate: f.deliveryRate, cpaDelivered: f.delivered > 0 && ads.spend > 0 ? r2(ads.spend / f.delivered) : null, revenue: r2(list.reduce((s, o) => s + o.value, 0)), profit: pr.net, margin: pr.margin, profitState: pr.state, health });
