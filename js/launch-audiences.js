@@ -94,7 +94,7 @@ async function runAdvisor() {
 }
 
 // ---------------------------------------------------------------- painting
-const size = (a) => (a.populating ? 'Meta لسه بتملاه' : a.sizeLow ? `~${Number(a.sizeLow).toLocaleString('en-US')}${a.sizeHigh ? `–${Number(a.sizeHigh).toLocaleString('en-US')}` : ''}` : 'الحجم غير متاح');
+const size = (a) => (a.populating ? 'Meta لسه بتملاه' : a.sizeLow ? `~${Number(a.sizeLow).toLocaleString('en-US')}${a.sizeHigh && Number(a.sizeHigh) !== Number(a.sizeLow) ? `–${Number(a.sizeHigh).toLocaleString('en-US')}` : ''}` : 'الحجم غير متاح');
 const opt = (v, label, cur) => `<option value="${E(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${E(label)}</option>`;
 const btn = (act, label, cls = 'secondary', extra = '') => `<button type="button" class="amb-btn ${cls} la-btn" data-la="${act}" ${extra}>${label}</button>`;
 
