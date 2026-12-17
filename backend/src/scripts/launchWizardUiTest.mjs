@@ -255,6 +255,11 @@ try {
   }
   ok('no JavaScript errors on the phone layouts', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 
+  console.log('\n10b. Paused mode schedules nothing; dialogs show formatting, not raw tags');
+  const oldDraft = await open({ state: { ...seeded, step: 9, launchMode: 'PAUSED_REVIEW', startMode: 'SCHEDULED', startDate: '' }, ready: `document.querySelectorAll('.lp-rcard').length === 4` });
+  ok('a draft saved with the old default shows no schedule item and no «تفعيل تلقائي» while paused', oldDraft && await js(`(() => { const t = document.body.innerText; return !/تفعيل تلقائي —|— تفعيل تلقائي|لسه معملتش تحديد/.test(t); })()`));
+  ok('the confirm dialog renders <b> / <br> and keeps an escaped value as plain text', await js(`(async () => { const { confirmModal, escapeHtml } = await import('/js/ui-common.js'); const p = confirmModal({ title: 't', message: 'هيتم إنشاء <b>1</b> كامبين.<br>' + escapeHtml('<img src=x> & "y"') }); const box = document.querySelector('.confirm-modal-card'); const good = box.querySelector('p b')?.textContent === '1' && !!box.querySelector('p br') && !box.querySelector('p img') && box.querySelector('p').textContent.includes('<img src=x> & "y"') && !box.querySelector('p').textContent.includes('<b>'); box.querySelector('[data-action="cancel"]').click(); await p; return good; })()`));
+
   console.log('\n11. Behaviour parity — the same click-through on the OLD script and on the redesign sends an identical draft payload');
   if (!BASELINE) { console.log('  (skipped: set LP_BASELINE to the pre-redesign ai-media-buyer.js to run this check)'); }
   else {

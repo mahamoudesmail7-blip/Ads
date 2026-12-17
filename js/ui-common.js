@@ -340,6 +340,10 @@ export async function renderSidebar(activeKey) {
  * needed, unlike the existing inline task/permissions modals). Resolves
  * `true` on confirm, `false` on cancel/Escape/backdrop click.
  */
+/** Dialog text is escaped, except the bare formatting tags callers write (<b>, <strong>, <code>, <br> — no attributes). A value a caller already escaped is not escaped twice. */
+const modalHtml = (message) => escapeHtml(message)
+  .replace(/&lt;(\/?(?:b|strong|code)|br\s*\/?)&gt;/g, '<$1>')
+  .replace(/&amp;(amp|lt|gt|quot|#39);/g, '&$1;');
 export function confirmModal({ title = '', message = '', confirmLabel = 'تأكيد', cancelLabel = 'إلغاء', danger = false } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
@@ -347,7 +351,7 @@ export function confirmModal({ title = '', message = '', confirmLabel = 'تأك�
     overlay.innerHTML = `
       <div class="card confirm-modal-card">
         ${title ? `<div class="section-title" style="margin-top:0;">${escapeHtml(title)}</div>` : ''}
-        <p class="muted" style="margin:0 0 18px;white-space:pre-line;">${escapeHtml(message)}</p>
+        <p class="muted" style="margin:0 0 18px;white-space:pre-line;">${modalHtml(message)}</p>
         <div class="toolbar" style="justify-content:flex-end;">
           <button type="button" class="btn secondary" data-action="cancel">${escapeHtml(cancelLabel)}</button>
           <button type="button" class="btn ${danger ? 'danger' : ''}" data-action="confirm">${escapeHtml(confirmLabel)}</button>

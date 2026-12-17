@@ -5708,7 +5708,7 @@ const launchState = {
   aboBudgets: [],        // parallel to adSetsPerCampaign — [{ dailyBudget }]
   adSetsPerCampaign: 3,
   adsPerAdSet: 3,
-  startMode: 'SCHEDULED', // NOW | SCHEDULED
+  startMode: 'NOW', // NOW | SCHEDULED — always follows launchMode (PAUSED_REVIEW by default: nothing is scheduled)
   startDate: '',
   startTime: '00:00',
   launchMode: 'PAUSED_REVIEW', // NOW | SCHEDULED | PAUSED_REVIEW — see launchBuilder.js: only SCHEDULED ever auto-activates
@@ -5807,6 +5807,7 @@ function loadLaunchSnapshot() {
     const raw = localStorage.getItem(LAUNCH_STORAGE_KEY);
     if (!raw) return false;
     Object.assign(launchState, JSON.parse(raw));
+    launchState.startMode = launchState.launchMode === 'SCHEDULED' ? 'SCHEDULED' : 'NOW'; // drafts saved with the old default said «scheduled» while the mode was «paused»
     return true;
   } catch { return false; }
 }
@@ -5835,7 +5836,7 @@ function launchFreshDefaults() {
     storeId: null, storeName: null, productId: null, productName: null, products: null, _productsLoadedForStore: null,
     adAccountId: null, adAccountName: null, adAccountTimezoneName: null,
     baseName: 'Cup - Test', budgetMode: 'CBO', cboDailyBudget: '', aboBudgets: [], adSetsPerCampaign: 3, adsPerAdSet: 3,
-    startMode: 'SCHEDULED', startDate: '', startTime: '00:00', launchMode: 'PAUSED_REVIEW', biddingMode: 'AUTOMATIC', bidCapAmount: '',
+    startMode: 'NOW', startDate: '', startTime: '00:00', launchMode: 'PAUSED_REVIEW', biddingMode: 'AUTOMATIC', bidCapAmount: '',
     platforms: { facebook: true, instagram: true },
     pageId: null, pageName: null, instagramId: null, instagramUsername: null, pixelId: null, pixelName: null,
     conversionEvent: 'PURCHASE', perCampaignPixel: false, campaignCount: 1, copyMode: 'SAME',
