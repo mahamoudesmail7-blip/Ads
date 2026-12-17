@@ -15,6 +15,7 @@ import { mountSmartCampaign } from './amb-smart-campaign.js';
 import { mountTikTok } from './amb-tiktok.js';
 import { lucide } from './launch-icons.js';
 import * as LG from './launch-globe.js';
+import { mountAudiences, modeRowHtml, boxHtml, isAudienceMode, audienceError, reviewText } from './launch-audiences.js';
 import { renderOperator, stopOperatorPolling } from './ai-operator.js';
 import { startDailyPopupWatcher } from './ai-operator-daily.js';
 import { S as OP } from './ai-operator-core.js';
@@ -6480,7 +6481,7 @@ async function renderLaunchPlatforms(body) {
     launchAutoPickInstagram(ig);
   }
   const assets = launchCurrentAssets() || { pages: [], instagram: [], pixels: [], pagesVerified: false, instagramReadable: false };
-  const custom = launchState.targeting.mode === 'CUSTOM'; const smart = launchState.targeting.mode === 'SMART'; const geoOn = custom || smart; const regions = launchState.targeting.geoRegions || [];
+  const custom = launchState.targeting.mode === 'CUSTOM'; const smart = launchState.targeting.mode === 'SMART'; const aud = isAudienceMode(launchState.targeting.mode); const geoOn = custom || smart || aud; const regions = launchState.targeting.geoRegions || [];
   const row = (nameAttr, value, checked, title, sub, avCls = '') => `<label class="lp-row ${checked ? 'sel' : ''}"><span class="lp-av ${avCls}">${E(lpInitial(title))}</span><span class="lp-rtext"><b>${E(title)}</b><small>${E(sub)}</small></span><input type="radio" name="${nameAttr}" value="${E(value)}" data-name="${E(String(title).replace(/^@/, ''))}" ${checked ? 'checked' : ''} /></label>`;
 
   const igBlock = launchState.platforms.instagram && launchState.instagramKind === 'PAGE_BACKED' && launchState.instagramId && !assets.instagram.length
@@ -6490,7 +6491,7 @@ async function renderLaunchPlatforms(body) {
       : `<div class="lp-note warn" id="ambLaunchIgEmpty">${(assets.instagramRateLimited || assets.igRateLimited) ? '⚠️ Meta محدّدة عدد الطلبات دلوقتي (Rate limit) فمقدرناش نقرأ حسابات إنستجرام — ده <b>مش معناه</b> إنها مش موجودة. استنى دقيقة أو اتنين وادوس «إعادة المحاولة»، أو كمّل على فيسبوك فقط.' : `⚠️ ${assets.instagramReadable ? 'لا يوجد حساب إنستجرام متصل بالصفحة المختارة أو بهذا الحساب الإعلاني.' : 'تعذّر قراءة حسابات إنستجرام — راجع صلاحيات اتصال Meta.'} لازم حساب إنستجرام حقيقي عشان تكمل — أو كمّل على فيسبوك فقط.`}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="amb-btn" id="ambLaunchIgRetry">🔄 إعادة المحاولة</button><button type="button" class="amb-btn orange" id="ambLaunchIgFbOnly">كمّل على فيسبوك فقط</button></div></div>`)
     : '<div class="lp-empty">إنستجرام غير مفعّل ضمن المنصات المختارة.</div>';
 
-  const quick = LP_QUICK_CITIES.map((c) => { const hit = regions.find((r) => lpNorm(r.name).includes(lpNorm(c.ar))); return `<button type="button" class="lp-city ${hit ? 'on' : ''}" data-quick="${E(c.ar)}" ${custom ? '' : 'disabled'}><span class="lp-cico">${lucide('mapPin', 16)}</span><span>${E(c.ar)}</span><span class="lp-tick">${lucide('check', 14)}</span></button>`; }).join('');
+  const quick = LP_QUICK_CITIES.map((c) => { const hit = regions.find((r) => lpNorm(r.name).includes(lpNorm(c.ar))); return `<button type="button" class="lp-city ${hit ? 'on' : ''}" data-quick="${E(c.ar)}" ${custom || aud ? '' : 'disabled'}><span class="lp-cico">${lucide('mapPin', 16)}</span><span>${E(c.ar)}</span><span class="lp-tick">${lucide('check', 14)}</span></button>`; }).join('');
   const chips = regions.map((r, i) => `<button type="button" class="lp-chip" data-geo-remove="${i}" title="إزالة">${E(r.name)} ${lucide('x', 12)}</button>`).join('');
 
   body.innerHTML = `
@@ -6537,7 +6538,9 @@ async function renderLaunchPlatforms(body) {
             <label class="lp-mode ${custom ? 'sel' : ''}"><span><b>تخصيص الجمهور</b><small>نوع · سن · مواضع · محافظات</small></span><input type="radio" name="ambLaunchTargetingMode" value="CUSTOM" ${custom ? 'checked' : ''} /></label>
             <label class="lp-mode lp-mode-ai ${smart ? 'sel' : ''}"><span><b>✨ AI Smart Targeting</b><small>يحلل المنتج ويقترح الجمهور والاهتمامات</small></span><input type="radio" name="ambLaunchTargetingMode" value="SMART" ${smart ? 'checked' : ''} /></label>
           </div>
-          ${smart ? smartPanelHtml() : custom ? `
+          ${modeRowHtml(launchState.targeting)}
+          ${smart ? '' : boxHtml()}
+          ${aud ? '' : smart ? smartPanelHtml() : custom ? `
             <div class="lp-grid">
               <div class="lp-field" style="margin:0"><label>النوع</label>
                 <select class="amb-input" id="ambLaunchTargetGender"><option value="ALL" ${launchState.targeting.genders === 'ALL' ? 'selected' : ''}>الكل</option><option value="MALE" ${launchState.targeting.genders === 'MALE' ? 'selected' : ''}>رجال</option><option value="FEMALE" ${launchState.targeting.genders === 'FEMALE' ? 'selected' : ''}>نساء</option></select></div>
@@ -6601,6 +6604,7 @@ async function renderLaunchPlatforms(body) {
   }
   wireLaunchGeoPanel(body, geoOn);
   if (smart) wireSmartPanel(body);
+  else mountAudiences(launchState, { rerender: renderLaunchStep, save: saveLaunchSnapshot });
 
   wireLaunchNav(4, () => {
     if (!launchState.platforms.facebook && !launchState.platforms.instagram) { UI.toast('اختار منصة واحدة على الأقل.', 'error'); return; }
@@ -6610,6 +6614,7 @@ async function renderLaunchPlatforms(body) {
     // published Facebook-only ads. Block here instead of letting it through.
     if (launchState.platforms.instagram && !launchState.instagramId) { UI.toast('اخترت إنستجرام كمنصة لكن لسه معملتش اختيار حساب إنستجرام حقيقي متصل بالصفحة.', 'error'); return; }
     if (launchState.targeting.mode === 'SMART' && !launchState.smart?.applied) { UI.toast('اضغط «تطبيق الاستهداف» الأول، أو اختار وضع تاني (Broad / تخصيص الجمهور).', 'error'); return; }
+    if (audienceError(launchState)) { UI.toast(audienceError(launchState), 'error'); return; }
     launchState.step = 6; renderLaunchStep();
   });
 }
@@ -7681,10 +7686,11 @@ async function renderLaunchReview(body) {
     rrow('Instagram', launchState.instagramId ? (launchState.instagramKind === 'PAGE_BACKED' ? '🟦 إنستجرام الصفحة نفسها (' + E(launchState.instagramUsername) + ')' : '@' + E(launchState.instagramUsername)) : (launchState.platforms.instagram ? '⚠️ بدون حساب مخصص (هوية الصفحة فقط)' : '—')),
     rrow('Meta Pixel', E(launchState.pixelName || '—')),
     rrow('حدث التحويل', E(LAUNCH_CONVERSION_EVENTS.find((c) => c.v === launchState.conversionEvent)?.l || launchState.conversionEvent)),
-    rrow('الجمهور', ['CUSTOM', 'SMART'].includes(launchState.targeting.mode) ? `${launchState.targeting.mode === 'SMART' ? '✨ ' : ''}${{ ALL: 'الكل', MALE: 'رجال', FEMALE: 'نساء' }[launchState.targeting.genders]} · ${launchState.targeting.ageMin}-${launchState.targeting.ageMax}` : 'Broad'),
+    ...(isAudienceMode(launchState.targeting.mode) ? [rrow('الجمهور', reviewText(launchState).mode), rrow('المستهدفين', reviewText(launchState).include), rrow('المستبعدين', reviewText(launchState).exclude), rrow('نوع الاستهداف', reviewText(launchState).kind)] : []),
+    ...(isAudienceMode(launchState.targeting.mode) ? [] : [rrow('الجمهور', ['CUSTOM', 'SMART'].includes(launchState.targeting.mode) ? `${launchState.targeting.mode === 'SMART' ? '✨ ' : ''}${{ ALL: 'الكل', MALE: 'رجال', FEMALE: 'نساء' }[launchState.targeting.genders]} · ${launchState.targeting.ageMin}-${launchState.targeting.ageMax}` : 'Broad')]),
     ...(launchState.targeting.mode === 'SMART' && (launchState.targeting.interests || []).length ? [rrow('الاهتمامات', launchState.targeting.interests.map((i) => E(i.name)).join(' · '))] : []),
-    rrow('المحافظات', ['CUSTOM', 'SMART'].includes(launchState.targeting.mode) && launchState.targeting.geoRegions?.length ? launchState.targeting.geoRegions.map((r) => E(r.name)).join(' + ') : 'مصر بالكامل'),
-    rrow('المواضع', ['CUSTOM', 'SMART'].includes(launchState.targeting.mode) && launchState.targeting.placementsMode === 'FEED_ONLY' ? 'الفيد فقط' : 'تلقائي (Advantage+)'),
+    rrow('المحافظات', (isAudienceMode(launchState.targeting.mode) || ['CUSTOM', 'SMART'].includes(launchState.targeting.mode)) && launchState.targeting.geoRegions?.length ? launchState.targeting.geoRegions.map((r) => E(r.name)).join(' + ') : 'مصر بالكامل'),
+    rrow('المواضع', (isAudienceMode(launchState.targeting.mode) || ['CUSTOM', 'SMART'].includes(launchState.targeting.mode)) && launchState.targeting.placementsMode === 'FEED_ONLY' ? 'الفيد فقط' : 'تلقائي (Advantage+)'),
   ])}
         ${rcard('clock', 'التشغيل والنصوص', [
     rrow('وضع التشغيل', { NOW: 'تشغيل الآن', PAUSED_REVIEW: 'إنشاء متوقف للمراجعة', SCHEDULED: 'تشغيل في موعد محدد' }[launchState.launchMode]),

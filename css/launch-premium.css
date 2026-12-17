@@ -452,3 +452,22 @@
 .lp-mcard .lp-mact { flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; gap: 6px; }
 .lp-mcard .lp-xbtn.static { width: 32px; height: 32px; }
 .lp-merr { color: #c93636; font-size: 11.5px; line-height: 1.55; margin-top: 3px; overflow-wrap: anywhere; }
+
+/* «الجمهور والاستهداف»: custom / remarketing / lookalike + the audience assistant */
+.lp-modes.la-modes { grid-template-columns: repeat(3, 1fr); margin-top: 10px; } .lp-modes.la-modes .lp-mode { padding-inline-end: 40px; }
+@media (max-width: 760px) { .lp-modes.la-modes { grid-template-columns: 1fr; } }
+.la-box { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; } .la-box:empty { display: none; }
+.la-sec { border-top: 1px solid var(--lp-line); padding-top: 10px; } .la-head, .la-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; } .la-head { justify-content: space-between; margin: 0 0 8px; }
+.la-btn.amb-btn { padding: 6px 12px; font-size: 12px; border-radius: 10px; }
+.la-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 260px; overflow: auto; }
+.la-row { display: flex; align-items: center; gap: 8px; border: 1px solid var(--lp-line); border-radius: 12px; padding: 8px 10px; background: #fff; } .la-row > div { flex: 1; min-width: 0; } .la-row b { font-size: 13px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .la-row small { font-size: 11px; color: var(--lp-faint); }
+.la-picked { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; } .la-picked .lp-chip.la-ex { border-color: #f3c2c2; background: #fdf1f1; color: #9a2c2c; }
+.la-check { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12.5px; } .la-check input { width: 18px; height: 18px; min-height: 0; flex: 0 0 18px; margin: 0; padding: 0; accent-color: var(--lp-blue); }
+.la-ages { display: flex; gap: 6px; align-items: center; } .la-ages input { min-width: 0; }
+.la-plan { border: 1px dashed var(--lp-blue); border-radius: 14px; padding: 10px 12px; margin-top: 10px; font-size: 12.5px; background: #f7f9ff; } .la-plan.ok { border-style: solid; border-color: #c4ead7; background: #effaf4; }
+.la-plan dl, .la-rec dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 6px 0 0; } .la-plan dt, .la-rec dt { color: var(--lp-faint); } .la-plan dd, .la-rec dd { margin: 0; overflow-wrap: anywhere; }
+.la-adv { border: 1px solid #d9ccff; border-radius: 16px; background: linear-gradient(135deg, #faf8ff, #f4f8ff); padding: 10px 12px; }
+.la-adv-h { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: inherit; text-align: start; } .la-adv-h b { font-size: 13px; white-space: nowrap; } .la-adv-h small { flex: 1; min-width: 0; color: var(--lp-dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .la-adv-h i { font-style: normal; font-size: 10px; color: var(--lp-faint); }
+.la-rec { background: #fff; border: 1px solid var(--lp-line); border-radius: 12px; padding: 10px; margin-top: 8px; font-size: 12px; line-height: 1.7; } .la-rec h4 { margin: 0; font-size: 12.5px; display: flex; justify-content: space-between; gap: 8px; } .la-rec h4 span { font-weight: 400; font-size: 11px; color: var(--lp-faint); white-space: nowrap; }
+.la-rec.la-tracking, .la-rec.la-warning { border-color: #fde2b0; background: #fffdf7; }
+.la-facts { font-size: 11.5px; color: var(--lp-dim); margin-top: 8px; line-height: 1.8; } .la-bad { margin-top: 8px; font-size: 12px; }

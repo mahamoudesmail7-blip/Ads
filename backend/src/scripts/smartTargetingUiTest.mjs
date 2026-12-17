@@ -96,7 +96,7 @@ try {
 
   console.log('\n1. the third choice sits next to Broad and «تخصيص الجمهور»');
   ok('the audience step opens (Broad is the default) — Page and Pixel already chosen, so only the audience can stop «التالي»', await open({ height: 1300, state: SEED({ pageId: '1111', pageName: 'Trendy Store.', pixelId: 'px1', pixelName: 'trendy Pixel', platforms: { facebook: true, instagram: false } }) }));
-  ok('three modes: Broad · تخصيص الجمهور · ✨ AI Smart Targeting (with its one-line promise)', await js(`(() => { const r = [...document.querySelectorAll('input[name="ambLaunchTargetingMode"]')].map((x) => x.value); return r.join() === 'BROAD,CUSTOM,SMART' && /AI Smart Targeting/.test(document.querySelector('.lp-mode-ai').innerText) && /يحلل المنتج/.test(document.querySelector('.lp-mode-ai').innerText); })()`));
+  ok('Broad · تخصيص الجمهور · ✨ AI Smart Targeting stay first (with the one-line promise), then the three audience modes', await js(`(() => { const r = [...document.querySelectorAll('input[name="ambLaunchTargetingMode"]')].map((x) => x.value); return r.join() === 'BROAD,CUSTOM,SMART,CUSTOM_AUDIENCE,REMARKETING,LOOKALIKE' && /AI Smart Targeting/.test(document.querySelector('.lp-mode-ai').innerText) && /يحلل المنتج/.test(document.querySelector('.lp-mode-ai').innerText); })()`));
   ok('Broad is selected and no Smart panel is shown (nothing changes for existing flows)', await js(`document.querySelector('input[value="BROAD"]').checked && !document.querySelector('.sm-box')`));
 
   console.log('\n2. choosing it analyses the product by itself and shows an EDITABLE proposal');

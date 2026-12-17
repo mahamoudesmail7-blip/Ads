@@ -237,6 +237,12 @@ export function buildTargeting(job) {
   if (Number.isInteger(t.ageMax)) out.age_max = t.ageMax;
   // «AI Smart Targeting» interests — real Meta ids only (validated in launchBuilder.validateTargeting); none → nothing is added (Meta's own broad default)
   if (Array.isArray(t.interests) && t.interests.length) out.flexible_spec = [{ interests: t.interests.map((i) => ({ id: String(i.id), name: i.name })) }];
+  // «الجمهور»: Meta custom / lookalike audiences chosen in the wizard. suggest = Advantage+ audience (they are a suggestion, exclusions still apply); otherwise exactly these people.
+  if (t.audiences) {
+    if (t.audiences.include?.length) out.custom_audiences = t.audiences.include.map((a) => ({ id: String(a.id) }));
+    if (t.audiences.exclude?.length) out.excluded_custom_audiences = t.audiences.exclude.map((a) => ({ id: String(a.id) }));
+    if (t.audiences.suggest) out.targeting_automation = { advantage_audience: 1 };
+  }
   if (t.placementsMode === 'FEED_ONLY') {
     out.facebook_positions = ['feed'];
     out.instagram_positions = ['stream'];

@@ -18,6 +18,8 @@
 import { validateLaunchLanding, landingBlockMessage } from './launchLandingValidation.js';
 import { prisma } from '../../prisma.js';
 import { getConnection, getDecryptedToken } from '../metaAuth.js';
+import { AUDIENCE_MODES, cleanAudienceSelection } from './audienceRules.js';
+import { assertAudiencesExist } from './audiences.js';
 import { getAllAccessibleAdAccounts, getAccountIdentities, getAccountAssetsForClone, searchAdGeoLocations } from '../metaGraphClient.js';
 import { listStores } from '../easyOrdersStores.js';
 import { syncNewEasyOrdersProducts } from './productMarketing.js';
@@ -259,6 +261,7 @@ export async function validateLaunchConfig(input, { landingValidator = validateL
   if (bidding.mode === 'BID_CAP' && !bidding.bidCapMinor) fail('لازم تحدد قيمة حد أقصى للمزايدة أكبر من صفر، أو اختار "تلقائي".');
 
   const targeting = validateTargeting(cfg.targeting);
+  if (targeting?.audiences) await assertAudiencesExist(cfg.adAccountId, [...targeting.audiences.include, ...targeting.audiences.exclude].map((a) => a.id));
 
   return {
     productId: product.id,
@@ -316,6 +319,13 @@ export async function validateLaunchConfig(input, { landingValidator = validateL
  * never touches this feature is completely unaffected.
  */
 export function validateTargeting(t) {
+  if (t && AUDIENCE_MODES.includes(t.mode)) {
+    // Meta audiences (custom / remarketing / lookalike): the same age / gender / regions / placements rules as CUSTOM, no interests
+    const out = validateTargeting({ ...t, mode: 'CUSTOM', interests: [] });
+    const audiences = cleanAudienceSelection(t.mode, t.audiences);
+    if (audiences.suggest) { out.ageMax = 65; out.ageMin = Math.min(25, out.ageMin); out.genders = 'ALL'; } // Advantage+ audience: Meta accepts only a minimum age up to 25 as a hard control
+    return { ...out, audiences };
+  }
   if (!t || (t.mode !== 'CUSTOM' && t.mode !== 'SMART')) return null; // SMART = «AI Smart Targeting» — the same targeting as CUSTOM plus real Meta interests
   const genders = ALLOWED_GENDERS.includes(t.genders) ? t.genders : 'ALL';
   let ageMin = Number.isInteger(Number(t.ageMin)) ? Number(t.ageMin) : 18;

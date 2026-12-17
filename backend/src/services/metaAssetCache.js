@@ -116,6 +116,9 @@ function markStale(value) {
   return value;
 }
 
+/** Drop one cached entry (after a write that changes what it holds). */
+export function invalidateKey(key) { store.delete(key); }
+
 /** Drop cached entries for one token (all keys carry its fingerprint). Used by the "force refresh" path and on disconnect. */
 export function invalidateForToken(token) {
   const fp = fingerprintToken(token);

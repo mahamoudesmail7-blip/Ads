@@ -143,6 +143,7 @@ export async function getProductMemory(productId, { deps = {}, persist = false }
     if (job?.targeting && ['CUSTOM', 'SMART'].includes(job.targeting.mode)) { targeting = parseTargeting({ age_min: job.targeting.ageMin, age_max: job.targeting.ageMax, genders: job.targeting.genders === 'MALE' ? [1] : job.targeting.genders === 'FEMALE' ? [2] : [], flexible_spec: job.targeting.interests?.length ? [{ interests: job.targeting.interests }] : [], geo_locations: { regions: job.targeting.geoRegions || [] } }); source = 'WIZARD'; smart = job.targeting.mode === 'SMART' || job.targeting.smart === true; }
     else if (job?.targeting?.mode === 'BROAD' || (job && !job.targeting)) { targeting = parseTargeting({}); source = 'WIZARD'; }
     else if (metaTargeting.has(String(id))) { targeting = parseTargeting(metaTargeting.get(String(id))); source = 'META'; }
+    if (targeting && job?.targeting?.audiences?.include?.length) targeting = { ...targeting, type: 'AUDIENCE' }; // custom / remarketing / lookalike: never counted as Broad
     const v = verdictFor(a, baseline);
     adSets.push({ id: String(id), name: a.adsetName || a.name || String(id), campaignId: String(a.campaignId), campaignName: a.campaignName || null, targetingKnown: !!targeting, type: targeting?.type || null, targeting, source, smart, spend: r2(a.spend), purchases: a.purchases || 0, cpa: r2(a.cpa), roas: r2(a.roas), budget: a.budget ?? null, ...v });
   }

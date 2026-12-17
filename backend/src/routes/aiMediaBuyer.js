@@ -856,6 +856,22 @@ router.post('/launch/smart-targeting', asyncRoute(async (req, res) => {
   const { suggestSmartTargeting } = await import('../services/amb/smartTargeting.js');
   res.json(await suggestSmartTargeting({ productId: Number(req.body?.productId) }));
 }));
+// «الجمهور»: Meta custom / remarketing / lookalike audiences. Reads + advice for ADMIN|MANAGER; creating an audience is ADMIN only, needs confirm=true and passes the central Meta-write gate.
+const audienceLib = () => import('../services/amb/audiences.js');
+const audienceCall = (fn) => asyncRoute(async (req, res) => {
+  try { res.json(await fn(req, await audienceLib())); }
+  catch (err) { const status = err.status || err.statusCode || (err.graphCode ? 502 : null); if (!status) throw err; res.status(status).json({ error: 'AUDIENCE', message: err.message }); }
+});
+router.get('/launch/audiences', audienceCall(async (req, m) => {
+  const { sourceEligibility } = await import('../services/amb/audienceRules.js');
+  const list = await m.listAudiences(String(req.query.adAccountId || ''), { force: req.query.force === '1' });
+  return { audiences: list.map((a) => ({ ...a, eligibility: sourceEligibility(a) })) };
+}));
+router.get('/launch/audiences/product', audienceCall(async (req, m) => m.productIdentity(Number(req.query.productId))));
+router.post('/launch/audiences/plan', audienceCall(async (req, m) => { await m.assertAccount(req.body?.adAccountId); return m.planAudience(req.body || {}); }));
+router.post('/launch/audiences/advisor', audienceCall(async (req) => (await import('../services/amb/audienceAdvisor.js')).adviseAudience(req.body || {})));
+router.post('/launch/audiences/create', requireRole('ADMIN'), audienceCall(async (req, m) => { await m.assertAccount(req.body?.adAccountId); return m.createWebsiteAudience(req.body || {}, req.user); }));
+router.post('/launch/audiences/lookalike', requireRole('ADMIN'), audienceCall(async (req, m) => { await m.assertAccount(req.body?.adAccountId); return m.createLookalike(req.body || {}, req.user); }));
 // manual interest search for the targeting editor — Meta's real adinterest search (read only)
 router.get('/launch/interest-search', asyncRoute(async (req, res) => {
   const { searchInterests } = await import('../services/amb/smartTargeting.js');
