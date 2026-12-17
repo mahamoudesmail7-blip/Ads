@@ -30,10 +30,13 @@ export async function assertAccount(adAccountId, deps = realDeps) {
   return adAccountId;
 }
 
+// while Meta is still filling an audience (operation 441) it answers with a placeholder size (20 / 1000): that is not a size
+const filling = (a) => a.operation_status?.code === 441 && !(Number(a.approximate_count_upper_bound) > 1000);
 export const mapAudience = (a) => ({
+  populating: filling(a),
   id: String(a.id), name: a.name || a.id, subtype: a.subtype || null,
-  sizeLow: Number(a.approximate_count_lower_bound) > 0 ? Number(a.approximate_count_lower_bound) : null,
-  sizeHigh: Number(a.approximate_count_upper_bound) > 0 ? Number(a.approximate_count_upper_bound) : null,
+  sizeLow: !filling(a) && Number(a.approximate_count_lower_bound) > 0 ? Number(a.approximate_count_lower_bound) : null,
+  sizeHigh: !filling(a) && Number(a.approximate_count_upper_bound) > 0 ? Number(a.approximate_count_upper_bound) : null,
   ready: a.delivery_status?.code === 200, statusText: a.delivery_status?.description || null,
   opCode: a.operation_status?.code || null, opText: a.operation_status?.description || null,
   retentionDays: a.retention_days || null, signature: a.rule ? ruleSignature(a.rule) : null,

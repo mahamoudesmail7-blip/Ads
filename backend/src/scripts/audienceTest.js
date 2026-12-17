@@ -75,6 +75,12 @@ ok('existing lookalike reused', r.reused && posts.length === 0);
 await assertAudiencesExist(nextAccount(), ['777000000001'], deps()); ok('known audience passes', true);
 await throws('unknown audience blocks the launch', () => assertAudiencesExist(nextAccount(), ['777000000099'], deps()), 'مش موجود');
 
+// ---- Meta still filling an audience: its placeholder is not a size
+meta = [{ id: '777000000004', name: 'new', subtype: 'WEBSITE', approximate_count_lower_bound: 20, approximate_count_upper_bound: 20, delivery_status: { code: 200 }, operation_status: { code: 441, description: 'filling' } }];
+const [fill] = await listAudiences(nextAccount(), { deps: deps() });
+ok('filling audience has no size', fill.populating && fill.sizeLow === null && fill.sizeHigh === null);
+ok('filling is not reported as a Meta block', !sourceEligibility(fill).ok && sourceEligibility(fill).reason.includes('حجم') && sourceEligibility({ sizeLow: 5000, opCode: 441 }).ok);
+
 // ---- selection + launch payload
 const inc = [{ id: '777000000001', name: 'a' }], exc = [{ id: '777000000002', name: 'b' }];
 await throws('same audience both sides', () => cleanAudienceSelection('CUSTOM_AUDIENCE', { include: inc, exclude: inc }), 'مع بعض');

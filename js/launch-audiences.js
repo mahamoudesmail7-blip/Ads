@@ -26,6 +26,7 @@ export function selectionOf(t) {
 function sync() {
   const key = `${S.adAccountId || ''}|${S.productId || ''}`;
   if (U.key !== key) U = fresh(key);
+  if (U.pixel !== S.pixelId) { U.pixel = S.pixelId; U.advisor = null; U.advState = 'idle'; U.review = null; } // another pixel = another analysis
   const a = S.targeting.audiences;
   if (a && a.owner !== key) { a.include = []; a.exclude = []; a.owner = key; }
 }
@@ -84,15 +85,16 @@ async function loadIdentity() {
 async function runAdvisor() {
   const mine = U; mine.advState = 'loading'; paint();
   const a = S.targeting.audiences || { include: [], exclude: [] };
+  const pixel = S.pixelId;
   try {
     mine.advisor = await api.post(`${BASE}/advisor`, { adAccountId: S.adAccountId, productId: S.productId, pixelId: S.pixelId, url: mine.url || undefined, selection: { mode: S.targeting.mode, include: a.include, exclude: a.exclude }, budgetDaily: S.budgetMode === 'CBO' ? Number(S.cboDailyBudget) || null : null });
     mine.advState = 'ready';
   } catch (e) { mine.advState = 'error'; mine.advError = e.message; }
-  if (mine === U) paint();
+  if (mine === U && pixel === U.pixel) paint(); else if (mine === U) { U.advisor = null; U.advState = 'idle'; if (document.getElementById('laBox')) runAdvisor(); }
 }
 
 // ---------------------------------------------------------------- painting
-const size = (a) => (a.sizeLow ? `~${Number(a.sizeLow).toLocaleString('en-US')}${a.sizeHigh ? `–${Number(a.sizeHigh).toLocaleString('en-US')}` : ''}` : 'الحجم غير متاح');
+const size = (a) => (a.populating ? 'Meta لسه بتملاه' : a.sizeLow ? `~${Number(a.sizeLow).toLocaleString('en-US')}${a.sizeHigh ? `–${Number(a.sizeHigh).toLocaleString('en-US')}` : ''}` : 'الحجم غير متاح');
 const opt = (v, label, cur) => `<option value="${E(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${E(label)}</option>`;
 const btn = (act, label, cls = 'secondary', extra = '') => `<button type="button" class="amb-btn ${cls} la-btn" data-la="${act}" ${extra}>${label}</button>`;
 

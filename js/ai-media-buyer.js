@@ -6592,7 +6592,7 @@ async function renderLaunchPlatforms(body) {
     renderLaunchStep();
   }; });
   body.querySelectorAll('input[name="ambLaunchIg"]').forEach((r) => { r.onchange = () => { launchState.instagramId = r.value; launchState.instagramUsername = r.dataset.name; launchState.instagramKind = 'LINKED'; }; });
-  body.querySelectorAll('input[name="ambLaunchPixel"]').forEach((r) => { r.onchange = () => { launchState.pixelId = r.value; launchState.pixelName = r.dataset.name; saveLaunchSnapshot(); }; });
+  body.querySelectorAll('input[name="ambLaunchPixel"]').forEach((r) => { r.onchange = () => { launchState.pixelId = r.value; launchState.pixelName = r.dataset.name; saveLaunchSnapshot(); if (launchState.targeting.mode !== 'SMART') mountAudiences(launchState, { rerender: renderLaunchStep, save: saveLaunchSnapshot }); }; });
   $('ambLaunchConvEvent').onchange = (e) => { launchState.conversionEvent = e.target.value; saveLaunchSnapshot(); };
 
   body.querySelectorAll('input[name="ambLaunchTargetingMode"]').forEach((r) => { r.onchange = () => { launchState.targeting.mode = r.value; if (r.value === 'SMART') smartEnsure(); renderLaunchStep(); }; });

@@ -58,7 +58,7 @@ export function ruleSignature(rule) {
 export function sourceEligibility(a) {
   if (!a) return { ok: false, reason: 'الجمهور مش موجود على الحساب.' };
   if (a.subtype === 'LOOKALIKE') return { ok: false, reason: 'مينفعش تعمل Lookalike من Lookalike.' };
-  if (a.opCode && a.opCode !== 200) return { ok: false, reason: a.opText || 'Meta موقفة استخدام الجمهور ده.' };
+  if (a.opCode && a.opCode !== 200 && a.opCode !== 441) return { ok: false, reason: a.opText || 'Meta موقفة استخدام الجمهور ده.' };
   if (!(a.sizeLow >= LOOKALIKE_MIN_SOURCE)) return { ok: false, reason: a.sizeLow > 0 ? `حجمه تقريبًا ${a.sizeLow} — محتاج ${LOOKALIKE_MIN_SOURCE} على الأقل من نفس البلد.` : 'Meta لسه مش مديّة حجم كفاية للجمهور ده (بيتجهّز أو صغير).' };
   return { ok: true, reason: null };
 }

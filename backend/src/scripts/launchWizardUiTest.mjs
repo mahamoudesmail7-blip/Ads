@@ -193,6 +193,7 @@ try {
   await waitFor(`!!document.querySelector('input[name="ambLaunchPage"]')`);
   await click('input[name="ambLaunchPage"][value="2222"]'); await waitFor(`JSON.parse(localStorage.getItem('amb_launch_wizard_v1')).instagramId === '17841400000000002'`);
   await click('input[name="ambLaunchPixel"][value="px1"]'); await waitFor(`JSON.parse(localStorage.getItem('amb_launch_wizard_v1')).pixelId === 'px1'`);
+  ok('the audience assistant follows the picked pixel right away (no «اختار الـ Pixel» left)', await js(`(() => { const t = document.getElementById('laBox')?.innerText || ''; return /مساعد الجمهور الذكي/.test(t) && !/اختار الـ Pixel/.test(t); })()`));
   await shot('step5-desktop-wizard.png');
   ok('page + linked Instagram + pixel chosen → Next goes to step 6', await goNext(6));
 
