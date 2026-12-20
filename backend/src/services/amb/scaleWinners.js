@@ -59,10 +59,22 @@ function flattenAds(campNode) {
 /** «للمتابعة فقط» accounts are synced LIGHT (campaign-level only — no ads). A scale needs the winning ads, so for those accounts the ads of the few WINNING campaigns are read live from Meta (liveCampaignTree.js). */
 export function isReportOnlyAccount(settings, adAccountId) { return ((settings && settings.ambReportOnlyAccountIds) || []).map(String).includes(String(adAccountId)); }
 
-export async function listScaleWinners({ windowName = 'today', includeResolved = false, adAccountId: viewAccountId = null } = {}) {
+/**
+ * Pure: is a campaign's LATEST decision final (the campaign is never offered again)?
+ * REJECTED = the owner's «no»; APPROVED = a scale still being made; EXECUTED is final too — unless the owner allowed a re-scale of a winner after `rescaleAfterDays` days (0 = never).
+ */
+export function isResolvedDecision(prior, rescaleAfterDays = 0, now = Date.now()) {
+  if (!prior) return false;
+  if (prior.status === 'EXECUTED' && rescaleAfterDays > 0) { const t = new Date(prior.created_at).getTime(); return !(Number.isFinite(t) && now - t >= rescaleAfterDays * 86400000); }
+  return ['REJECTED', 'EXECUTED', 'APPROVED'].includes(prior.status);
+}
+
+// `winnerCpaEgp` / `rescaleAfterDays` default to the page's own rule (80 EGP, a scaled campaign never offered again); the auto scale passes the owner's saved numbers.
+export async function listScaleWinners({ windowName = 'today', includeResolved = false, adAccountId: viewAccountId = null, winnerCpaEgp = WINNER_CPA_EGP, rescaleAfterDays = 0 } = {}) {
   const conn = await getConnection();
+  const cpaLimit = Number(winnerCpaEgp) > 0 ? Number(winnerCpaEgp) : WINNER_CPA_EGP;
   if (!conn || conn.status !== 'CONNECTED' || !conn.selected_ad_account_id) {
-    return { connected: false, cards: [], count: 0, winnerCpaEgp: WINNER_CPA_EGP };
+    return { connected: false, cards: [], count: 0, winnerCpaEgp: cpaLimit };
   }
   const adAccountId = viewAccountId || conn.selected_ad_account_id; // viewAccountId = a read-only VIEW account (validated by the route)
   await reconcileScaleDecisions(adAccountId).catch(() => {}); // a clone that finished after the wait gave up must not leave its card on the screen to be scaled twice
@@ -81,11 +93,16 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
     orderBy: { id: 'desc' },
   });
   const latestByCamp = new Map();
-  for (const d of priorDecisions) if (!latestByCamp.has(d.source_campaign_id)) latestByCamp.set(d.source_campaign_id, d);
+  const failedTries = new Map(); const settled = new Set(); // how many times in a row the latest scales of a campaign FAILED (the auto scale retries a few times, never forever)
+  for (const d of priorDecisions) {
+    if (!latestByCamp.has(d.source_campaign_id)) latestByCamp.set(d.source_campaign_id, d);
+    if (settled.has(d.source_campaign_id)) continue;
+    if (d.status === 'FAILED') failedTries.set(d.source_campaign_id, (failedTries.get(d.source_campaign_id) || 0) + 1); else settled.add(d.source_campaign_id);
+  }
 
   // Light (report-only) accounts carry no ads: read the ads of the winning, still-open campaigns live (bounded, cached, a failure only marks that card).
   if (isReportOnlyAccount(settings, adAccountId)) {
-    const open = campEntries.map((e) => e.camp).filter((c) => { const mm = c.metrics || {}; const o = n(mm.purchases) || 0; const cp = n(mm.cpa); const pr = latestByCamp.get(c.id); return o >= 1 && cp != null && cp <= WINNER_CPA_EGP && !(pr && ['REJECTED', 'EXECUTED', 'APPROVED'].includes(pr.status)); }).slice(0, 15);
+    const open = campEntries.map((e) => e.camp).filter((c) => { const mm = c.metrics || {}; const o = n(mm.purchases) || 0; const cp = n(mm.cpa); const pr = latestByCamp.get(c.id); return o >= 1 && cp != null && cp <= cpaLimit && !isResolvedDecision(pr, rescaleAfterDays); }).slice(0, 60);
     if (open.length) { const token = await getDecryptedToken().catch(() => null); if (token) await hydrateCampaigns({ token, camps: open, window, adAccountId }); }
   }
 
@@ -100,10 +117,11 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
     const m = camp.metrics || {};
     const orders = n(m.purchases) || 0;
     const cpa = n(m.cpa);
-    if (orders < 1 || cpa == null || cpa > WINNER_CPA_EGP) continue; // <-- the ONLY rule for this section
+    if (orders < 1 || cpa == null || cpa > cpaLimit) continue; // <-- the ONLY rule for this section (80 EGP unless the auto scale was given the owner's own number)
 
     const prior = latestByCamp.get(camp.id);
-    if (prior && ['REJECTED', 'EXECUTED', 'APPROVED'].includes(prior.status)) {
+    const reScale = !!prior && prior.status === 'EXECUTED' && !isResolvedDecision(prior, rescaleAfterDays); // a winner scaled long enough ago, offered again because the owner allowed it
+    if (isResolvedDecision(prior, rescaleAfterDays)) {
       resolvedCount++;
       if (!includeResolved) continue;
     }
@@ -122,7 +140,7 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
         orders: o,
         cpa: round1(c),
         spend: round1(n(am.spend) || 0),
-        qualifies: o >= 1 && c != null && c <= WINNER_CPA_EGP && !!a.creativeId, // an ad without a creative cannot be cloned — never offered as a winner
+        qualifies: o >= 1 && c != null && c <= cpaLimit && !!a.creativeId, // an ad without a creative cannot be cloned — never offered as a winner
       };
     });
 
@@ -155,7 +173,9 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
       lastBatchId: prior?.status === 'FAILED' ? prior.clone_batch_id || null : null, // lets the card offer «كمّل الناقص» (resume) instead of a duplicating re-scale
       lastHint: prior?.status === 'FAILED' ? classifyScaleError(prior.error) : null,
       adsUnavailable: camp.__adsError || null, // light account whose live ads could not be read (e.g. a Meta throttle) — the card says so instead of showing a fake «0»
-      decisionStatus: prior?.status || 'PENDING',
+      decisionStatus: reScale ? 'PENDING' : (prior?.status || 'PENDING'),
+      reScale, // true = already scaled before (long enough ago) and offered again
+      failedTries: prior?.status === 'FAILED' ? failedTries.get(camp.id) || 1 : 0,
       lastError: prior?.status === 'FAILED' ? String(prior.error || '').slice(0, 300) || 'فشل قبل كده.' : null, // a failed scale stays on screen (with its reason) so it is not silently forgotten
       decisionId: prior && !['REJECTED', 'EXECUTED', 'APPROVED'].includes(prior.status) ? prior.id : null,
       winningAdCount: eligible.length,
@@ -178,7 +198,7 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
   return {
     connected: true,
     window: { from: window.from, to: window.to, label: window.label },
-    winnerCpaEgp: WINNER_CPA_EGP,
+    winnerCpaEgp: cpaLimit,
     count: cards.filter((c) => c.decisionStatus === 'PENDING').length,
     resolvedCount,
     cards,

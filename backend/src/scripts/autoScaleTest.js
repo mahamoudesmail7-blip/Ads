@@ -35,7 +35,7 @@ console.log('\n2. Config validation');
 const throws = (fn) => { try { fn(); return false; } catch (e) { return e.status === 400; } };
 ok('bad time / budget / gap / count / accounts / window are refused with a clean 400',
   throws(() => AS.validateConfigPatch({ runAtCairo: '25:00' })) && throws(() => AS.validateConfigPatch({ startAtCairo: 'x' })) && throws(() => AS.validateConfigPatch({ budgetEgp: 0 })) && throws(() => AS.validateConfigPatch({ budgetEgp: 9999999 }))
-  && throws(() => AS.validateConfigPatch({ gapSeconds: 1 })) && throws(() => AS.validateConfigPatch({ maxPerAccount: 99 })) && throws(() => AS.validateConfigPatch({ accountIds: ['hello'] })) && throws(() => AS.validateConfigPatch({ window: 'last_year' })));
+  && throws(() => AS.validateConfigPatch({ gapSeconds: 1 })) && throws(() => AS.validateConfigPatch({ maxPerAccount: 101 })) && throws(() => AS.validateConfigPatch({ accountIds: ['hello'] })) && throws(() => AS.validateConfigPatch({ window: 'last_year' })));
 ok('the end of the window and the per-account budgets are validated', throws(() => AS.validateConfigPatch({ runUntilCairo: 'late' })) && throws(() => AS.validateConfigPatch({ accountBudgets: { hello: 100 } })) && throws(() => AS.validateConfigPatch({ accountBudgets: { act_1: 5 } })) && AS.validateConfigPatch({ accountBudgets: { act_1: '250', act_2: '' } }).accountBudgets.act_1 === 250 && !('act_2' in AS.validateConfigPatch({ accountBudgets: { act_1: 250, act_2: '' } }).accountBudgets));
 const good = AS.validateConfigPatch({ runAtCairo: '9:05', startAtCairo: '00:00', budgetEgp: '300', gapSeconds: 60, maxPerAccount: 10, accountIds: ['act_1'], window: 'today', evil: 'x' });
 ok('good values are cleaned (HH:MM padded, numbers, unknown keys dropped)', good.runAtCairo === '09:05' && good.budgetEgp === 300 && good.maxPerAccount === 10 && good.accountIds[0] === 'act_1' && !('evil' in good));
@@ -248,6 +248,77 @@ console.log('\n6b. Stopped products («خلصت»)');
   const b0 = SB.startBulk({ items: ['k1', 'k2', 'k3'].map((id) => ({ sourceCampaignId: id, label: id, budgetMode: 'CBO', selectedAdIds: ['x'], campaignBudgetEgp: 300 })), startMode: 'RUN_NOW', gapSeconds: 60, userId: 1, adAccountId: 'act_999' }, { exec: async (a) => { done.push(a.sourceCampaignId); return {}; }, skip: async (it) => (it.sourceCampaignId === 'k2' ? 'المنتج متوقف عن الاسكيل' : null), sleep: async () => {} });
   let fin = null; for (let k = 0; k < 100; k++) { fin = SB.getBatch(b0.id); if (fin.status !== 'RUNNING') break; await new Promise((r) => setTimeout(r, 20)); }
   ok('the bulk runner skips that campaign without running it and without failing the batch', done.join() === 'k1,k3' && fin.status === 'DONE' && fin.counts.done === 2 && fin.counts.skipped === 1 && fin.counts.failed === 0 && fin.items[1].status === 'CANCELED', JSON.stringify([done, fin.counts]));
+  await reset();
+}
+
+console.log('\n6b. The owner\'s volume controls (daily caps, the CPA limit, retry, re-scale, extra run times)');
+{
+  const throwsV = (p) => { try { AS.validateConfigPatch(p); return false; } catch (e) { return e.status === 400; } };
+  ok('the new numbers are validated (cap up to 100, CPA 10–1000, total 0–1000, days 0–60, extra times HH:MM inside 8)',
+    throwsV({ winnerCpaEgp: 5 }) && throwsV({ winnerCpaEgp: 5000 }) && throwsV({ maxTotalPerDay: -1 }) && throwsV({ maxTotalPerDay: 5000 }) && throwsV({ rescaleAfterDays: 99 }) && throwsV({ accountMax: { act_1: 0 } }) && throwsV({ accountCpa: { act_1: 3 } }) && throwsV({ accountMax: { bad: 5 } }) && throwsV({ extraRunTimes: ['17:00', 'late'] })
+    && AS.validateConfigPatch({ maxPerAccount: 100 }).maxPerAccount === 100);
+  const v = AS.validateConfigPatch({ winnerCpaEgp: '120', maxTotalPerDay: '150', retryFailed: true, rescaleAfterDays: '3', accountMax: { act_1: '40', act_2: '' }, accountCpa: { act_1: '100' }, extraRunTimes: '21:00 , 17:00 17:00' });
+  ok('good values are cleaned (empty per-account value = the general one, extra times sorted and de-duplicated)', v.winnerCpaEgp === 120 && v.maxTotalPerDay === 150 && v.retryFailed === true && v.rescaleAfterDays === 3 && v.accountMax.act_1 === 40 && !('act_2' in v.accountMax) && v.accountCpa.act_1 === 100 && v.extraRunTimes.join() === '17:00,21:00');
+  ok('the defaults keep the old behaviour (CPA 80, 15 a day, no total cap, no retry, no re-scale, one run a day)', AS.DEFAULTS.winnerCpaEgp === 80 && AS.DEFAULTS.maxPerAccount === 15 && AS.DEFAULTS.maxTotalPerDay === 0 && AS.DEFAULTS.retryFailed === false && AS.DEFAULTS.rescaleAfterDays === 0 && AS.DEFAULTS.extraRunTimes.length === 0);
+  const c2 = { ...AS.DEFAULTS, winnerCpaEgp: 120, accountCpa: { act_9: 150 }, accountMax: { act_9: 60 }, maxPerAccount: 30 };
+  ok('a per-account number wins over the general one', AS.cpaFor(c2, 'act_9') === 150 && AS.cpaFor(c2, 'act_1') === 120 && AS.capFor(c2, 'act_9') === 60 && AS.capFor(c2, 'act_1') === 30);
+
+  const WS = await imp('../services/amb/scaleWinners.js');
+  const DAY = 86400000; const t = Date.now();
+  ok('a re-scale is allowed only for EXECUTED and only after N days; REJECTED and APPROVED stay final; 0 = never',
+    WS.isResolvedDecision({ status: 'EXECUTED', created_at: new Date(t - 5 * DAY) }, 0, t) === true && WS.isResolvedDecision({ status: 'EXECUTED', created_at: new Date(t - 5 * DAY) }, 3, t) === false && WS.isResolvedDecision({ status: 'EXECUTED', created_at: new Date(t - 1 * DAY) }, 3, t) === true
+    && WS.isResolvedDecision({ status: 'REJECTED', created_at: new Date(t - 30 * DAY) }, 3, t) === true && WS.isResolvedDecision({ status: 'APPROVED', created_at: new Date(t - 30 * DAY) }, 3, t) === true && WS.isResolvedDecision({ status: 'FAILED' }, 3, t) === false && WS.isResolvedDecision(null, 3, t) === false);
+
+  const failedCard = (id, retry, tries = 1) => ({ ...card(id, 3, 50), decisionStatus: 'FAILED', lastHint: { retry }, failedTries: tries });
+  const cs = [card('p', 1, 90), failedCard('w', 'WAIT'), failedCard('r', 'RESCALE'), failedCard('x', 'RESUME'), failedCard('t', 'WAIT', 3)];
+  const off = AS.buildItems(cs, { ...AS.DEFAULTS, maxPerAccount: 50 }, 'act_1'); const on = AS.buildItems(cs, { ...AS.DEFAULTS, maxPerAccount: 50, retryFailed: true }, 'act_1');
+  ok('a failed scale is retried only when switched on, only when nothing half-made is left on Meta (WAIT / RESCALE) and fewer than 3 times in a row', off.items.map((i) => i.sourceCampaignId).join() === 'p' && on.items.map((i) => i.sourceCampaignId).sort().join() === 'p,r,w');
+  ok('a campaign already tried in this run is skipped (no retry loop); the limit is the one passed in', AS.buildItems(cs, { ...AS.DEFAULTS, retryFailed: true }, 'act_1', { skipIds: new Set(['w']) }).items.map((i) => i.sourceCampaignId).sort().join() === 'p,r' && AS.buildItems(cs, { ...AS.DEFAULTS, retryFailed: true }, 'act_1', { limit: 1 }).items.length === 1);
+
+  // the owner's numbers reach the winner list of each account
+  { await reset(); await AS.saveConfig({ winnerCpaEgp: 120, accountCpa: { act_22: 150 }, rescaleAfterDays: 3 }); await AS.setEnabled(true, { userId: 1 });
+    const asked = {}; const dd = mkDeps({ deps: { listWinners: async (a) => { asked[a.adAccountId || 'PRIMARY'] = a; return { cards: [] }; } } });
+    await AS.runAutoScale({ now: NOON, deps: dd });
+    ok('each account is asked for its winners with ITS CPA limit (the account\'s own, else the general) and the re-scale days', asked.PRIMARY?.winnerCpaEgp === 120 && asked.act_22?.winnerCpaEgp === 150 && asked.act_33?.winnerCpaEgp === 120 && asked.PRIMARY?.rescaleAfterDays === 3, JSON.stringify(asked)); }
+
+  // a big day: 40 winners on one account = 3 bulks (15 + 15 + 10) of the same account, all of them scaled once
+  { await reset(); await AS.saveConfig({ maxPerAccount: 40 }); await AS.setEnabled(true, { userId: 1 });
+    const many = Array.from({ length: 40 }, (_, i) => card('m' + i, 50 - i, 60)); const sizes = [];
+    const dd = mkDeps({ deps: { chunkGapMs: 0, accounts: async () => ({ accounts: [{ id: 'act_11', name: 'Ahmed Samy', isPrimary: true }], reportOnlySkipped: [] }), listWinners: async () => ({ cards: many }),
+      startBulk: (args) => { sizes.push(args.items.length); return { id: 'b' + sizes.length }; }, getBatch: (id) => ({ id, status: 'DONE', counts: { done: sizes[Number(id.slice(1)) - 1], failed: 0, skipped: 0 }, stopReason: null, items: [] }) } });
+    const r = await AS.runAutoScale({ now: NOON, deps: dd });
+    const ids = new Set(); const rec = r.run.accounts[0];
+    ok('40 winners → three bulks of the same account (15 + 15 + 10), every campaign scaled once, the run DONE', sizes.join() === '15,15,10' && rec.scaled === 40 && rec.status === 'DONE' && r.run.status === 'DONE', JSON.stringify([sizes, rec])); void ids; }
+
+  // the total ceiling across accounts + the daily cap is per DAY (a second run the same day starts where the first stopped)
+  { await reset(); await AS.saveConfig({ maxPerAccount: 15, maxTotalPerDay: 20 }); await AS.setEnabled(true, { userId: 1 });
+    const mk = (p) => Array.from({ length: 15 }, (_, i) => card(p + i, 30 - i, 60)); const per = {}; const bulks = [];
+    const dd = () => mkDeps({ deps: { chunkGapMs: 0, accounts: async () => ({ accounts: [{ id: 'act_11', name: 'Ahmed Samy', isPrimary: true }, { id: 'act_22', name: 'Hady', isPrimary: false }], reportOnlySkipped: [] }), listWinners: async ({ adAccountId }) => ({ cards: mk(adAccountId || 'A') }),
+      startBulk: (args) => { bulks.push([args.adAccountId || 'PRIMARY', args.items.length]); return { id: 'c' + bulks.length, n: args.items.length }; }, getBatch: (id) => ({ id, status: 'DONE', counts: { done: bulks[Number(id.slice(1)) - 1][1], failed: 0, skipped: 0 }, stopReason: null, items: [] }) } });
+    const r1 = await AS.runAutoScale({ now: NOON, deps: dd() }); void per;
+    ok('a total of 20 for the day: the first account takes 15, the second only the 5 left', bulks.map((x) => x.join(':')).join() === 'PRIMARY:15,act_22:5' && r1.run.accounts.reduce((t, a) => t + (a.scaled || 0), 0) === 20, JSON.stringify(bulks));
+    const before = bulks.length; const r2 = await AS.runAutoScale({ now: NOON + 3600e3, trigger: 'MANUAL', deps: dd() });
+    ok('a second run the same day finds the daily caps already used: nothing more is scaled', bulks.length === before && r2.run.accounts.every((a) => !a.scaled), JSON.stringify(r2.run.accounts.map((a) => [a.name, a.status, a.scaled]))); }
+
+  // several runs a day
+  { await reset(); await AS.saveConfig({ extraRunTimes: ['17:00', '21:00'] }); await AS.setEnabled(true, { userId: 1 });
+    ok('the run times are the main one plus the extra ones', AS.runSlots({ runAtCairo: '12:00', runUntilCairo: '23:00', extraRunTimes: ['21:00', '17:00', '12:00', '23:30'] }).join() === '12:00,17:00,21:00');
+    let refused = null; try { await AS.saveConfig({ extraRunTimes: ['23:30'] }); } catch (e) { refused = e; }
+    ok('an extra time outside the window is refused', refused?.status === 400);
+    const d1 = mkDeps(); const noonTick = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '12:01'), deps: { ...d1, awaitRun: true } });
+    const t13 = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '13:00'), deps: { ...d1, awaitRun: true } });
+    const t17 = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '17:02'), deps: { ...d1, awaitRun: true } });
+    const t1710 = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '17:10'), deps: { ...d1, awaitRun: true } });
+    ok('noon runs; 13:00 waits for the next time; 17:00 runs again; 17:10 has nothing left until 21:00', !!noonTick.ran && t13.skipped === 'NOT_YET' && !!t17.ran && t1710.skipped === 'NOT_YET', JSON.stringify([noonTick.skipped, t13, t17.skipped, t1710]));
+    const st = await AS.getAutoScaleStatus({ now: cairoMs('2026-11-25', '17:10'), deps: { writeGate: async () => ({ ok: true }) } });
+    ok('the next run shown is 21:00 tonight', st.nextRunAt === cairoMs('2026-11-25', '21:00'));
+    const t21 = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '21:05'), deps: { ...d1, awaitRun: true } }); const tAfter = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '21:30'), deps: { ...d1, awaitRun: true } });
+    ok('21:00 runs; after the last one it is done for the day', !!t21.ran && tAfter.skipped === 'ALREADY_RAN_TODAY');
+    // a late catch-up (server was down until 18:00) counts every slot up to then: it does not run twice
+    await reset(); await AS.saveConfig({ extraRunTimes: ['17:00'] }); await AS.setEnabled(true, { userId: 1 });
+    const late = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '18:00'), deps: { ...mkDeps(), awaitRun: true } }); const again = await AS.autoScaleTick({ now: cairoMs('2026-11-25', '18:05'), deps: { ...mkDeps(), awaitRun: true } });
+    ok('a late first run at 18:00 covers the 12:00 and 17:00 slots (no second run right after it)', !!late.ran && again.skipped === 'ALREADY_RAN_TODAY');
+  }
   await reset();
 }
 
