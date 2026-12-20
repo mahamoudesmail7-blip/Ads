@@ -21,6 +21,20 @@ export function effectivePrice(p, amb) {
   return v ? Math.round(v * 100) / 100 : null;
 }
 
+/**
+ * Pure: the price a CUSTOMER pays — used in public text only when we are SURE of it:
+ *  - the owner's manual selling price (AmbProduct.actual_selling_price) that agrees with the catalog price, or stands alone (the catalog has none);
+ *  - never the catalog price alone (can be a stale/cost-like import), never a price at or under a recorded cost, never when the two sources disagree.
+ * null → the text simply doesn't mention a price.
+ */
+export function confirmedPrice(p, amb) {
+  const cat = p.selling_price > 0 ? p.selling_price : null; const man = amb?.actual_selling_price > 0 ? amb.actual_selling_price : null;
+  let v = null;
+  if (man && cat) v = Math.abs(man - cat) <= 0.5 ? man : null; else if (man) v = man;
+  if (v && p.product_cost > 0 && v <= p.product_cost) v = null;
+  return v ? Math.round(v * 100) / 100 : null;
+}
+
 export async function loadProducts({ cfg = {}, ids = null } = {}) {
   const where = { active: true, is_demo: false, ...(ids ? { id: { in: ids } } : {}) };
   const rows = await prisma.product.findMany({ where, orderBy: { id: 'asc' }, take: 2000 });
@@ -29,7 +43,7 @@ export async function loadProducts({ cfg = {}, ids = null } = {}) {
   return rows.map((p) => {
     const amb = ambBy.get(p.id); const meta = cfg.products?.[String(p.id)] || {};
     const st = stockState(p);
-    return { id: p.id, name: p.product_name, category: p.category || null, price: effectivePrice(p, amb), stock: p.current_stock ?? null, stockState: st, offer: meta.offer || '', note: meta.note || '', link: meta.link || '', excluded: !!meta.excluded, eligible: st !== 'OUT' && !meta.excluded, ambId: amb?.id || null, image: HTTPS.test(amb?.image_url || '') ? amb.image_url : null };
+    return { id: p.id, name: p.product_name, category: p.category || null, price: confirmedPrice(p, amb), priceSource: confirmedPrice(p, amb) ? 'CONFIRMED' : (effectivePrice(p, amb) ? 'UNCONFIRMED' : 'NONE'), storeId: p.store_id || null, eoUuid: p.easy_orders_uuid || null, stock: p.current_stock ?? null, stockState: st, offer: meta.offer || '', note: meta.note || '', link: meta.link || '', excluded: !!meta.excluded, eligible: st !== 'OUT' && !meta.excluded, ambId: amb?.id || null, image: HTTPS.test(amb?.image_url || '') ? amb.image_url : null };
   });
 }
 
@@ -58,4 +72,20 @@ export async function mediaFor(product, { projects = null } = {}) {
     for (const v of p.videos || []) if (v.url) add(videos, { url: v.url, source: 'page', title: v.title || '' });
   }
   return { images: images.slice(0, 12), videos: videos.slice(0, 8) };
+}
+
+// ---- the product's BUY link: the owner's own link wins; otherwise the store page (store domain + Easy Orders slug) — only when both are really known.
+const LINK_TTL_MS = 6 * 3600_000; const linkCache = new Map();
+export const _resetLinkCache = () => linkCache.clear();
+export async function buyLinkFor(product, { deps = {}, now = Date.now() } = {}) {
+  if (product?.link && HTTPS.test(product.link)) return product.link;
+  if (!product?.storeId || !product?.eoUuid) return null;
+  const hit = linkCache.get(product.id); if (hit && now - hit.at < LINK_TTL_MS) return hit.url;
+  let url = null;
+  try {
+    const ctx = await (deps.getContext || (async (id) => (await import('../amb/productStrategy/engine.js')).getContext(id)))(product.id);
+    const u = String(ctx?.storeUrl || ''); url = HTTPS.test(u) && !/\s/.test(u) ? u : null;
+  } catch { url = null; }
+  linkCache.set(product.id, { url, at: now });
+  return url;
 }

@@ -54,7 +54,7 @@ export async function planRange({ from, days = 1, pageId = null, now = new Date(
   for (let date = start; date <= end; date = addDays(date, 1)) {
     const todays = history.filter((h) => h.date === date); const day = []; // items to add for this day
     for (const pg of pages) {
-      const pc = pageCfg(cfg, pg.id); const pool = pc.productIds.length ? products.filter((p) => pc.productIds.includes(p.id)) : products;
+      const pc = pageCfg(cfg, pg.id); const seenNames = new Set(); const pool = (pc.productIds.length ? products.filter((p) => pc.productIds.includes(p.id)) : products).filter((p) => { const k = String(p.name || '').trim().toLowerCase().replace(/\s+/g, ' '); if (seenNames.has(k)) return false; seenNames.add(k); return true; }); // one listing per product name: two catalog rows with the same name are not two products
       if (!pool.length) { notes.push(`صفحة «${pg.name}»: مفيش منتجات متاحة من اللي اخترتها.`); continue; }
       for (const kind of KINDS) {
         const times = slotTimes({ pageId: pg.id, kind, page: pc, window: cfg.window });
@@ -74,7 +74,7 @@ export async function planRange({ from, days = 1, pageId = null, now = new Date(
           const out = await writeCopy({ product: chosen, kind, pageName: pg.name, seed: `${pg.id}|${date}|${hhmm}`, recent, aiAllowed: aiBudget > 0, deps });
           if (out.source === 'AI') aiBudget -= 1;
           recent.push(out.text);
-          day.push({ ...base, status: 'PLANNED', productId: chosen.id, productName: chosen.name, text: out.text, source: out.source, note: out.note || null, media, link: chosen.link || null, facts: { price: chosen.price, offer: chosen.offer || '', stockState: chosen.stockState }, fingerprint: fingerprint(out.text) });
+          day.push({ ...base, status: 'PLANNED', productId: chosen.id, productName: chosen.name, text: out.text, source: out.source, note: out.note || null, media, link: out.link || chosen.link || null, facts: { price: chosen.price, offer: chosen.offer || '', stockState: chosen.stockState }, fingerprint: fingerprint(out.text) });
         }
       }
     }

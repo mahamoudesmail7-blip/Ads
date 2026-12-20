@@ -95,7 +95,7 @@ try {
   const cfg1 = await CFG.getConfig(); const prods = (await CAT.loadProducts({ cfg: cfg1 })).filter((p) => p.name.startsWith('SOCTEST-')); const by = Object.fromEntries(prods.map((p) => [p.name.slice(8), p]));
   ok('stock states: OK / OUT / LOW / UNKNOWN', by.A.stockState === 'OK' && by.B.stockState === 'OUT' && by.C.stockState === 'LOW' && by.D.stockState === 'UNKNOWN');
   ok('an out-of-stock product is not eligible, the others are', !by.B.eligible && by.A.eligible && by.C.eligible && by.D.eligible);
-  ok('the owner\'s manual price wins over the catalog price; no price when the system has none', by.A.price === 199 && by.C.price === 99.5 && by.D.price === null);
+  ok('only a CONFIRMED price is used: manual≠catalog (A) → none, catalog only (C) → none, nothing (D) → none; the raw price stays visible as UNCONFIRMED', by.A.price === null && by.A.priceSource === 'UNCONFIRMED' && by.C.price === null && by.C.priceSource === 'UNCONFIRMED' && by.D.price === null && by.D.priceSource === 'NONE');
   const mA = await CAT.mediaFor(by.A); const mD = await CAT.mediaFor(by.D); const mC = await CAT.mediaFor(by.C);
   ok('media: product image, library thumbnail, page-project images + video links (https only)', mA.images.length === 1 && mC.images[0].source === 'library' && mD.images.length === 1 && mD.videos.length === 1 && mD.videos[0].url.endsWith('.mp4'));
   await CFG.saveConfig({ products: { [ids.B]: { excluded: false }, [ids.C]: { offer: 'شحن مجاني', note: 'الكمية محدودة' } } });
@@ -117,6 +117,22 @@ try {
   const same = 'مكواة بخار قوية بـ 250 جنيه بس، اطلبها دلوقتي 👌';
   const ai4 = await CT.writeCopy({ product: P, kind: 'post', recent: [same], deps: { generate: async () => ({ text: JSON.stringify({ text: same }) }) } });
   ok('a repeated text is not accepted again', ai4.text !== same);
+  { const seen = []; let tagged = false; for (let i = 0; i < 12; i += 1) { const r = await CT.writeCopy({ product: P, kind: 'post', seed: 'v' + i, recent: seen, aiAllowed: false }); if (/#\d/.test(r.text)) tagged = true; seen.push(r.text); }
+    ok('same product 12 times: no numeric tag is ever appended and most texts differ', !tagged && new Set(seen.map((t) => CT.fingerprint(t))).size >= 8, String(new Set(seen.map((t) => CT.fingerprint(t))).size)); }
+  ok('scarcity claims are refused unless the owner recorded them', !!CT.factCheck('اطلب قبل ما الكمية تخلص', { price: 250, offer: '' }) && !CT.factCheck('اطلب دلوقتي والدفع عند الاستلام', { price: 250, offer: '' }));
+  { const Cat = CAT;
+    ok('price: catalog price alone is NOT trusted; manual+catalog that agree are; a disagreement or a price under cost is not', Cat.confirmedPrice({ selling_price: 900, product_cost: 0 }, null) === null && Cat.confirmedPrice({ selling_price: 900, product_cost: 0 }, { actual_selling_price: 900 }) === 900 && Cat.confirmedPrice({ selling_price: 0 }, { actual_selling_price: 750 }) === 750 && Cat.confirmedPrice({ selling_price: 900 }, { actual_selling_price: 1200 }) === null && Cat.confirmedPrice({ selling_price: 100, product_cost: 120 }, { actual_selling_price: 100 }) === null);
+    ok('short names: cut at the separator and capped', CT.shortName('جهاز تنظيف السجاد والمفروشات 3 في 1 – شفط ورش وتنظيف') === 'جهاز تنظيف السجاد والمفروشات 3' || CT.shortName('جهاز تنظيف السجاد والمفروشات 3 في 1 – شفط ورش وتنظيف').split(' ').length <= 5, CT.shortName('جهاز تنظيف السجاد والمفروشات 3 في 1 – شفط ورش وتنظيف'));
+    ok('short names: «مع» / «-» parts are dropped', CT.shortName('فواحة جرامافون ذكية مع سماعة بلوتوث ومرطب هواء') === 'فواحة جرامافون ذكية' && CT.shortName('كونسول ألعاب محمول - 15000 لعبة بريميوم') === 'كونسول ألعاب محمول');
+    const unk = { id: 1, name: 'مكواة بخار', price: null, stockState: 'UNKNOWN', offer: '' }; let claims = false, price = false; for (let i = 0; i < 12; i += 1) for (const k of ['post', 'story', 'reel']) { const t = CT.templateCopy({ product: unk, kind: k, seed: 's' + i, variant: i }); if (/متاح|وصل|موجود|متوفر|الأصلي|أحسن سعر/.test(t)) claims = true; if (/\d+\s*(جنيه|ج\b)/.test(t)) price = true; }
+    ok('unknown stock + no confirmed price: no availability claim, no price, no «original/best price»', !claims && !price);
+    ok('known stock may say «متاح»', [0, 1, 2, 3].some((v) => /متاح/.test(CT.templateCopy({ product: { ...unk, stockState: 'OK' }, kind: 'story', seed: 'x', variant: v }))));
+    const lk = await CT.writeCopy({ product: { ...unk, price: 500 }, kind: 'post', aiAllowed: false, deps: { buyLink: async () => 'https://shop.example.com/products/x' } });
+    ok('a post carries the buy link; a story never does', lk.text.includes('https://shop.example.com/products/x') && lk.link && !(await CT.writeCopy({ product: unk, kind: 'story', aiAllowed: false, deps: { buyLink: async () => 'https://shop.example.com/products/x' } })).text.includes('https://'));
+    const nl = await CT.writeCopy({ product: unk, kind: 'post', aiAllowed: false, deps: { buyLink: async () => null } }); ok('no link available → text only', !nl.link && !/https:/.test(nl.text));
+    ok('buyLinkFor: owner link wins; no store/uuid → null', (await Cat.buyLinkFor({ id: 5, link: 'https://own.example.com/p' })) === 'https://own.example.com/p' && (await Cat.buyLinkFor({ id: 6 })) === null);
+    Cat._resetLinkCache(); const ctxCalls = []; const bl = await Cat.buyLinkFor({ id: 7, storeId: 's', eoUuid: 'u' }, { deps: { getContext: async (id) => { ctxCalls.push(id); return { storeUrl: 'https://shop.example.com/products/y' }; } } }); const bl2 = await Cat.buyLinkFor({ id: 7, storeId: 's', eoUuid: 'u' }, { deps: { getContext: async () => { throw new Error('should be cached'); } } });
+    ok('store link is built from the store page and cached (one lookup)', bl === 'https://shop.example.com/products/y' && bl2 === bl && ctxCalls.length === 1); }
   ok('duplicate detection: identical, near-identical (Arabic variants) and different texts', CT.isDuplicate('اطلب دلوقتي الأصلي', ['اطلب دلوقتى الاصلى']) && !CT.isDuplicate('منتج مختلف تمامًا عن اللي فات', ['اطلب دلوقتي الأصلي']));
 
   console.log('4. Connect (mock) + plan');
@@ -223,6 +239,7 @@ try {
   console.log('8. Fresh checks, duplicates, priorities, failures');
   calls.length = 0; const itOut = await mkItem({ productId: ids.B, productName: 'SOCTEST-B' }); const rOut = await PUB.publishItem(itOut.id, { now });
   ok('a product that ran out of stock after planning is skipped, nothing sent, alert raised', rOut.status === 'SKIPPED' && writes().length === 0 && (await ST.getState()).alerts.some((a) => a.code === 'OUT_OF_STOCK'));
+  await prisma.ambProduct.create({ data: { product_name: 'SOCTEST-C', product_id: ids.C, actual_selling_price: 99.5 } });
   calls.length = 0; const itPrice = await mkItem({ edited: false, productId: ids.C, productName: 'SOCTEST-C', text: 'منتج C بـ 70 جنيه بس', facts: { price: 70, offer: '' } }); await PUB.publishItem(itPrice.id, { now });
   ok('the price changed after planning → the text is re-written from the new price before sending', writes()[0]?.body.message.includes('99.5') && !writes()[0].body.message.includes('70'), writes()[0]?.body.message);
   calls.length = 0; const dupText = (await ST.getItem(it1.id)).text; const itDup = await mkItem({ text: dupText }); const rDup = await PUB.publishItem(itDup.id, { now });
