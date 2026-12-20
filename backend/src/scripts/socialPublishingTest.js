@@ -25,6 +25,7 @@ const server = http.createServer((req, res) => {
   if (p === '/oauth/access_token') return send(u.searchParams.get('code') === 'GOODCODE' ? { access_token: SYS_TOKEN, token_type: 'bearer' } : { error: { message: 'bad code', code: 100, type: 'OAuthException' } }, u.searchParams.get('code') === 'GOODCODE' ? 200 : 400);
   if (p === '/debug_token') return send({ data: { type: 'SYSTEM_USER', is_valid: true, expires_at: behave.tokenExpires, scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'], granular_scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'].map((scope) => ({ scope, target_ids: ['111', '222', '333'] })), user_id: '999', app_id: '1' } });
   if (p === '/me') return send({ id: '999', name: 'System User' });
+  if (p === '/me/accounts') return send({ data: Object.entries(PAGES).map(([id, v]) => ({ id, category: 'Shopping', is_published: true, access_token: PAGE_TOKEN(id), ...v })) });
   if (p === '/') { const o = {}; for (const id of (u.searchParams.get('ids') || '').split(',')) if (PAGES[id]) o[id] = { id, category: 'Shopping', is_published: true, access_token: PAGE_TOKEN(id), ...PAGES[id] }; return send(o); }
   const m = p.match(/^\/(\d+)\/(published_posts|video_reels|stories)$/);
   if (m) {

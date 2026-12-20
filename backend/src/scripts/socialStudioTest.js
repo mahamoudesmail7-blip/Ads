@@ -26,6 +26,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/oauth/access_token') return send({ access_token: SYS });
   if (p === '/debug_token') return send({ data: { type: 'SYSTEM_USER', is_valid: true, expires_at: 0, scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'], granular_scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'].map((scope) => ({ scope, target_ids: ['111', '222'] })), user_id: '9', app_id: '1' } });
   if (p === '/me') return send({ id: '9', name: 'Sys' });
+  if (p === '/me/accounts') return send({ data: Object.entries(PAGES).map(([id, v]) => ({ id, is_published: true, access_token: PT(id), ...v })) });
   if (p === '/' ) { const o = {}; for (const id of (u.searchParams.get('ids') || '').split(',')) if (PAGES[id]) o[id] = { id, is_published: true, access_token: PT(id), ...PAGES[id] }; return send(o); }
   if (req.method === 'POST') {
     if (beh.failWrite) return send({ error: { message: beh.failWrite.message || 'fail', code: beh.failWrite.code, type: 'OAuthException' } }, beh.failWrite.status || 400);

@@ -94,20 +94,6 @@ export async function inspectToken(token) {
   return { type: d.type || null, isValid: d.is_valid !== false, expiresAt: expSec > 0 ? new Date(expSec * 1000).toISOString() : null, scopes: d.scopes || [], granular, userId: d.user_id ? String(d.user_id) : null, appId: d.app_id ? String(d.app_id) : null, dataAccessExpiresAt: Number(d.data_access_expires_at) > 0 ? new Date(Number(d.data_access_expires_at) * 1000).toISOString() : null };
 }
 
-/** Page ids the token may reach: the granted targets (Login for Business) or, failing that, /me/accounts. */
-async function pageIdsFor(token, info) {
-  const ids = new Set();
-  for (const s of REQUIRED_SCOPES) for (const id of info.granular?.[s] || []) ids.add(String(id));
-  if (ids.size) return [...ids];
-  const out = []; let after = null;
-  for (let i = 0; i < 6; i += 1) { // /me/accounts, paged — fallback only
-    const r = await sgGet('/me/accounts', { fields: 'id', limit: 100, ...(after ? { after } : {}) }, token);
-    for (const p of r?.data || []) out.push(String(p.id));
-    after = r?.paging?.cursors?.after; if (!r?.paging?.next || !after) break;
-  }
-  return out;
-}
-
 /** Pure: Graph page object -> what we keep. The page token is encrypted here and nowhere else. */
 export function shapePage(p, prev = {}) {
   const tasks = Array.isArray(p.tasks) ? p.tasks.map(String) : prev.tasks || null;
@@ -121,16 +107,25 @@ export function shapePage(p, prev = {}) {
   };
 }
 
-/** Reads every reachable Page (name, tasks, can_post, Page Access Token) — 1 Graph call per 25 Pages. Pages that fail keep an honest per-page error. */
+const PAGE_FIELDS = 'id,name,category,tasks,can_post,is_published,access_token,instagram_business_account{id,username}';
+/**
+ * Reads every reachable Page (name, tasks, can_post, Page Access Token) with /me/accounts — ONE call per 100 Pages (the old `ids=` batch is deprecated by Meta from v26).
+ * Pages the grant names (Login for Business) but /me/accounts does not list get one read each (rare). A Meta limit stops the run and hands back what was read (e.partial).
+ */
 export async function discoverPages(token, info, prevPages = {}) {
-  const ids = await pageIdsFor(token, info);
-  const pages = {};
-  for (let i = 0; i < ids.length; i += PAGE_ID_CHUNK) {
-    const chunk = ids.slice(i, i + PAGE_ID_CHUNK);
-    let r;
-    try { r = await sgGet('/', { ids: chunk.join(','), fields: 'id,name,category,tasks,can_post,is_published,access_token,instagram_business_account{id,username}' }, token); }
-    catch (e) { if (e.throttled) { e.partial = pages; throw e; } for (const id of chunk) pages[id] = { ...shapePage({ id }, prevPages[id]), fetchError: e.message }; continue; }
-    for (const id of chunk) pages[id] = r?.[id] ? shapePage(r[id], prevPages[id]) : { ...shapePage({ id }, prevPages[id]), fetchError: 'الصفحة مش راجعة من ميتا (مفيش صلاحية عليها).' };
+  const want = new Set(); for (const sc of REQUIRED_SCOPES) for (const id of info.granular?.[sc] || []) want.add(String(id));
+  const pages = {}; let listed = true;
+  try {
+    let after = null;
+    for (let i = 0; i < 6; i += 1) {
+      const r = await sgGet('/me/accounts', { fields: PAGE_FIELDS, limit: 100, ...(after ? { after } : {}) }, token);
+      for (const p of r?.data || []) { const id = String(p.id); if (!want.size || want.has(id)) pages[id] = shapePage(p, prevPages[id]); }
+      after = r?.paging?.cursors?.after; if (!r?.paging?.next || !after) break;
+    }
+  } catch (err) { if (err.throttled) { err.partial = pages; throw err; } if (!want.size) throw err; listed = false; }
+  for (const id of [...want].filter((x) => !pages[x]).slice(0, 40)) { // granted but not listed (e.g. a system-user token)
+    try { const r = await sgGet(`/${id}`, { fields: PAGE_FIELDS }, token); pages[id] = shapePage(r, prevPages[id]); }
+    catch (err) { if (err.throttled) { err.partial = pages; throw err; } pages[id] = { ...shapePage({ id }, prevPages[id]), fetchError: listed ? 'الصفحة مش راجعة من ميتا (مفيش صلاحية عليها).' : err.message }; }
   }
   return pages;
 }
