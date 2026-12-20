@@ -53,6 +53,12 @@ router.post('/verify', asyncRoute(async (req, res) => {
   catch (e) { if (e.status) throw e; throw Object.assign(new Error(graphMsg(e)), { status: e.throttled ? 429 : 502 }); }
 }));
 
+/** Reads the Page list with the saved token (deferred — never forced — while Meta / the app is under pressure). */
+router.post('/refresh-pages', asyncRoute(async (_req, res) => {
+  try { res.json(await SA.refreshPages({ auto: false })); }
+  catch (e) { if (e.status) throw e; throw Object.assign(new Error(graphMsg(e)), { status: e.throttled ? 429 : 502 }); }
+}));
+
 /** Forgets the PUBLISHING connection only. The ads connection is untouched; nothing is revoked at Meta. */
 router.post('/disconnect', asyncRoute(async (_req, res) => res.json(await SA.disconnect())));
 

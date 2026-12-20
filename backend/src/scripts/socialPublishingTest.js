@@ -15,12 +15,12 @@ const rejects = async (fn, pred = () => true) => { try { await fn(); return fals
 // ---- a tiny Graph mock
 const SYS_TOKEN = 'SYS_TOKEN_PLAIN_' + crypto.randomBytes(8).toString('hex');
 const PAGE_TOKEN = (id) => `PAGE_TOKEN_PLAIN_${id}_` + 'x'.repeat(12);
-const reqs = []; const behave = { throttleOnPage: null, usageHeader: null, tokenExpires: 0 };
+const reqs = []; const behave = { throttleOnPage: null, usageHeader: null, tokenExpires: 0, oauthUsage: null };
 const PAGES = { 111: { name: 'صفحة أ', tasks: ['CREATE_CONTENT', 'MANAGE'], can_post: true }, 222: { name: 'صفحة ب', tasks: ['CREATE_CONTENT'], can_post: true }, 333: { name: 'صفحة ج', tasks: ['ANALYZE'], can_post: false } };
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'); const auth = req.headers.authorization || '';
   reqs.push({ method: req.method, path: u.pathname, auth, urlHasToken: /TOKEN_PLAIN|access_token=/.test(req.url) && !/oauth\/access_token|debug_token/.test(u.pathname) });
-  const send = (o, code = 200, h = {}) => { res.writeHead(code, { 'content-type': 'application/json', ...h }); res.end(JSON.stringify(o)); };
+  const send = (o, code = 200, h = {}) => { res.writeHead(code, { 'content-type': 'application/json', ...(behave.oauthUsage && /debug_token$/.test(u.pathname) ? { 'x-app-usage': behave.oauthUsage } : {}), ...h }); res.end(JSON.stringify(o)); };
   const p = u.pathname.replace(/^\/v21\.0/, '') || '/';
   if (p === '/oauth/access_token') return send(u.searchParams.get('code') === 'GOODCODE' ? { access_token: SYS_TOKEN, token_type: 'bearer' } : { error: { message: 'bad code', code: 100, type: 'OAuthException' } }, u.searchParams.get('code') === 'GOODCODE' ? 200 : 400);
   if (p === '/debug_token') return send({ data: { type: 'SYSTEM_USER', is_valid: true, expires_at: behave.tokenExpires, scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'], granular_scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'].map((scope) => ({ scope, target_ids: ['111', '222', '333'] })), user_id: '999', app_id: '1' } });
@@ -79,6 +79,23 @@ try {
   ok('the same state cannot be used twice', await rejects(() => A.completeConnect({ code: 'GOODCODE', state: st.state, cookieState: st.state, userId: 7, redirectUri: process.env.META_SOCIAL_REDIRECT_URI }), (e) => e.status === 400));
   ok('a bad code is refused with Meta\'s message', await (async () => { const s2 = await A.startConnect({ userId: 7, redirectUri: process.env.META_SOCIAL_REDIRECT_URI }); return rejects(() => A.completeConnect({ code: 'NOPE', state: s2.state, cookieState: s2.state, userId: 7, redirectUri: process.env.META_SOCIAL_REDIRECT_URI }), (e) => /bad code/.test(e.message)); })());
 
+  console.log('3b. Connect under HIGH app usage: token saved at once, Page list deferred, gentle retry, real limits respected');
+  behave.oauthUsage = JSON.stringify({ call_count: 90, total_cputime: 5, total_time: 5 }); G._resetForTests(); reqs.length = 0;
+  const stB = await A.startConnect({ userId: 7, redirectUri: process.env.META_SOCIAL_REDIRECT_URI });
+  const doneB = await A.completeConnect({ code: 'GOODCODE', state: stB.state, cookieState: stB.state, userId: 7, redirectUri: process.env.META_SOCIAL_REDIRECT_URI });
+  const rawB = await rawRow(); const stat = await A.getStatus();
+  ok('under 90 % app usage the OAuth steps still ran and the connection was saved (pending Page list)', doneB.pending === true && stat.connected === true && stat.connection.pagesPending === true && stat.connection.tokenLast4.length === 4, JSON.stringify(doneB));
+  ok('the new token is stored ENCRYPTED (nothing plain in the row)', rawB.includes('sp1:') && !rawB.includes(SYS_TOKEN));
+  ok('no Page-list request was sent to Meta while usage was high', !reqs.some((r) => r.path === '/' || r.path === '/me'), JSON.stringify(reqs.map((r) => r.path)));
+  behave.oauthUsage = null;
+  ok('the automatic retry is not due before 15 minutes, and is due after', (await A.pagesRetryDue()) === false && (await A.pagesRetryDue(Date.now() + 16 * 60_000)) === true);
+  G._resetForTests(); reqs.length = 0; const rf = await A.refreshPages({ auto: true });
+  ok('once Meta is calm the Page list is read and the pending flag clears', rf.pending === false && rf.pages === 3 && (await A.getStatus()).connection.pagesPending === false, JSON.stringify(rf));
+  behave.usageHeader = JSON.stringify({ call_count: 88, total_cputime: 5, total_time: 5 }); await G.sgGet('/111/published_posts', {}, 't'); behave.usageHeader = null; reqs.length = 0;
+  const rd = await A.refreshPages({ auto: false });
+  ok('refreshPages while Meta is under pressure DEFERS (no request sent) instead of forcing it', rd.pending === true && reqs.length === 0 && (await A.getStatus()).connection.pagesPending === true);
+  G._resetForTests(); await A.refreshPages({ auto: false });
+  ok('the pending state ends after a calm refresh and all Pages are back', (await A.getStatus()).connection.pagesPending === false && (await A.getStatus()).pages.length === 3);
   console.log('4. Storage: encrypted, separate, nothing leaks');
   const raw = await rawRow();
   ok('no plain token or app secret is in the stored row', !raw.includes(SYS_TOKEN) && !raw.includes('PAGE_TOKEN_PLAIN') && !raw.includes(process.env.META_APP_SECRET));
@@ -122,6 +139,9 @@ try {
   behave.usageHeader = JSON.stringify({ call_count: 82, total_cputime: 5, total_time: 5 }); reqs.length = 0;
   await G.sgGet('/111/published_posts', {}, 't');
   ok('a usage reading of 82 % starts a cool-down before Meta complains', G.throttleState().coolingDown === true);
+  ok('a usage-based cool-down does NOT block the one-time connect calls', await G.duringConnect(async () => { const r = await G.sgGet('/111/published_posts', {}, 't'); return !!r; }) && (await rejects(() => G.sgGet('/anything', {}, 't'), (e) => e.throttled === true)));
+  G._resetForTests(); behave.usageHeader = null; behave.throttleOnPage = '222'; await rejects(() => A.verifyPages({ deep: false }));
+  ok('a real Meta throttle (error code) still blocks even the connect calls', G.throttleState().coolingDown === true && await rejects(() => G.duringConnect(() => G.sgGet('/anything', {}, 't')), (e) => e.throttled === true)); behave.throttleOnPage = null;
   behave.usageHeader = null; G._resetForTests();
   ok('the call budget per run is enforced', await (async () => { G.startRun(); let n = 0; try { for (let i = 0; i < 200; i += 1) { await G.sgGet('/111/published_posts', {}, 't'); n += 1; } } catch (e) { return e.throttled && n === G.DEFAULTS.callBudget; } return false; })());
   ok('usagePct reads x-app-usage and x-page-usage', G.usagePct('{"call_count":10,"total_time":55}', '{"total_cputime":71}') === 71);

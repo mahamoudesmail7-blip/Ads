@@ -8,7 +8,7 @@ import { getConfig } from './socialConfig.js';
 import { recentDates, dayItems, updateItem, getState, mutateState, pushAlert, rangeItems } from './socialStore.js';
 import { planRange } from './socialPlanner.js';
 import { publishItem, recoverStuck } from './socialPublisher.js';
-import { getStatusLite, adsQuotaHot, getPageToken } from './socialAuth.js';
+import { getStatusLite, adsQuotaHot, getPageToken, pagesRetryDue, refreshPages } from './socialAuth.js';
 import { sgGet, throttleState, startRun } from './socialGraph.js';
 import { addDays, cairoDate } from '../amb/dailyPlanTime.js';
 import { purgeComposed } from './socialMedia.js';
@@ -28,6 +28,7 @@ export async function runSocialTick({ now = new Date(), deps = {} } = {}) {
     const cfg = await getConfig(); const st = await getStatusLite();
     await mutateState((s) => { s.lastTickAt = now.toISOString(); });
     if (!st.connected) return { ...out, skipped: 'not-connected' };
+    try { if (await pagesRetryDue(now.getTime())) await refreshPages({ auto: true, now: now.getTime() }); } catch { /* recorded; never blocks the tick */ }
     out.recovered = await recoverStuck({ now });
     if (!cfg.enabled) return { ...out, skipped: 'automation-off' };
     const state = await getState();

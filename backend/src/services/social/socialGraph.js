@@ -15,7 +15,7 @@ export const USAGE_LIMIT_PCT = 70;
 export const COOLDOWN_MS = { usage: 10 * 60_000, error: 15 * 60_000 };
 export const DEFAULTS = { minGapMs: Number(process.env.SOCIAL_GRAPH_MIN_GAP_MS ?? 350), callBudget: 150 };
 
-const st = { cooldownUntil: 0, reason: null, lastAt: 0, calls: 0, lastUsage: null, chain: Promise.resolve() };
+const st = { cooldownUntil: 0, kind: null, bypass: 0, reason: null, lastAt: 0, calls: 0, lastUsage: null, chain: Promise.resolve() };
 
 export class SocialGraphError extends Error {
   constructor(message, { code = null, subcode = null, type = null, fbtraceId = null, status = 0, throttled = false, cooldownUntil = 0 } = {}) {
@@ -41,14 +41,16 @@ export function throttleState(now = Date.now()) {
   return { coolingDown: st.cooldownUntil > now, cooldownUntil: st.cooldownUntil > now ? new Date(st.cooldownUntil).toISOString() : null, reason: st.cooldownUntil > now ? st.reason : null, lastUsagePct: st.lastUsage, calls: st.calls };
 }
 export function startRun() { st.calls = 0; } // each user-triggered job gets its own call budget
-export function _resetForTests() { st.cooldownUntil = 0; st.reason = null; st.lastAt = 0; st.calls = 0; st.lastUsage = null; st.chain = Promise.resolve(); }
+export function _resetForTests() { st.cooldownUntil = 0; st.kind = null; st.bypass = 0; st.reason = null; st.lastAt = 0; st.calls = 0; st.lastUsage = null; st.chain = Promise.resolve(); }
 export const _baseForTests = BASE;
 
-function cool(ms, reason) { st.cooldownUntil = Math.max(st.cooldownUntil, Date.now() + ms); st.reason = reason; }
+function cool(ms, reason, kind = 'error') { const until = Date.now() + ms; if (until >= st.cooldownUntil || st.cooldownUntil <= Date.now()) { st.kind = kind; st.reason = reason; } st.cooldownUntil = Math.max(st.cooldownUntil, until); }
+/** The one-time connect (≈5 calls) must not be blocked by a high APP-usage cool-down (that usage is mostly the ads work, and the connect cannot be retried — the OAuth code is single-use). A real Meta throttle (error codes 4/17/32/613/80000+) still blocks it. */
+export async function duringConnect(fn) { st.bypass += 1; try { return await fn(); } finally { st.bypass -= 1; } }
 
 async function guarded(fn, { minGapMs = DEFAULTS.minGapMs, callBudget = DEFAULTS.callBudget } = {}) {
   const run = st.chain.then(async () => {
-    if (st.cooldownUntil > Date.now()) throw new SocialGraphError(`ميتا طلبت نهدّى شوية (${st.reason}) — هنكمّل بعد ${Math.ceil((st.cooldownUntil - Date.now()) / 60000)} دقيقة. الإعلانات مش متأثرة.`, { throttled: true, cooldownUntil: st.cooldownUntil });
+    if (st.cooldownUntil > Date.now() && !(st.bypass > 0 && st.kind === 'usage')) throw new SocialGraphError(`ميتا طلبت نهدّى شوية (${st.reason}) — هنكمّل بعد ${Math.ceil((st.cooldownUntil - Date.now()) / 60000)} دقيقة. الإعلانات مش متأثرة.`, { throttled: true, cooldownUntil: st.cooldownUntil });
     if (st.calls >= callBudget) throw new SocialGraphError('وصلنا لحد الطلبات المسموح في الفحص الواحد — كمّل فحص تاني بعد شوية.', { throttled: true });
     const wait = st.lastAt + minGapMs - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     st.calls += 1; st.lastAt = Date.now();
@@ -61,7 +63,7 @@ async function guarded(fn, { minGapMs = DEFAULTS.minGapMs, callBudget = DEFAULTS
 async function parse(res, label) {
   const usage = usagePct(res.headers?.get?.('x-app-usage'), res.headers?.get?.('x-page-usage'));
   st.lastUsage = usage;
-  if (usage >= USAGE_LIMIT_PCT) cool(COOLDOWN_MS.usage, `استهلاك التطبيق ${Math.round(usage)}%`);
+  if (usage >= USAGE_LIMIT_PCT) cool(COOLDOWN_MS.usage, `استهلاك التطبيق ${Math.round(usage)}%`, 'usage');
   const data = await res.json().catch(() => null);
   if (!res.ok || data?.error) {
     const e = data?.error || {};

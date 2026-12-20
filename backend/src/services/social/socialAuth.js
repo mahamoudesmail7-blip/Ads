@@ -10,7 +10,7 @@
 import crypto from 'node:crypto';
 import { prisma } from '../../prisma.js';
 import { encryptSocial, decryptSocial, last4 } from './socialCrypto.js';
-import { sgGet, sgOAuthGet, startRun, throttleState, SocialGraphError } from './socialGraph.js';
+import { sgGet, sgOAuthGet, startRun, throttleState, SocialGraphError, duringConnect } from './socialGraph.js';
 import { usageReadings } from '../metaUsage.js';
 
 const ROW = 'social-publishing';
@@ -129,13 +129,17 @@ export async function discoverPages(token, info, prevPages = {}) {
     const chunk = ids.slice(i, i + PAGE_ID_CHUNK);
     let r;
     try { r = await sgGet('/', { ids: chunk.join(','), fields: 'id,name,category,tasks,can_post,is_published,access_token,instagram_business_account{id,username}' }, token); }
-    catch (e) { if (e.throttled) throw e; for (const id of chunk) pages[id] = { ...shapePage({ id }, prevPages[id]), fetchError: e.message }; continue; }
+    catch (e) { if (e.throttled) { e.partial = pages; throw e; } for (const id of chunk) pages[id] = { ...shapePage({ id }, prevPages[id]), fetchError: e.message }; continue; }
     for (const id of chunk) pages[id] = r?.[id] ? shapePage(r[id], prevPages[id]) : { ...shapePage({ id }, prevPages[id]), fetchError: 'الصفحة مش راجعة من ميتا (مفيش صلاحية عليها).' };
   }
   return pages;
 }
 
-export async function completeConnect({ code, state, cookieState, userId, redirectUri }) {
+/**
+ * Step 1 — the ONLY part exempt from the app-usage cool-down (≈3 OAuth calls: code exchange, token inspect, long-lived exchange; the code is single-use, so a
+ * deferred connect could never be retried). The new token is validated and saved ENCRYPTED right away; the Page list is fetched afterwards under the normal rules.
+ */
+async function connectCore({ code, state, cookieState, userId, redirectUri }) {
   await consumeState({ state, cookieState, userId });
   if (!code) throw bad('ميتا مرجّعتش كود الربط.');
   const { appId, secret } = appCreds();
@@ -145,15 +149,60 @@ export async function completeConnect({ code, state, cookieState, userId, redire
   let info = await inspectToken(token);
   if (!info.isValid) throw bad('ميتا قالت إن التوكن غير صالح.', 502);
   if (info.expiresAt) { // a finite token (user-style) can be extended; a system-user token never expires and needs no exchange
-    try { const lt = await sgOAuthGet({ grant_type: 'fb_exchange_token', client_id: appId, client_secret: secret, fb_exchange_token: token }); if (lt.access_token) { token = lt.access_token; info = await inspectToken(token); } } catch { /* keep the short one; the status shows its expiry */ }
+    try { const lt = await sgOAuthGet({ grant_type: 'fb_exchange_token', client_id: appId, client_secret: secret, fb_exchange_token: token }); if (lt.access_token) { token = lt.access_token; info = await inspectToken(token); } } catch { /* keep the short-lived token */ }
   }
-  const missing = REQUIRED_SCOPES.filter((s) => !info.scopes.includes(s));
-  const prev = (await readRow()).pages;
-  const pages = await discoverPages(token, info, prev);
-  let me = null; try { me = await sgGet('/me', { fields: 'id,name' }, token); } catch { /* a system user may not expose /me */ }
-  const connection = { status: 'CONNECTED', connectedAt: new Date().toISOString(), connectedById: userId, tokenEnc: encryptSocial(token), tokenLast4: last4(token), tokenType: info.type, expiresAt: info.expiresAt, dataAccessExpiresAt: info.dataAccessExpiresAt, scopes: info.scopes, granted: info.granular, metaId: me?.id || info.userId || null, metaName: me?.name || null, configId: getConfigId() };
-  await mutate((d) => { d.connection = connection; d.pages = pages; d.last = { ok: true, at: connection.connectedAt, pages: Object.keys(pages).length, missingScopes: missing }; });
-  return { pages: Object.keys(pages).length, missingScopes: missing };
+  const missing = REQUIRED_SCOPES.filter((x) => !info.scopes.includes(x));
+  const connection = { status: 'CONNECTED', connectedAt: new Date().toISOString(), connectedById: userId, tokenEnc: encryptSocial(token), tokenLast4: last4(token), tokenType: info.type, expiresAt: info.expiresAt, dataAccessExpiresAt: info.dataAccessExpiresAt, scopes: info.scopes, granted: info.granular, metaId: info.userId || null, metaName: null, configId: getConfigId(), pagesPending: true, pagesTries: 0, pagesNextTryAt: null };
+  await mutate((d) => { d.connection = connection; d.last = { ok: true, at: connection.connectedAt, pages: Object.keys(d.pages || {}).length, missingScopes: missing, pending: true }; });
+  return { missing };
+}
+
+let refreshing = false;
+const RETRY_EVERY_MS = 15 * 60_000; const MAX_AUTO_TRIES = 6;
+/** True when the saved connection is still waiting for its Page list and the next (gentle, ≤ 1 per 15 min, ≤ 6 in total) automatic try is due. */
+export async function pagesRetryDue(now = Date.now()) {
+  const c = (await readRow()).connection; if (c?.status !== 'CONNECTED' || !c.pagesPending) return false;
+  return (c.pagesTries || 0) < MAX_AUTO_TRIES && (!c.pagesNextTryAt || Date.parse(c.pagesNextTryAt) <= now);
+}
+/**
+ * Step 2 — read the Pages with the SAVED token under the normal guards: ads-quota guard, cool-down (usage or a real Meta limit), call budget.
+ * When Meta / the app is under pressure the read is DEFERRED (never failed, never hammered): the connection stays saved and pending.
+ */
+export async function refreshPages({ auto = false, now = Date.now() } = {}) {
+  const d0 = await readRow(); const c = d0.connection;
+  if (c?.status !== 'CONNECTED') throw bad('مفيش ربط للنشر دلوقتي — اربط صفحات الفيسبوك الأول.');
+  const defer = async (why, partial = null) => {
+    await mutate((d) => {
+      if (!d.connection) return; if (partial) d.pages = { ...d.pages, ...partial };
+      d.connection.pagesPending = true; d.connection.pagesTries = (d.connection.pagesTries || 0) + (auto ? 1 : 0); d.connection.pagesNextTryAt = new Date(Date.now() + RETRY_EVERY_MS).toISOString();
+      d.last = { ok: true, at: new Date().toISOString(), pages: Object.keys(d.pages || {}).length, missingScopes: REQUIRED_SCOPES.filter((x) => !(d.connection.scopes || []).includes(x)), pending: true, message: String(why).slice(0, 200) };
+    });
+    return { pending: true, pages: Object.keys((await readRow()).pages).length, reason: why };
+  };
+  if (refreshing) return { pending: true, pages: Object.keys(d0.pages).length, reason: 'جلب الصفحات شغّال دلوقتي.' };
+  if (adsQuotaHot()) return defer('حصة الإعلانات عالية — جلب الصفحات اتأجّل عشان الإعلانات.');
+  const th = throttleState(now); if (th.coolingDown) return defer(`ميتا طلبت نهدّى (${th.reason}) — جلب الصفحات اتأجّل.`);
+  refreshing = true; startRun();
+  try {
+    const token = decryptSocial(c.tokenEnc);
+    const pages = await discoverPages(token, { granular: c.granted || {}, scopes: c.scopes || [] }, d0.pages);
+    let me = null; try { me = await sgGet('/me', { fields: 'id,name' }, token); } catch { /* a system user may not expose /me */ }
+    await mutate((d) => {
+      d.pages = pages; if (d.connection) { d.connection.pagesPending = false; d.connection.pagesTries = 0; d.connection.pagesNextTryAt = null; if (me?.id) d.connection.metaId = me.id; if (me?.name) d.connection.metaName = me.name; }
+      d.last = { ok: true, at: new Date().toISOString(), pages: Object.keys(pages).length, missingScopes: REQUIRED_SCOPES.filter((x) => !(d.connection?.scopes || []).includes(x)) };
+    });
+    return { pending: false, pages: Object.keys(pages).length };
+  } catch (e) {
+    if (e.throttled) return defer(e.message, e.partial || null); // honour Meta's limit: stop, keep what we have, try later
+    await recordFailure(e.message); throw e;
+  } finally { refreshing = false; }
+}
+
+export async function completeConnect(args) {
+  const core = await duringConnect(() => connectCore(args)); // token saved (encrypted) — OAuth calls only
+  let r = { pending: true, pages: 0 };
+  try { r = await refreshPages({ auto: false }); } catch { /* recorded in «last» */ }
+  return { pages: r.pages ?? 0, missingScopes: core.missing, pending: !!r.pending };
 }
 
 export async function recordFailure(message) { await mutate((d) => { d.last = { ok: false, at: new Date().toISOString(), message: String(message).slice(0, 300) }; }); }
@@ -225,7 +274,7 @@ export async function getStatus({ redirectUri = null } = {}) {
   }).sort((a, b) => a.name.localeCompare(b.name));
   return {
     connected: c?.status === 'CONNECTED', status: c?.status || 'NONE', configId: getConfigId(), redirectUri,
-    connection: c ? { connectedAt: c.connectedAt, tokenType: c.tokenType, tokenLast4: c.tokenLast4, neverExpires: !c.expiresAt, expiresAt: c.expiresAt, dataAccessExpiresAt: c.dataAccessExpiresAt || null, scopes, missingScopes: REQUIRED_SCOPES.filter((s) => !scopes.includes(s)), metaName: c.metaName } : null,
+    connection: c ? { connectedAt: c.connectedAt, tokenType: c.tokenType, tokenLast4: c.tokenLast4, neverExpires: !c.expiresAt, pagesPending: !!c.pagesPending, pagesNextTryAt: c.pagesNextTryAt || null, expiresAt: c.expiresAt, dataAccessExpiresAt: c.dataAccessExpiresAt || null, scopes, missingScopes: REQUIRED_SCOPES.filter((s) => !scopes.includes(s)), metaName: c.metaName } : null,
     required: REQUIRED_SCOPES, pages, last: d.last, lastCheck: d.lastCheck, throttle: throttleState(), adsQuotaHot: adsQuotaHot(),
     appReview: { needed: false, note: 'لو كل اللي هيربطوا ليهم دور على التطبيق (Admin/Developer/Tester) بيشتغل Standard Access من غير مراجعة. لو هتفتحه لعملاء من بره التطبيق لازم Advanced Access (App Review + Business Verification).' },
   };
