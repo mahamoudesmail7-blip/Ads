@@ -53,23 +53,24 @@ export function redirectUriFor(req) {
 
 // ---- step 1: the Facebook dialog URL
 /** Pure. `override_default_response_type` is what makes a system-user-token configuration answer with a `code` we can exchange on the server. */
-export function buildDialogUrl({ appId, configId, redirectUri, state, rerequest = false }) {
+/** mode 'config' (default): Facebook Login for Business with the «Page Publishing» configuration. mode 'user': classic Facebook Login — a normal User access token with the three Page scopes (official alternative; the Page tokens come from /me/accounts). */
+export function buildDialogUrl({ appId, configId, redirectUri, state, rerequest = false, mode = 'config' }) {
   const url = new URL(`https://www.facebook.com/${DIALOG_VERSION}/dialog/oauth`);
   url.searchParams.set('client_id', appId);
   url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('override_default_response_type', 'true');
-  url.searchParams.set('config_id', configId);
+  if (mode === 'user') url.searchParams.set('scope', REQUIRED_SCOPES.join(','));
+  else { url.searchParams.set('override_default_response_type', 'true'); url.searchParams.set('config_id', configId); }
   url.searchParams.set('state', state);
   if (rerequest) url.searchParams.set('auth_type', 'rerequest');
   return url.toString();
 }
 
-export async function startConnect({ userId, redirectUri, rerequest = false }) {
+export async function startConnect({ userId, redirectUri, rerequest = false, mode = 'config' }) {
   const { appId } = appCreds();
   const state = crypto.randomBytes(24).toString('hex');
   await mutate((d) => { const now = Date.now(); d.states = (d.states || []).filter((s) => s.exp > now).slice(-9); d.states.push({ state, userId, exp: now + STATE_TTL_MS }); });
-  return { state, url: buildDialogUrl({ appId, configId: getConfigId(), redirectUri, state, rerequest }) };
+  return { state, url: buildDialogUrl({ appId, configId: getConfigId(), redirectUri, state, rerequest, mode: mode === 'user' ? 'user' : 'config' }) };
 }
 
 // ---- step 2: the callback

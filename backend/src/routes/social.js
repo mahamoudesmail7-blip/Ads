@@ -26,7 +26,7 @@ router.get('/connect', asyncRoute(async (req, res) => {
   let started;
   try {
     const redirectUri = SA.redirectUriFor(req);
-    started = await SA.startConnect({ userId: req.user.id, redirectUri, rerequest: req.query.reauth === '1' });
+    started = await SA.startConnect({ userId: req.user.id, redirectUri, rerequest: req.query.reauth === '1', mode: req.query.mode === 'user' ? 'user' : 'config' });
   } catch (e) { await SA.recordFailure(e.message); return res.redirect(BACK); }
   res.cookie(STATE_COOKIE, started.state, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: SA.STATE_TTL_MS });
   res.redirect(started.url);

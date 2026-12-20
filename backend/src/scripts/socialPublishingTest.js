@@ -60,6 +60,8 @@ try {
   ok('a tampered ciphertext is refused', await rejects(() => C.decryptSocial(enc.slice(0, -4) + 'AAAA')));
 
   console.log('2. The Facebook dialog uses ONLY the new configuration');
+  const uUser = new URL(A.buildDialogUrl({ appId: '1', configId: A.getConfigId(), redirectUri: 'http://localhost:4000/api/social/callback', state: 's1', mode: 'user' }));
+  ok('alternative classic-login URL: the three Page scopes, no config_id, no system-user override', uUser.searchParams.get('scope') === 'pages_show_list,pages_read_engagement,pages_manage_posts' && !uUser.searchParams.has('config_id') && !uUser.searchParams.has('override_default_response_type') && uUser.searchParams.get('response_type') === 'code');
   const url = new URL(A.buildDialogUrl({ appId: '1', configId: A.getConfigId(), redirectUri: 'http://localhost:4000/api/social/callback', state: 's1' }));
   ok('config_id is the Page Publishing configuration', url.searchParams.get('config_id') === '1482368757316564' && A.DEFAULT_CONFIG_ID === '1482368757316564');
   ok('asks for a code (override_default_response_type) and sends our own state', url.searchParams.get('response_type') === 'code' && url.searchParams.get('override_default_response_type') === 'true' && url.searchParams.get('state') === 's1');
