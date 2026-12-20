@@ -1,0 +1,35 @@
+/* AI Social Media (AMB → AI Social Media) — scoped under .so so nothing else on the page changes. */
+.so { --so-surface: #fff; --so-surface2: #eef2f8; --so-border: #e1e6ef; --so-text: #0f1726; --so-muted: #5b6678; --so-primary: #1877f2; --so-soft: #e7f0ff; --so-ok: #0f7a52; --so-ok-soft: #e4f5ec; --so-warn: #8a5a00; --so-warn-soft: #fff3d6; --so-bad: #b42318; --so-bad-soft: #fde8e6;
+  display: grid; gap: 16px; max-width: 1080px; margin: 0 auto; padding: 8px 4px 80px; color: var(--so-text); }
+:root[data-theme="dark"] .so, .dark .so { --so-surface: #151b23; --so-surface2: #1c2430; --so-border: #273140; --so-text: #e6edf3; --so-muted: #93a1b2; --so-primary: #4c8dff; --so-soft: #13284a; --so-ok: #4ad295; --so-ok-soft: #10281f; --so-warn: #f0b84a; --so-warn-soft: #2e2410; --so-bad: #ff8a80; --so-bad-soft: #321615; }
+.so * { box-sizing: border-box; }
+.so h2, .so h3, .so p { margin: 0; }
+.so-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.so-title { font-size: 24px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+.so-logo { width: 34px; height: 34px; border-radius: 10px; background: var(--so-primary); display: grid; place-items: center; color: #fff; font-weight: 900; }
+.so-sub { font-size: 13px; color: var(--so-muted); margin-top: 4px; }
+.so-card { background: var(--so-surface); border: 1px solid var(--so-border); border-radius: 16px; overflow: hidden; }
+.so-chead { padding: 14px 18px; border-bottom: 1px solid var(--so-border); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-weight: 700; }
+.so-cbody { padding: 16px 18px; display: grid; gap: 12px; }
+.so-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 10px; border: 1px solid var(--so-border); background: var(--so-surface2); color: var(--so-text); font: inherit; font-weight: 700; font-size: 13.5px; cursor: pointer; text-decoration: none; }
+.so-btn.primary { background: var(--so-primary); border-color: var(--so-primary); color: #fff; }
+.so-btn.sm { padding: 5px 10px; font-size: 12px; }
+.so-btn[disabled] { opacity: .55; cursor: wait; }
+.so-chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--so-surface2); color: var(--so-muted); }
+.so-chip.ok { background: var(--so-ok-soft); color: var(--so-ok); } .so-chip.warn { background: var(--so-warn-soft); color: var(--so-warn); } .so-chip.bad { background: var(--so-bad-soft); color: var(--so-bad); }
+.so-msg { padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.7; background: var(--so-soft); }
+.so-msg.ok { background: var(--so-ok-soft); color: var(--so-ok); } .so-msg.bad { background: var(--so-bad-soft); color: var(--so-bad); } .so-msg.warn { background: var(--so-warn-soft); color: var(--so-warn); }
+.so-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.so-kv { background: var(--so-surface2); border-radius: 12px; padding: 10px 12px; font-size: 12.5px; color: var(--so-muted); } .so-kv b { display: block; color: var(--so-text); font-size: 14px; margin-top: 2px; }
+.so-tbl { width: 100%; border-collapse: collapse; font-size: 13px; } .so-tbl th, .so-tbl td { padding: 9px 10px; border-bottom: 1px solid var(--so-border); text-align: right; vertical-align: middle; } .so-tbl th { font-size: 12px; color: var(--so-muted); font-weight: 700; }
+.so-fn { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.so code, .so .so-code { direction: ltr; unicode-bidi: embed; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; background: var(--so-surface2); padding: 2px 6px; border-radius: 6px; user-select: all; word-break: break-all; }
+.so ol { margin: 0; padding-inline-start: 22px; line-height: 2; font-size: 13.5px; }
+.so small { color: var(--so-muted); }
+.so-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--so-border); padding-bottom: 8px; }
+.so-tab { padding: 8px 14px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--so-muted); font: inherit; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+.so-tab.on { background: var(--so-soft); color: var(--so-primary); border-color: var(--so-primary); }
+.so-f { display: grid; gap: 4px; font-size: 12.5px; color: var(--so-muted); }
+.so-in { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--so-border); background: var(--so-surface); color: var(--so-text); font: inherit; font-size: 13.5px; }
+textarea.so-in { resize: vertical; line-height: 1.7; }
+.so-card img { display: block; }

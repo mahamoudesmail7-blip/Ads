@@ -63,6 +63,8 @@ import { dbStore } from './services/amb/productAnalyticsStore.js';
 import { prisma } from './prisma.js';
 import ambPagesRoutes from './routes/ambPages.js';
 import ambTiktokRoutes from './routes/ambTiktok.js';
+import socialRoutes from './routes/social.js';
+import socialMediaPublicRoutes from './routes/socialMediaPublic.js';
 import dailyTasksRoutes from './routes/dailyTasks.js';
 import productStrategyRoutes from './routes/productStrategy.js';
 import { startDailyTasksScheduler } from './services/dailyTasks/scheduler.js';
@@ -98,6 +100,7 @@ import { startBudgetBumpScheduler } from './services/amb/budgetBumpOrchestrator.
 import { startAutoScaleScheduler } from './services/amb/autoScale.js';
 import { startAmbCloneScheduler } from './services/amb/cloneScheduler.js';
 import { startLaunchScheduler } from './services/amb/launchScheduler.js';
+import { startSocialScheduler } from './services/social/socialScheduler.js';
 import { startCreativeFactoryScheduler } from './services/creativeFactory/scheduler.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -156,6 +159,8 @@ app.use('/api/amb-media/pages', ambPagesRoutes); // product-page projects (copy 
 app.use('/api/product-strategy', productStrategyRoutes); // AI Product Targeting & Creative Strategy — analysis + text only, never writes to Meta
 app.use('/api/daily-tasks', dailyTasksRoutes); // تاسكات اليوم — daily work distribution between media buyers (settings rows only, no Meta writes)
 app.use('/api/amb-tiktok', ambTiktokRoutes); // TikTok campaigns (wizard → launch), ADMIN only
+app.use('/api/social-media', socialMediaPublicRoutes); // PUBLIC signed media links (Meta fetches Story pictures / designed images / videos here) — token-authorised, read-only
+app.use('/api/social', socialRoutes); // AI Social Media — Page publishing connection (own OAuth + encrypted storage, separate from the ads connection), ADMIN only
 app.use('/api/amb-media', ambMediaRoutes); // AMB smart media tools for the launch wizard (provider keys now; finder/AI later)
 app.use('/api/product-analytics', productAnalyticsRoutes(dbStore(prisma))); // «تحليل المنتجات»: read-only analytics; product costs / courier sheets / merged names live in «pa:» settings rows
 app.use('/api/creative-factory', creativeFactoryRoutes); // AI Creative Factory — AI product-image creation (see routes/creativeFactory.js)
@@ -227,6 +232,7 @@ startDailyTasksScheduler();
 // acts on jobs already in PUBLISHING status (set exclusively by an explicit
 // user approval via startLaunchQueue()); every object it creates is PAUSED.
 startLaunchScheduler();
+startSocialScheduler(); // AI Social Media: plan + publish (SIMULATION unless the owner switches to LIVE) + results
 // AI Creative Factory — 8s tick that drives the image-generation job worker
 // (and resumes jobs after a restart). No-ops when nothing is queued; never
 // calls the image provider unless a job needs it.
