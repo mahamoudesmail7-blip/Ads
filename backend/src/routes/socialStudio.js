@@ -22,8 +22,8 @@ const bad = ST.bad;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const dateArg = (v, d) => { if (v === undefined || v === '') return d; if (!DATE.test(String(v))) throw bad('تاريخ غير صالح (YYYY-MM-DD).'); return String(v); };
 const itemId = (req) => { if (!ST.itemDate(req.params.id)) throw bad('معرّف المحتوى غير صالح.'); return req.params.id; };
-const EDITABLE = new Set(['PLANNED', 'NEEDS_MEDIA', 'EXCLUDED', 'SKIPPED', 'FAILED']);
-const publicItem = (i) => ({ id: i.id, date: i.date, pageId: i.pageId, pageName: i.pageName, kind: i.kind, status: i.status, scheduledAt: i.scheduledAt, time: String(i.scheduledAtLocal).slice(11), productId: i.productId, productName: i.productName, text: i.text, source: i.source, note: i.note, media: i.media, link: i.link || null, edited: !!i.edited, error: i.error, postId: i.postId, publishedAt: i.publishedAt || null, simulatedAt: i.simulatedAt || null, attempts: i.attempts, metrics: i.metrics || null, requests: i.requests || null, facts: i.facts || null });
+const EDITABLE = new Set(['PLANNED', 'PENDING_REVIEW', 'NEEDS_MEDIA', 'EXCLUDED', 'SKIPPED', 'FAILED']);
+const publicItem = (i) => ({ id: i.id, date: i.date, pageId: i.pageId, pageName: i.pageName, kind: i.kind, status: i.status, scheduledAt: i.scheduledAt, time: String(i.scheduledAtLocal).slice(11), productId: i.productId, productName: i.productName, text: i.text, source: i.source, note: i.note, media: i.media, link: i.link || null, edited: !!i.edited, error: i.error, postId: i.postId, publishedAt: i.publishedAt || null, simulatedAt: i.simulatedAt || null, attempts: i.attempts, metrics: i.metrics || null, requests: i.requests || null, facts: i.facts || null, campaignId: i.campaignId || null, videoId: i.videoId || null, round: i.round || null });
 const counts = (items) => { const o = {}; for (const i of items) { o[i.status] = (o[i.status] || 0) + 1; } return o; };
 
 router.get('/overview', asyncRoute(async (_req, res) => {

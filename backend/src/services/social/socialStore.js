@@ -49,12 +49,12 @@ const stateFallback = () => ({ alerts: [], lastTickAt: null, lastPlanAt: null, l
 export const getState = () => readOnly(STATE_ROW, stateFallback);
 export const mutateState = (fn) => mutateRow(STATE_ROW, stateFallback, fn);
 /** severity: info | warn | error. Repeated identical alerts within 6 h are merged (count++), so one failing page cannot flood the list. */
-export function pushAlert({ severity = 'warn', code, message, pageId = null, itemId = null }) {
+export function pushAlert({ severity = 'warn', code, message, pageId = null, itemId = null, campaignId = null }) {
   return mutateState((s) => {
     const now = Date.now(); s.alerts = (s.alerts || []).slice(-199);
-    const same = s.alerts.find((a) => !a.ack && a.code === code && a.pageId === pageId && now - Date.parse(a.at) < 6 * 3600_000);
+    const same = s.alerts.find((a) => !a.ack && a.code === code && a.pageId === pageId && (a.campaignId || null) === campaignId && now - Date.parse(a.at) < 6 * 3600_000);
     if (same) { same.count = (same.count || 1) + 1; same.at = new Date(now).toISOString(); same.message = message; return same; }
-    const a = { id: crypto.randomBytes(4).toString('hex'), severity, code, message: String(message).slice(0, 300), pageId, itemId, at: new Date(now).toISOString(), count: 1, ack: false };
+    const a = { id: crypto.randomBytes(4).toString('hex'), severity, code, message: String(message).slice(0, 300), pageId, itemId, campaignId, at: new Date(now).toISOString(), count: 1, ack: false };
     s.alerts.push(a); return a;
   });
 }

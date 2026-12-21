@@ -16,6 +16,7 @@ import { getPageToken, getStatusLite, adsQuotaHot, flagPage } from './socialAuth
 import { sgPost, sgUpload, throttleState, liveAllowed, startRun } from './socialGraph.js';
 import { resolveMedia } from './socialMedia.js';
 import { addDays, cairoDate } from '../amb/dailyPlanTime.js';
+import { canPublishItem } from './socialCampaigns.js';
 
 export const MAX_ATTEMPTS = 3;
 export const REEL_DAILY_CAP = 25; // Meta: 30 API-published Reels per Page per 24 h — we keep a margin
@@ -45,7 +46,7 @@ export function validateItem(item) {
   const m = item.media || { type: 'none' };
   if (item.kind === 'reel' && m.type !== 'video') return 'الـ Reel محتاج فيديو.';
   if (item.kind === 'story' && !['image', 'video'].includes(m.type)) return 'الاستوري محتاج صورة أو فيديو.';
-  if (m.type !== 'none' && !/^https:\/\//i.test(m.url || '') && !/^blob:pp\/[A-Za-z0-9_-]{3,60}\/(?:img|vid)_[0-9a-f]{8}$/.test(m.url || '')) return 'رابط الميديا لازم يكون https.';
+  if (m.type !== 'none' && !/^https:\/\//i.test(m.url || '') && !/^blob:pp\/[A-Za-z0-9_-]{3,60}\/(?:img|vid)_[0-9a-f]{8}$/.test(m.url || '') && !/^r2:ws\/\d+\/campaigns\//.test(m.url || '')) return 'رابط الميديا لازم يكون https.';
   if (item.kind === 'post' && m.type === 'none' && !String(item.text || '').trim()) return 'البوست فاضي.';
   return null;
 }
@@ -86,7 +87,11 @@ export async function publishItem(id, { now = new Date(), force = false, deps = 
   const page = (await getStatusLite()).pages.find((p) => p.id === item.pageId);
   if (!page || !page.hasToken) { await mark({ status: 'SKIPPED', error: 'الصفحة مش مربوطة.' }); return { status: 'SKIPPED' }; }
   if (page.fetchError) { await mark({ status: 'SKIPPED', error: `الصفحة محتاجة مراجعة: ${page.fetchError}` }); return { status: 'SKIPPED' }; }
-  if (!pageCfg(cfg, item.pageId).enabled && !force) return { status: item.status, deferred: true, reason: 'الصفحة متوقفة.' };
+  if (!pageCfg(cfg, item.pageId).enabled && !force && !item.campaignId) return { status: item.status, deferred: true, reason: 'الصفحة متوقفة.' };
+  if (item.campaignId) { // a product-publishing campaign item: only while its campaign is live, and a video only once per Page per round
+    const g = await canPublishItem(item);
+    if (!g.ok) { if (g.skip) { await mark({ status: 'SKIPPED', error: g.reason }); return { status: 'SKIPPED', reason: g.reason }; } return { status: item.status, deferred: true, reason: g.reason }; }
+  }
 
   // 2. fresh facts
   const prod = (await loadProducts({ cfg, ids: [item.productId] }))[0];
@@ -98,7 +103,7 @@ export async function publishItem(id, { now = new Date(), force = false, deps = 
   }
   // 3. duplicates
   const recent = (await rangeItems(addDays(item.date, -30), item.date)).filter((h) => h.pageId === item.pageId && h.id !== id && ['PUBLISHED', 'PUBLISHING', 'SIMULATED'].includes(h.status) && h.text).map((h) => h.text);
-  if (item.kind !== 'story' && item.text && isDuplicate(item.text, recent)) { await mark({ status: 'SKIPPED', error: 'نص مكرر على نفس الصفحة.' }); return { status: 'SKIPPED' }; }
+  if (item.kind !== 'story' && !(item.campaignId && item.kind === 'reel') && item.text && isDuplicate(item.text, recent)) { await mark({ status: 'SKIPPED', error: 'نص مكرر على نفس الصفحة.' }); return { status: 'SKIPPED' }; }
   const invalid = validateItem(item);
   if (invalid) { await mark({ status: 'FAILED', error: invalid, retryAfter: null, attempts: MAX_ATTEMPTS }); return { status: 'FAILED', reason: invalid }; }
 

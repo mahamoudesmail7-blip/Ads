@@ -8,7 +8,7 @@ import { rangeItems, addItems, newItemId } from './socialStore.js';
 import { getStatusLite } from './socialAuth.js';
 import { addDays, cairoDate, dueAtTime } from '../amb/dailyPlanTime.js';
 
-const ACTIVE = new Set(['PLANNED', 'NEEDS_MEDIA', 'PUBLISHING', 'PUBLISHED', 'SIMULATED', 'UNKNOWN', 'EXCLUDED', 'SKIPPED', 'FAILED']);
+const ACTIVE = new Set(['PLANNED', 'PENDING_REVIEW', 'NEEDS_MEDIA', 'PUBLISHING', 'PUBLISHED', 'SIMULATED', 'UNKNOWN', 'EXCLUDED', 'SKIPPED', 'FAILED']);
 export const slotKey = (i) => `${i.pageId}|${i.kind}|${String(i.scheduledAtLocal)}`;
 const hash = (s) => parseInt(fingerprint(s).slice(0, 8), 16);
 

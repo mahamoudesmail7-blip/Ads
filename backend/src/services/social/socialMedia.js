@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { prisma } from '../../prisma.js';
 import { currentWorkspaceOrOwner, OWNER_WORKSPACE_ID } from '../../tenancy/context.js';
+import { r2KeyOf, presignGet } from './socialStorage.js';
 
 const CONTEXT = 'ai-social-media/media-link/v1';
 const nodeRequire = createRequire(import.meta.url);
@@ -147,6 +148,8 @@ ${tspans}</svg>`;
  */
 export async function resolveMedia(item, { deps = {} } = {}) {
   const m = item.media || { type: 'none' }; if (m.type === 'none' || !m.url) return { media: m, publicLink: true };
+  const r2key = r2KeyOf(m.url); // a campaign video in the private bucket: Meta gets a short-lived presigned link straight to R2 (no bytes through this server)
+  if (r2key) { const s = presignGet(r2key, { ttlSec: 24 * 3600 }); return { media: { ...m, url: s.url }, publicLink: true }; }
   const ref = blobKeyOf(m.url);
   const loadSource = async () => {
     if (ref) { const b = await readBlob(ref); if (!b) throw new Error('الصورة مش موجودة في المخزن.'); return b.data; }

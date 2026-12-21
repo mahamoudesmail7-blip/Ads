@@ -12,6 +12,7 @@ import { getStatusLite, adsQuotaHot, getPageToken, pagesRetryDue, refreshPages }
 import { sgGet, throttleState, startRun } from './socialGraph.js';
 import { addDays, cairoDate } from '../amb/dailyPlanTime.js';
 import { purgeComposed } from './socialMedia.js';
+import { campaignTick } from './socialCampaigns.js';
 
 export const TICK_MS = 60_000;
 export const MAX_PUBLISH_PER_TICK = 3;
@@ -30,6 +31,7 @@ export async function runSocialTick({ now = new Date(), deps = {} } = {}) {
     if (!st.connected) return { ...out, skipped: 'not-connected' };
     try { if (await pagesRetryDue(now.getTime())) await refreshPages({ auto: true, now: now.getTime() }); } catch { /* recorded; never blocks the tick */ }
     out.recovered = await recoverStuck({ now });
+    try { await campaignTick({ now }); } catch (e) { logger.error('SOCIAL_CAMPAIGN_TICK_FAILED', { message: e.message }); } // ending warning / completion → alert + wait for the owner (local bookkeeping, no Meta call)
     if (!cfg.enabled) return { ...out, skipped: 'automation-off' };
     const state = await getState();
 

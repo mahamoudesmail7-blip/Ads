@@ -7,6 +7,7 @@ import { asyncRoute } from '../middleware/errorHandler.js';
 import { logger } from '../logger.js';
 import * as SA from '../services/social/socialAuth.js';
 import studioRoutes from './socialStudio.js';
+import campaignRoutes from './socialCampaigns.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('ADMIN'));
@@ -15,6 +16,10 @@ const STATE_COOKIE = 'social_oauth_state';
 const IS_PROD = process.env.NODE_ENV === 'production';
 const BACK = '/ai-media-buyer.html#social';
 const graphMsg = (e) => { const p = []; if (e.graphType) p.push(`type=${e.graphType}`); if (e.graphCode != null) p.push(`code=${e.graphCode}`); if (e.graphSubcode != null) p.push(`subcode=${e.graphSubcode}`); if (e.fbtraceId) p.push(`fbtrace_id=${e.fbtraceId}`); return p.length ? `${e.message} [${p.join(', ')}]` : e.message; };
+
+import * as R2 from '../services/social/socialStorage.js';
+router.get('/storage', (req, res) => res.json(R2.status()));
+router.post('/storage/check', asyncRoute(async (req, res) => res.json(await R2.checkConnection())));
 
 router.get('/status', asyncRoute(async (req, res) => {
   let redirectUri = null; try { redirectUri = SA.redirectUriFor(req); } catch { /* shown as missing */ }
@@ -62,6 +67,7 @@ router.post('/refresh-pages', asyncRoute(async (_req, res) => {
 /** Forgets the PUBLISHING connection only. The ads connection is untouched; nothing is revoked at Meta. */
 router.post('/disconnect', asyncRoute(async (_req, res) => res.json(await SA.disconnect())));
 
+router.use('/campaigns', campaignRoutes); // «حملات نشر المنتجات» — product publishing campaigns (same ADMIN gate)
 router.use('/', studioRoutes); // plan / content / controls / results (same ADMIN gate)
 
 export default router;

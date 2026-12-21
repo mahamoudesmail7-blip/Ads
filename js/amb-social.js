@@ -1,6 +1,7 @@
 // AMB «AI Social Media» — connect the Pages, control each Page on its own, plan + preview + edit the content, switch automatic publishing on/off, follow the results.
 // Safe by default: the mode is SIMULATION (a dry run that sends NOTHING to Meta) until the server's LIVE gate AND the owner's switch are both on.
 import { api } from './api-client.js';
+import { mountCampaigns } from './amb-social-campaigns.js';
 
 const B = '/api/social';
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,7 +10,7 @@ const KIND = { post: 'بوست', story: 'استوري', reel: 'Reel' };
 const ST = { READY_UNTESTED: ['جاهز — لسه ماتجرّبش', 'warn'], NEEDS_PERMISSION: ['ناقص صلاحية', 'bad'], NO_ROLE: ['مفيش صلاحية على الصفحة', 'bad'], NO_PAGE_TOKEN: ['مفيش توكن للصفحة', 'bad'], UNAVAILABLE: ['مش متاحة', 'bad'] };
 const IST = { PLANNED: ['مجدول', ''], NEEDS_MEDIA: ['محتاج ميديا', 'warn'], EXCLUDED: ['مستبعد', ''], PUBLISHING: ['بيتنشر…', 'warn'], PUBLISHED: ['اتنشر ✓', 'ok'], SIMULATED: ['محاكاة ✓', 'ok'], FAILED: ['فشل', 'bad'], SKIPPED: ['اتخطّى', 'warn'], UNKNOWN: ['مش معروف — راجع الصفحة', 'bad'] };
 const EDITABLE = new Set(['PLANNED', 'NEEDS_MEDIA', 'EXCLUDED', 'SKIPPED', 'FAILED']);
-const TABS = [['overview', 'النظرة العامة'], ['pages', 'الصفحات والربط'], ['content', 'المحتوى والخطة'], ['products', 'المنتجات والعروض'], ['results', 'النتائج']];
+const TABS = [['overview', 'النظرة العامة'], ['pages', 'الصفحات والربط'], ['content', 'المحتوى والخطة'], ['products', 'المنتجات والعروض'], ['campaigns', 'حملات نشر المنتجات'], ['results', 'النتائج']];
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso || '—'; } };
 const chip = (t, k = '') => `<span class="so-chip ${k}">${esc(t)}</span>`;
 
@@ -28,6 +29,7 @@ export async function mountSocial(panel, opts = {}) {
   async function loadTab() {
     if (S.tab === 'content') { const today = new Date(); const to = new Date(today.getTime() + (S.range === 'week' ? 6 : 0) * 86400000); const f = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
       S.items = await api.get(`${B}/items`, { from: f(today), to: f(to), ...(S.fPage ? { pageId: S.fPage } : {}), ...(S.fStatus ? { status: S.fStatus } : {}) }).catch((e) => { say(e.message, 'bad'); return { items: [] }; }); }
+    if (S.tab === 'pages') S.storage = await api.get(`${B}/storage`).catch(() => null);
     if (S.tab === 'products' && !S.products) S.products = (await api.get(`${B}/products`).catch(() => ({ products: [] }))).products;
     if (S.tab === 'results') S.results = await api.get(`${B}/results`, { days: 7 }).catch(() => null);
   }
@@ -45,7 +47,7 @@ export async function mountSocial(panel, opts = {}) {
   function overview() {
     const o = S.ov; if (!o) return '<div class="so-msg bad">مش قادر أقرأ الحالة.</div>';
     const t = o.today.byStatus; const n = (k) => t[k] || 0;
-    const alerts = (o.alerts || []).map((a) => `<div class="so-msg ${a.severity === 'error' ? 'bad' : a.severity === 'info' ? '' : 'warn'}" style="display:flex;justify-content:space-between;gap:8px;"><span>${esc(a.message)}${a.count > 1 ? ` (×${a.count})` : ''}</span><button class="so-btn sm" data-ack="${esc(a.id)}">تمام</button></div>`).join('');
+    const alerts = (o.alerts || []).map((a) => `<div class="so-msg ${a.severity === 'error' ? 'bad' : a.severity === 'info' ? '' : 'warn'}" style="display:flex;justify-content:space-between;gap:8px;"><span>${esc(a.message)}${a.count > 1 ? ` (×${a.count})` : ''}</span>${a.campaignId ? `<button class="so-btn sm primary" data-gocamp>افتح حملات النشر</button>` : ''}<button class="so-btn sm" data-ack="${esc(a.id)}">تمام</button></div>`).join('');
     return `<div class="so-card"><div class="so-chead"><span>النهارده (${esc(o.today.date)})</span><small>آخر دورة: ${o.lastTickAt ? esc(fmt(o.lastTickAt)) : 'لسه'}</small></div><div class="so-cbody"><div class="so-grid">
       <div class="so-kv">كل المحتوى<b>${o.today.total}</b></div><div class="so-kv">مجدول<b>${n('PLANNED')}</b></div><div class="so-kv">اتنشر<b>${n('PUBLISHED')}</b></div><div class="so-kv">محاكاة<b>${n('SIMULATED')}</b></div><div class="so-kv">فشل / مش معروف<b>${n('FAILED') + n('UNKNOWN')}</b></div><div class="so-kv">الأسبوع الجاي<b>${o.week.total}</b></div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="so-btn primary" data-plan="1" ${S.busy ? 'disabled' : ''}>جهّز خطة اليوم</button><button class="so-btn" data-plan="7" ${S.busy ? 'disabled' : ''}>جهّز خطة الأسبوع</button><button class="so-btn" data-act="tick" ${S.busy ? 'disabled' : ''}>شغّل دورة دلوقتي</button></div>
@@ -75,7 +77,16 @@ export async function mountSocial(panel, opts = {}) {
     return `<div class="so-card"><div class="so-chead"><span><label style="cursor:pointer"><input type="checkbox" data-en="${esc(p.id)}" ${c.enabled ? 'checked' : ''} ${p.hasToken ? '' : 'disabled'}> <b>${esc(p.name)}</b></label> ${chip(cap[0], cap[1])}</span>
       <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><span class="so-fn">${fns}</span><small>${c.enabled ? `${c.counts.post} بوست · ${c.counts.story} استوري · ${c.counts.reel} Reel` : 'متوقفة'}</small><button class="so-btn sm" data-open="${esc(p.id)}">${open ? 'إغلاق' : 'التحكم'}</button></span></div>${body}</div>`;
   }
-  function pagesTab() { return `${connection()}${S.st?.connected ? S.st.pages.map(pageCard).join('') : ''}`; }
+  function storageCard() {
+    const g = S.storage; if (!g) return '';
+    const ok = g.configured; const lc = g.lastCheck;
+    const chipK = !ok ? chip('مش متوصّل', 'bad') : lc ? (lc.ok ? chip('متوصّل ✓', 'ok') : chip('الفحص فشل', 'bad')) : chip('مظبوط — لسه ماتفحصش', 'warn');
+    return `<div class="so-card"><div class="so-chead"><span>تخزين الفيديوهات (Cloudflare R2) ${chipK}${g.test ? ' ' + chip('تجريبي', 'warn') : ''}</span><small>خاص · لينكات مؤقتة · بيانات الفيديو بس في Neon</small></div><div class="so-cbody">
+      ${ok ? `<div>Bucket: <b>${esc(g.bucket)}</b> · ${esc(g.endpointHost || '')} · الحد الأقصى للفيديو ${g.maxVideoMb} ميجا${lc ? ` · آخر فحص: ${esc(fmt(lc.at))} (${lc.ms}ms)${lc.ok ? '' : ' — ' + esc(lc.error || '')}` : ''}</div>` : `<div class="so-msg bad">التخزين مش متوصّل — <b>رفع الفيديوهات الجديدة متوقف</b> (مش بنخزّنها في Neon). الفيديوهات القديمة الموجودة في Neon شغالة عادي.<br>ناقص على السيرفر: <code>${esc((g.missing || []).join(' · ') || '—')}</code></div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="so-btn sm primary" data-act="storcheck" ${ok && !S.busy ? '' : 'disabled'}>فحص الاتصال (بيكتب ملف صغير ويمسحه)</button></div>
+      <details style="margin-top:10px;"><summary>إعداد CORS المطلوب على الـ Bucket (للرفع المباشر من المتصفح)</summary><pre dir="ltr" style="white-space:pre-wrap;font-size:12px;">${esc(g.corsHint || '')}</pre></details></div></div>`;
+  }
+  function pagesTab() { return `${storageCard()}${connection()}${S.st?.connected ? S.st.pages.map(pageCard).join('') : ''}`; }
 
   function itemCard(i) {
     const s = IST[i.status] || [i.status, '']; const editable = EDITABLE.has(i.status);
@@ -113,17 +124,23 @@ export async function mountSocial(panel, opts = {}) {
   }
 
   function render() {
-    const body = { overview, pages: pagesTab, content: contentTab, products: productsTab, results: resultsTab }[S.tab]();
-    panel.innerHTML = `${header()}${msgBox()}${body}`; wire();
+    const body = S.tab === 'campaigns' ? '<div data-camphost></div>' : { overview, pages: pagesTab, content: contentTab, products: productsTab, results: resultsTab }[S.tab]();
+    panel.innerHTML = `${S.tab === 'campaigns' ? header() : header() + msgBox()}${body}`; wire();
+    if (S.tab === 'campaigns') { // the campaigns tab keeps its own state: one persistent element that is moved into the page (not rebuilt) on every render
+      if (!S.campEl) { S.campEl = document.createElement('div'); S.camp = mountCampaigns(S.campEl, { pages: () => S.st?.pages || [], goTab: async (t) => { S.tab = t; S.msg = null; if (t === 'pages' && !S.products) S.products = (await api.get(`${B}/products`).catch(() => ({ products: [] }))).products; await loadTab(); render(); } }); } else S.camp?.refresh?.();
+      panel.querySelector('[data-camphost]')?.appendChild(S.campEl);
+    }
   }
 
   // ------------------------------------------------------------------ wiring
   const $$ = (sel, fn) => panel.querySelectorAll(sel).forEach(fn);
   function wire() {
     $$('[data-tab]', (b) => b.addEventListener('click', async () => { S.tab = b.dataset.tab; S.msg = null; if (S.tab === 'pages' && !S.products) S.products = (await api.get(`${B}/products`).catch(() => ({ products: [] }))).products; await loadTab(); render(); }));
+    panel.querySelector('[data-act="storcheck"]')?.addEventListener('click', () => guard('بفحص التخزين…', async () => { S.storage = await api.post(`${B}/storage/check`, {}); say(S.storage.lastCheck?.ok ? 'التخزين شغال ✅ (كتابة وقراءة ولينك مؤقت).' : `الفحص فشل: ${S.storage.lastCheck?.error || ''}`, S.storage.lastCheck?.ok ? 'ok' : 'bad'); render(); }));
     panel.querySelector('[data-act="auto"]')?.addEventListener('click', () => guard('بغيّر حالة النشر الأوتوماتيك…', async () => { const on = !S.ov.config.enabled; await api.post(`${B}/automation`, { enabled: on }); say(on ? 'النشر الأوتوماتيك اشتغل (محاكاة لو الوضع محاكاة).' : 'النشر الأوتوماتيك اتوقف.'); await refresh(); }));
     $$('[data-plan]', (b) => b.addEventListener('click', () => guard('بجهّز الخطة (بيكتب المحتوى بالمصري)…', async () => { const r = await api.post(`${B}/plan`, { days: Number(b.dataset.plan) }); say(`اتجهّز ${r.created} عنصر${r.notes?.length ? ' — ' + r.notes.join(' | ') : ''}`, r.created ? 'ok' : 'warn'); await refresh(); })));
     panel.querySelector('[data-act="tick"]')?.addEventListener('click', () => guard('بشغّل دورة…', async () => { const r = await api.post(`${B}/tick`, {}); say(`الدورة خلصت: ${r.planned || 0} اتخطط · ${r.simulated || 0} محاكاة · ${r.published || 0} اتنشر${r.skipped ? ' — ' + r.skipped : ''}`); await refresh(); }));
+    $$('[data-gocamp]', (b) => b.addEventListener('click', () => { S.tab = 'campaigns'; S.msg = null; render(); }));
     $$('[data-ack]', (b) => b.addEventListener('click', async () => { await api.post(`${B}/alerts/ack`, { id: b.dataset.ack }).catch(() => {}); await refresh(); }));
     panel.querySelector('[data-ackall]')?.addEventListener('click', async () => { await api.post(`${B}/alerts/ack`, { all: true }).catch(() => {}); await refresh(); });
     panel.querySelector('[data-act="verify"]')?.addEventListener('click', () => guard('بفحص الصفحات (قراءة بس)…', async () => { const r = await api.post(`${B}/verify`, { deep: false }); say(r.stoppedBy ? `الفحص وقف: ${r.stoppedBy}` : `تم فحص ${r.checked} صفحة (قراءة بس).`, r.stoppedBy ? 'warn' : 'ok'); await refresh(); }));
