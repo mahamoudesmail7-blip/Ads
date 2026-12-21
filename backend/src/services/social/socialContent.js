@@ -9,7 +9,11 @@ export const MAX_LEN = { post: 600, story: 110, reel: 300 };
 export function shortName(name, { maxWords = 5, maxChars = 38 } = {}) {
   let n = String(name || '').replace(/\s+/g, ' ').trim();
   const cut = n.search(/\s[–—\-|:]\s|[،,:|]|\sمع\s|\sبتصميم\s|\sمزود\s/); if (cut > 6) n = n.slice(0, cut).trim();
-  const words = n.split(' '); if (words.length > maxWords) n = words.slice(0, maxWords).join(' ');
+  let words = n.split(' ');
+  if (words.length > maxWords) { words = words.slice(0, maxWords); n = words.join(' '); }
+  // never end on a dangling connector / lone number ("… تثبت على", "… بدون", "… وأجهزة", "… 3")
+  while (words.length > 2 && /^(على|بدون|مع|في|من|الى|إلى|عن|ب|ل|و\S*|\d+|[0-9٠-٩]+)$/.test(words[words.length - 1])) words.pop();
+  n = words.join(' ');
   if (n.length > maxChars) { n = n.slice(0, maxChars); n = n.slice(0, Math.max(n.lastIndexOf(' '), 8)); }
   return n.replace(/[\s–—\-|:،,]+$/, '').trim() || String(name || '').slice(0, maxChars);
 }
