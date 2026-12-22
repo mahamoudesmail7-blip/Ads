@@ -233,9 +233,26 @@ export async function startUpload(id, { name = 'video', size, mime = 'video/mp4'
   const p = R2.presignPut(key, { ttlSec: 3600 });
   return { videoId: vid, upload: { method: 'PUT', url: p.url, headers: { 'Content-Type': ct }, expiresInSec: p.expiresInSec }, maxBytes: R2.maxVideoBytes() };
 }
+/** A retry of the SAME file: same reservation (so retries never pile up against the 100-video limit), a fresh short-lived link. If it was already registered (the answer got lost), say so. */
+export async function renewUpload(id, videoId) {
+  if (!R2.isConfigured()) throw new R2.StorageNotConnected();
+  const c = await getCampaign(id); if (!c) throw bad('الحملة مش موجودة.', 404);
+  const done = (c.videos || []).find((v) => v.id === videoId); if (done) return { done: true, video: publicVideo(done) };
+  const p = (c.pending || []).find((x) => x.id === videoId); if (!p) throw bad('الرفع ده مش مسجّل (ممكن يكون اتلغى أو انتهت صلاحيته).', 404);
+  const g = R2.presignPut(p.key, { ttlSec: 3600 });
+  return { done: false, videoId, upload: { method: 'PUT', url: g.url, headers: { 'Content-Type': vidMime(p.ext) }, expiresInSec: g.expiresInSec }, maxBytes: R2.maxVideoBytes() };
+}
+/** Gives up on an unfinished upload: removes the half-uploaded object and the reservation. Never touches a registered video. */
+export async function abortUpload(id, videoId) {
+  const c = await getCampaign(id); if (!c) throw bad('الحملة مش موجودة.', 404);
+  if ((c.videos || []).some((v) => v.id === videoId)) return false; // already a real video — only "delete video" may remove it
+  const p = (c.pending || []).find((x) => x.id === videoId); if (!p) return false;
+  await R2.del(p.key).catch(() => {}); await mutateOne(id, (x) => { x.pending = (x.pending || []).filter((y) => y.id !== videoId); }); return true;
+}
 /** Step 2: the browser finished the PUT — check the object really exists, is the size we reserved, is a real MP4/MOV and is not a duplicate; then register it. */
 export async function completeUpload(id, videoId, { durationSec = null } = {}) {
   const c0 = await getCampaign(id); if (!c0) throw bad('الحملة مش موجودة.', 404);
+  const already = (c0.videos || []).find((v) => v.id === videoId); if (already) return publicVideo(already); // a repeated 'complete' (lost answer) is harmless
   const p = (c0.pending || []).find((x) => x.id === videoId); if (!p) throw bad('الرفع ده مش مسجّل (ممكن يكون انتهت صلاحيته).', 404);
   const drop = async () => { await R2.del(p.key); await mutateOne(id, (x) => { x.pending = (x.pending || []).filter((y) => y.id !== videoId); }); };
   const h = await R2.head(p.key); if (!h) throw bad('الفيديو ماوصلش للتخزين — جرّب ترفعه تاني.', 409);

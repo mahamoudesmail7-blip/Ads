@@ -265,3 +265,6 @@ html:has(.cpx), body:has(.cpx), .amb-main:has(.cpx), .amb-app:has(.cpx) { overfl
 body:has(.cpx), html.is-embedded body:has(.cpx) { animation: none !important; transform: none !important; }
 .cpx-foot { margin-inline-start: 72px; }
 .cpx-ms-box.locked { cursor: default; background: var(--pxs); } .cpx-ms-box.locked:hover { border-color: var(--so-border); }
+/* uploads: total progress, per-file rows, retry */
+.cp-upsum { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 14px; margin-top: 8px; } .cp-upsum b { font-size: 15px; } .cp-upsum .so-btn { margin-inline-start: auto; }
+.cp-bartot { height: 10px; } .cp-uperr { grid-column: 1 / -1; font-size: 13px; line-height: 1.5; } .cp-up.error { padding: 4px 0; border-bottom: 1px dashed var(--so-border); } .cp-up small .cp-x { position: static; }

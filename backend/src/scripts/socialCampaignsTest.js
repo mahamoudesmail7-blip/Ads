@@ -330,6 +330,37 @@ try {
     ok('re-planning twice more keeps the same number of items and the published one', s7.length === s6.length && s7.filter((i) => i.status === 'SIMULATED').length === 1 && !dup(s7), `${s6.length} → ${s7.length}`);
     await call('POST', `/${c.id}/end`); await call('DELETE', `/${c.id}`);
   }
+
+  console.log('12. Uploads: retry with the SAME reservation + fresh link, abort/cleanup, idempotent complete, parallel uploads');
+  { const c = (await call('POST', '/', { productId: ids.P })).body.campaign; const pend = async () => ((await CP.getCampaign(c.id)).pending || []).length; const vids = async () => (await CP.getCampaign(c.id)).videos;
+    const A = mp4('s12-a'); const i1 = await call('POST', `/${c.id}/videos/init`, { name: 'a.mp4', size: A.length, mime: 'video/mp4', durationSec: 12 }); const vid = i1.body.videoId;
+    const r1 = await call('POST', `/${c.id}/videos/${vid}/renew`, {}); const r2 = await call('POST', `/${c.id}/videos/${vid}/renew`, {}); const r3 = await call('POST', `/${c.id}/videos/${vid}/renew`, {});
+    ok('renew gives a fresh presigned link for the SAME video id / key', r1.status === 200 && r1.body.done === false && r1.body.videoId === vid && r1.body.upload.url.split('?')[0] === i1.body.upload.url.split('?')[0] && r1.body.upload.url.includes('X-Amz-Signature='));
+    ok('three retries of one file keep ONE reservation (retries never pile up against the 100-video limit)', (await pend()) === 1 && r2.status === 200 && r3.status === 200, String(await pend()));
+    const pr = await fetch(r3.body.upload.url, { method: 'PUT', headers: r3.body.upload.headers, body: A }); ok('the renewed link accepts the bytes', pr.status === 200);
+    const f1 = await call('POST', `/${c.id}/videos/${vid}/complete`, { durationSec: 12 }); const f2 = await call('POST', `/${c.id}/videos/${vid}/complete`, { durationSec: 12 });
+    ok('complete works, and a repeated complete (lost answer) is harmless — still ONE video', f1.status === 201 && f2.status === 201 && f2.body.video.id === vid && (await vids()).length === 1 && (await pend()) === 0);
+    const r4 = await call('POST', `/${c.id}/videos/${vid}/renew`, {}); ok('renew of an already registered video answers done:true (no re-upload)', r4.status === 200 && r4.body.done === true && r4.body.video.id === vid);
+    ok('renew of an unknown / malformed id is refused', (await call('POST', `/${c.id}/videos/vid_deadbeef/renew`, {})).status === 404 && (await call('POST', `/${c.id}/videos/zzz/renew`, {})).status === 400);
+    // abort: half-uploaded object + reservation are removed, a real video is never touched
+    const B = mp4('s12-b'); const i2 = await call('POST', `/${c.id}/videos/init`, { name: 'b.mp4', size: B.length, mime: 'video/mp4' }); await fetch(i2.body.upload.url, { method: 'PUT', headers: i2.body.upload.headers, body: B });
+    const keyB = [...r2m.objects.keys()].find((k) => k.includes(i2.body.videoId)); ok('the half-uploaded object exists before the abort', !!keyB);
+    const ab = await call('DELETE', `/${c.id}/videos/${i2.body.videoId}/pending`); ok('abort removes the object and the reservation', ab.body.ok === true && ![...r2m.objects.keys()].some((k) => k.includes(i2.body.videoId)) && (await pend()) === 0);
+    ok('a second abort is harmless (false), and aborting a REGISTERED video does nothing', (await call('DELETE', `/${c.id}/videos/${i2.body.videoId}/pending`)).body.ok === false && (await call('DELETE', `/${c.id}/videos/${vid}/pending`)).body.ok === false && (await vids()).length === 1 && [...r2m.objects.keys()].some((k) => k.includes(vid)));
+    // the same file again → refused after the upload, the stray copy is deleted, nothing left reserved
+    const i3 = await call('POST', `/${c.id}/videos/init`, { name: 'a-again.mp4', size: A.length, mime: 'video/mp4' }); await fetch(i3.body.upload.url, { method: 'PUT', headers: i3.body.upload.headers, body: A });
+    const f3 = await call('POST', `/${c.id}/videos/${i3.body.videoId}/complete`, {}); ok('uploading the SAME file again is refused (409) and leaves no stray object or reservation', f3.status === 409 && (await vids()).length === 1 && (await pend()) === 0 && ![...r2m.objects.keys()].some((k) => k.includes(i3.body.videoId)));
+    // 3 uploads at the same time + a late completion after a "network drop" (PUT never happened → complete says so, the retry succeeds)
+    const bufs = [0, 1, 2, 3, 4, 5].map((n) => mp4('s12-p' + n));
+    const flow = async (buf, n) => { const i = await call('POST', `/${c.id}/videos/init`, { name: `p${n}.mp4`, size: buf.length, mime: 'video/mp4' }); await fetch(i.body.upload.url, { method: 'PUT', headers: i.body.upload.headers, body: buf }); return call('POST', `/${c.id}/videos/${i.body.videoId}/complete`, {}); };
+    const par = []; for (let k = 0; k < bufs.length; k += 3) par.push(...(await Promise.all(bufs.slice(k, k + 3).map((b, j) => flow(b, k + j)))));
+    const vs = await vids(); ok('six uploads in parallel batches of 3 all register — none lost, no duplicates', par.every((x) => x.status === 201) && vs.length === 7 && new Set(vs.map((v) => v.id)).size === 7, String(vs.length));
+    const D = mp4('s12-drop'); const i4 = await call('POST', `/${c.id}/videos/init`, { name: 'drop.mp4', size: D.length, mime: 'video/mp4' });
+    const early = await call('POST', `/${c.id}/videos/${i4.body.videoId}/complete`, {}); ok('connection dropped before the PUT finished → complete says it did not arrive (409) and KEEPS the reservation for the retry', early.status === 409 && (await pend()) === 1, JSON.stringify(early.body).slice(0, 120));
+    const rr = await call('POST', `/${c.id}/videos/${i4.body.videoId}/renew`, {}); await fetch(rr.body.upload.url, { method: 'PUT', headers: rr.body.upload.headers, body: D }); const fin4 = await call('POST', `/${c.id}/videos/${i4.body.videoId}/complete`, {});
+    ok('the retry (renew → PUT → complete) succeeds; 8 videos, nothing pending', fin4.status === 201 && (await vids()).length === 8 && (await pend()) === 0);
+    await call('POST', `/${c.id}/end`); await call('DELETE', `/${c.id}`);
+  }
 } catch (e) { fail++; console.log('  ✗ crashed:', e.stack || e.message); }
 finally {
   await cleanRows().catch(() => {}); await dropBlobs().catch(() => {});

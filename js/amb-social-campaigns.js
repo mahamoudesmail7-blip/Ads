@@ -165,12 +165,19 @@ export function mountCampaigns(root, ctx = {}) {
     const body = t === 'reel' ? `${dropzone('رفع فيديوهات Reels', `MP4 · MOV — حتى ${V.list?.limits?.maxVideoMb || 300} ميجا`, 'reel', 'video/mp4,video/quicktime,.mp4,.mov', ok)}${grid('videos', rv)}`
       : t === 'post' ? `${dropzone('رفع صور البوستات', 'JPG · PNG — حتى 10 ميجا', 'post', 'image/jpeg,image/png,.jpg,.jpeg,.png', ok)}${grid('images', im)}<div class="cp-mut">الصور دي بتتوزّع على البوستات والاستوري بالترتيب. تقدر تختار صورة لكل منشور لوحده من الجدول.</div>`
       : `<div class="cpx-two">${dropzone('رفع صور الاستوري', 'JPG · PNG — حتى 10 ميجا', 'story-img', 'image/jpeg,image/png,.jpg,.jpeg,.png', ok)}${dropzone('رفع فيديوهات الاستوري', 'MP4 · MOV — لحد 60 ثانية', 'story-vid', 'video/mp4,video/quicktime,.mp4,.mov', ok)}</div>${grid('images', im)}${sv.length ? `<div class="cp-mut" style="margin-top:6px;">فيديوهات الاستوري</div>${grid('videos', sv)}` : ''}`;
-    const ups = V.up.filter((u) => u.status !== 'done');
+    const ups = V.up;
     return `<div class="cpx-card" id="s3"><div class="cpx-h"><b>3</b><span>رفع المحتوى (صور / فيديوهات)</span></div><div class="cpx-b">
       ${storageOk() ? '' : '<div class="so-msg warn">تخزين الملفات (Cloudflare R2) مش متوصّل — رفع الملفات الجديدة متوقف.</div>'}
       <div class="cpx-tabs">${tab('story', 'صور الاستوري', im.length + sv.length)}${tab('post', 'صور البوستات', im.length)}${tab('reel', 'فيديوهات Reels', rv.length)}</div>${body}<div class="cp-ups" data-ups>${upsHtml(ups)}</div></div></div>`;
   }
-  const upsHtml = (ups) => ups.map((u) => `<div class="cp-up ${u.status}"><span class="cp-upn">${esc(u.name)}</span><div class="cp-bar"><i style="width:${Math.round((u.pct || 0) * 100)}%"></i></div><small>${u.status === 'error' ? `<span class="cp-badtxt">${esc(u.error)}</span>` : u.status === 'wait' ? 'في الانتظار' : `${Math.round((u.pct || 0) * 100)}%`}</small></div>`).join('');
+  const upsHtml = (ups) => {
+    if (!ups.length) return '';
+    const tot = ups.reduce((a, u) => a + u.f.size, 0) || 1; const got = ups.reduce((a, u) => a + u.f.size * (u.status === 'done' ? 1 : (u.pct || 0)), 0); const pct = Math.round((got / tot) * 100);
+    const n = (s) => ups.filter((u) => s.includes(u.status)).length; const bad = ups.filter((u) => u.status === 'error'); const retryable = bad.filter((u) => !u.final).length;
+    const head = `<div class="cp-upsum"><b>الإجمالي ${pct}%</b><span>${n(['done'])} من ${ups.length} اترفع</span>${n(['up', 'retry']) ? `<span>${n(['up', 'retry'])} بيترفع</span>` : ''}${n(['wait']) ? `<span>${n(['wait'])} في الانتظار</span>` : ''}${bad.length ? `<span class="cp-badtxt">${bad.length} فشل</span>` : ''}${retryable ? `<button class="so-btn" data-upretry>↻ إعادة محاولة الفاشل (${retryable})</button>` : ''}</div><div class="cp-bar cp-bartot"><i style="width:${pct}%"></i></div>`;
+    const rows = ups.map((u, i) => ({ u, i })).filter(({ u }) => ['up', 'retry', 'error'].includes(u.status)).map(({ u, i }) => `<div class="cp-up ${u.status}"><span class="cp-upn">${esc(u.name)}</span><div class="cp-bar"><i style="width:${Math.round((u.pct || 0) * 100)}%"></i></div><small>${u.status === 'error' ? `<button class="cp-x" data-updis="${i}" title="شيل من القايمة">×</button>` : `${Math.round((u.pct || 0) * 100)}%`}</small>${u.status === 'error' ? `<div class="cp-badtxt cp-uperr">${esc(u.error)}${u.tries > 1 ? ` (بعد ${u.tries} محاولات)` : ''}</div>` : u.note ? `<div class="cp-mut cp-uperr">${esc(u.note)}${u.error ? ` — ${esc(u.error)}` : ''}</div>` : ''}</div>`).join('');
+    return head + rows;
+  };
 
   // ---------------------------------------------------------------- 4. كتابة المحتوى
   function secContent(c, editable) {
@@ -388,36 +395,98 @@ export function mountCampaigns(root, ctx = {}) {
     if (!v) return null; try { v.currentTime = Math.min(1, Math.max(0.1, d / 3)); await new Promise((r) => { v.onseeked = r; setTimeout(r, 1500); }); const w = 320; const h = Math.round((v.videoHeight || 180) * (w / (v.videoWidth || 320))); const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(v, 0, 0, w, h); return await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.7)); } catch { return null; } finally { URL.revokeObjectURL(url); }
   }
   function xhrUpload(url, blob, headers) { return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('POST', url); x.withCredentials = true; for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch { /* empty */ } x.status < 300 ? res(j) : rej(new Error(j.message || `فشل الرفع (${x.status})`)); }; x.onerror = () => rej(new Error('انقطع الاتصال أثناء الرفع.')); x.send(blob); }); }
-  /** Direct browser → R2 with a short-lived presigned PUT (no cookies, no server in the middle) — the progress bar is the real upload. */
-  function xhrPut(url, blob, headers, onProg) { return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('PUT', url); for (const [k, v] of Object.entries(headers || {})) x.setRequestHeader(k, v); if (onProg) x.upload.onprogress = (e) => e.lengthComputable && onProg(e.loaded / e.total); x.onload = () => (x.status < 300 ? res() : rej(new Error(`التخزين رفض الملف (${x.status}).`))); x.onerror = () => rej(new Error('الرفع للتخزين فشل — اتأكد من إعداد CORS للـ Bucket.')); x.onabort = () => rej(new Error('الرفع اتلغى.')); x.send(blob); }); }
-  const paintUps = () => { const el = q1('[data-ups]'); if (el) el.innerHTML = upsHtml(V.up.filter((u) => u.status !== 'done')); };
+  // ---- uploads: up to 100 files, 3 at a time, automatic retries (max 3 tries, fresh link when needed), real error reasons, per-file + total progress
+  const UP_PAR = 3, UP_TRIES = 3; const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mbf = (n) => `${Math.round(n / 1048576)} ميجا`;
+  /** Direct browser → R2 with a short-lived presigned PUT (no cookies, no server in the middle) — the progress bar is the real upload. Rejects with the REAL reason. */
+  function xhrPut(url, blob, headers, onProg, u) {
+    return new Promise((res, rej) => {
+      const x = new XMLHttpRequest(); if (u) u.xhr = x; x.open('PUT', url); x.timeout = 25 * 60_000; for (const [k, v] of Object.entries(headers || {})) x.setRequestHeader(k, v);
+      let frac = 0; x.upload.onprogress = (e) => { if (e.lengthComputable) { frac = e.loaded / e.total; onProg?.(frac); } };
+      const fail = (m, st) => { const e = new Error(m); e.status = st; e.net = !st; rej(e); };
+      x.onload = () => {
+        if (x.status < 300) return res();
+        if (x.status === 403) return fail('رابط الرفع انتهت صلاحيته أو التخزين رفضه (403).', 403);
+        if (x.status === 400) return fail('التخزين رفض الطلب (400) — الملف أو الرابط غير صالح.', 400);
+        if (x.status === 429 || x.status >= 500) return fail(`التخزين مشغول أو مش متاح مؤقتًا (${x.status}).`, x.status);
+        fail(`التخزين رفض الملف (${x.status}).`, x.status);
+      };
+      x.onerror = () => fail(navigator.onLine === false ? 'مفيش اتصال بالإنترنت.' : frac > 0 ? `انقطع الاتصال أثناء الرفع (وصل ${Math.round(frac * 100)}%).` : 'تعذّر الاتصال بالتخزين — الشبكة أو إعداد CORS للـ Bucket.');
+      x.ontimeout = () => fail('انتهت مهلة الرفع (الاتصال بطيء جدًا).');
+      x.onabort = () => { const e = new Error('الرفع اتلغى.'); e.aborted = true; rej(e); };
+      x.send(blob);
+    });
+  }
+  const upBytes = (u) => u.f.size;
+  const upRetryable = (e) => !(e.aborted || [413, 415].includes(e.status) || (e.status === 409 && /اتضاف قبل كده|الحد الأقصى/.test(e.message)) || e.status === 404 && /مش موجودة/.test(e.message));
+  const waitOnline = async () => { for (let i = 0; i < 90 && navigator.onLine === false; i += 1) await sleep(1000); };
+  const titleOfName = (n) => String(n || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim().slice(0, 80);
+  async function uploadOne(u) {
+    const img = u.type === 'image'; const id = u.cid;
+    if (!img && u.dsec === undefined) { const m = await readDuration(u.f); u.dsec = Math.round(m.d || 0); u.media = m; }
+    for (let attempt = (u.tries || 0) + 1; attempt <= UP_TRIES; attempt += 1) {
+      u.tries = attempt; u.status = 'up'; u.error = null; u.note = attempt > 1 ? `محاولة ${attempt} من ${UP_TRIES}` : null; if (!u.putDone) u.pct = 0; paintUps();
+      try {
+        if (!u.putDone) {
+          let up;
+          if (img) { const init = await api.post(`${B}/${id}/images/init`, { name: u.f.name, size: u.f.size, mime: u.f.type || 'image/jpeg' }); u.imageId = init.imageId; up = init.upload; }
+          else if (!u.videoId) { const init = await api.post(`${B}/${id}/videos/init`, { name: u.f.name, size: u.f.size, mime: u.f.type || 'video/mp4', durationSec: u.dsec, purpose: u.purpose }); u.videoId = init.videoId; up = init.upload; }
+          else { const r = await api.post(`${B}/${id}/videos/${u.videoId}/renew`, {}); if (r.done) { u.status = 'done'; u.pct = 1; return; } up = r.upload; } // same reservation, fresh link
+          await xhrPut(up.url, u.f, up.headers, (p) => { u.pct = p * 0.97; paintUps(); }, u); u.putDone = true; u.pct = 0.97; paintUps();
+        }
+        if (img) await api.post(`${B}/${id}/images/${u.imageId}/complete`, {});
+        else { const r = await api.post(`${B}/${id}/videos/${u.videoId}/complete`, { durationSec: u.dsec }); const m = u.media; const jpg = await poster(m?.v, m?.url, m?.d || u.dsec).catch(() => null); if (jpg && r.video?.id) await xhrUpload(`${B}/${id}/videos/${r.video.id}/poster`, jpg, { 'Content-Type': 'image/jpeg' }).catch(() => {}); }
+        u.status = 'done'; u.pct = 1; u.error = null; u.note = null; return;
+      } catch (e) {
+        u.error = e.message || 'فشل الرفع'; u.xhr = null;
+        if (e.status === 409 && /ماوصلش/.test(e.message)) u.putDone = false; // the file did not reach the storage → upload it again
+        if (e.status === 422 || e.status === 415) { u.videoId = null; u.imageId = null; u.putDone = false; } // the server dropped the bad object
+        if (e.status === 403) u.putDone = false;
+        if (!upRetryable(e) || attempt >= UP_TRIES) { u.status = 'error'; u.final = !upRetryable(e); return; }
+        u.status = 'retry'; u.note = `هيعيد المحاولة (${attempt + 1} من ${UP_TRIES})…`; paintUps(); await sleep(1500 * attempt * attempt); await waitOnline();
+      }
+    }
+  }
+  let upPaintQ = false;
+  const paintUps = () => { if (upPaintQ) return; upPaintQ = true; requestAnimationFrame(() => { upPaintQ = false; const el = q1('[data-ups]'); if (el) el.innerHTML = upsHtml(V.up); }); };
+  const upActiveN = () => V.up.filter((u) => ['wait', 'up', 'retry'].includes(u.status)).length;
+  function upPump() {
+    while ((V.upActive || 0) < UP_PAR) {
+      const u = V.up.find((x) => x.status === 'wait'); if (!u) break; V.upActive = (V.upActive || 0) + 1; u.status = 'up';
+      uploadOne(u).catch((e) => { u.status = 'error'; u.error = e.message || 'فشل الرفع'; }).finally(() => { if (u.media?.url) { try { URL.revokeObjectURL(u.media.url); } catch { /* ignore */ } } if (u.status === 'done') u.media = null; V.upActive -= 1; paintUps(); upPump(); upIdle(); });
+    }
+  }
+  async function upIdle() {
+    if (upActiveN() || (V.upActive || 0) > 0) return; const done = V.up.filter((u) => u.status === 'done'); if (!done.length && !V.up.length) return;
+    const bad = V.up.filter((u) => u.status === 'error').length; const sameCamp = done.some((u) => u.cid === V.id) || V.up.some((u) => u.cid === V.id);
+    V.up = V.up.filter((u) => u.status === 'error');
+    if (done.length) say(bad ? `اترفع ${done.length} ملف، و${bad} فشل — اضغط «إعادة محاولة الفاشل».` : `اترفع ${done.length} ملف.`, bad ? 'warn' : 'ok'); else if (bad) say(`${bad} ملف فشل — شوف السبب تحت.`, 'warn');
+    if (sameCamp) await refresh();
+  }
   const storageOk = () => !!V.list?.storage?.canUpload;
   async function uploadFiles(files, type, purpose = 'reel') {
     if (!storageOk()) { say('تخزين الملفات (R2) مش متوصّل — الرفع متوقف.', 'bad'); render(); return; }
-    const img = type === 'image'; const max = img ? 10 * 1048576 : (V.list?.limits?.maxVideoMb || 300) * 1048576; const id = V.id;
-    const queue = [...files].map((f) => ({ f, name: f.name, pct: 0, status: 'wait', error: null })); V.up.push(...queue); paintUps();
-    for (const u of queue) {
-      if (u.f.size > max) { u.status = 'error'; u.error = `أكبر من ${Math.round(max / 1048576)} ميجا`; paintUps(); continue; }
-      u.status = 'up'; paintUps();
-      try {
-        if (img) {
-          const init = await api.post(`${B}/${id}/images/init`, { name: u.f.name, size: u.f.size, mime: u.f.type || 'image/jpeg' });
-          await xhrPut(init.upload.url, u.f, init.upload.headers, (p) => { u.pct = p * 0.97; paintUps(); });
-          await api.post(`${B}/${id}/images/${init.imageId}/complete`, {});
-        } else {
-          const m = await readDuration(u.f); const dsec = Math.round(m.d || 0);
-          const init = await api.post(`${B}/${id}/videos/init`, { name: u.f.name, size: u.f.size, mime: u.f.type || 'video/mp4', durationSec: dsec, purpose });
-          await xhrPut(init.upload.url, u.f, init.upload.headers, (p) => { u.pct = p * 0.97; paintUps(); });
-          const r = await api.post(`${B}/${id}/videos/${init.videoId}/complete`, { durationSec: dsec });
-          const jpg = await poster(m.v, m.url, m.d); if (jpg && r.video?.id) await xhrUpload(`${B}/${id}/videos/${r.video.id}/poster`, jpg, { 'Content-Type': 'image/jpeg' }).catch(() => {});
-        }
-        u.status = 'done'; u.pct = 1;
-      } catch (e) { u.status = 'error'; u.error = e.message; }
-      paintUps();
+    const img = type === 'image'; const maxMb = img ? 10 : (V.list?.limits?.maxVideoMb || 300); const max = maxMb * 1048576; const id = V.id; const cc = V.det?.campaign;
+    const capV = V.list?.limits?.maxVideos || 100; let room = img ? 1e9 : capV - (cc?.videos?.length || 0) - V.up.filter((u) => u.type === 'video' && u.cid === id && u.status !== 'error').length;
+    const known = new Set([...(img ? (cc?.images || []) : (cc?.videos || [])).map((m) => `${titleOfName(m.title)}|${m.bytes}`), ...V.up.filter((u) => u.type === type && u.cid === id && u.status !== 'error').map((u) => `${titleOfName(u.name)}|${u.f.size}`)]);
+    let skipped = 0, over = 0; const add = [];
+    for (const f of files) {
+      const key = `${titleOfName(f.name)}|${f.size}`; if (known.has(key)) { skipped += 1; continue; } // never upload the same file twice
+      const u = { f, name: f.name, type, purpose, cid: id, pct: 0, status: 'wait', error: null, tries: 0 };
+      if (f.size > max) { u.status = 'error'; u.final = true; u.error = `أكبر من ${mbf(max)}.`; }
+      else if (!img && !/^video\/(mp4|quicktime)$/i.test(f.type) && !/\.(mp4|mov)$/i.test(f.name)) { u.status = 'error'; u.final = true; u.error = 'لازم MP4 أو MOV.'; }
+      else if (!img && room <= 0) { over += 1; continue; } else if (!img) room -= 1;
+      known.add(key); add.push(u);
     }
-    V.up = V.up.filter((u) => u.status === 'error'); const bad = queue.some((u) => u.status === 'error'); say(bad ? 'بعض الملفات ماترفعتش — شوف الأخطاء تحت.' : `اترفع ${queue.length} ملف.`, bad ? 'warn' : 'ok');
-    await refresh();
+    V.up.push(...add); if (skipped || over) say(`${over ? `الحد الأقصى ${capV} فيديو للحملة — ${over} ملف اتخطّى. ` : ''}${skipped ? `${skipped} ملف اترفع قبل كده أو مكرر — اتخطّى.` : ''}`.trim(), 'warn');
+    if (skipped || over) render(); else paintUps(); upPump();
   }
+  const upRetryAll = () => { const bad = V.up.filter((u) => u.status === 'error' && !u.final); if (!bad.length) return; for (const u of bad) { u.status = 'wait'; u.tries = 0; u.error = null; u.note = null; } paintUps(); upPump(); }; // done files are never touched
+  async function upDismiss(i) {
+    const u = V.up[i]; if (!u || u.status !== 'error') return; V.up.splice(i, 1); paintUps();
+    if (u.type === 'video' && u.videoId) api.delete(`${B}/${u.cid}/videos/${u.videoId}/pending`).catch(() => {}); // drop the half-uploaded object + its reservation
+  }
+  window.addEventListener('beforeunload', (e) => { if (V.up.some((u) => ['wait', 'up', 'retry'].includes(u.status))) { e.preventDefault(); e.returnValue = ''; } });
   const itemApi = (id) => `/api/social/items/${encodeURIComponent(id)}`;
   function openModal(list, i = 0) { V.modal = { list, i }; paintModal(); }
   const allItemsList = (c) => { const r = (V.det?.items || []).filter((x) => x.status !== 'EXCLUDED').map((x) => ({ real: true, id: x.id })); if (r.length) return r; return ['reel', 'post', 'story'].flatMap((k) => previewList(c, k)); };
@@ -480,6 +549,7 @@ export function mountCampaigns(root, ctx = {}) {
     // uploads + drag & drop
     const pick = (attr, files) => { const fl = [...files]; if (!fl.length) return; if (attr === 'reel') uploadFiles(fl, 'video', 'reel'); else if (attr === 'story-vid') uploadFiles(fl, 'video', 'story'); else uploadFiles(fl, 'image'); };
     $$('[data-drop]', (d) => { const a = d.dataset.drop; d.addEventListener('click', (e) => { if (!d.classList.contains('dis') && e.target.tagName !== 'INPUT') d.querySelector('input').click(); }); d.addEventListener('dragover', (e) => { e.preventDefault(); d.classList.add('over'); }); d.addEventListener('dragleave', () => d.classList.remove('over')); d.addEventListener('drop', (e) => { e.preventDefault(); d.classList.remove('over'); if (!d.classList.contains('dis')) pick(a, e.dataTransfer.files); }); });
+    $$('[data-ups]', (el) => { if (el._upBound) return; el._upBound = true; el.addEventListener('click', (e) => { if (e.target.closest('[data-upretry]')) upRetryAll(); const d = e.target.closest('[data-updis]'); if (d) upDismiss(Number(d.dataset.updis)); }); });
     $$('[data-up]', (inp) => inp.addEventListener('change', () => { const fl = [...inp.files]; inp.value = ''; pick(inp.dataset.up, fl); }));
     $$('[data-zoom]', (b) => b.addEventListener('click', () => { V.zoom = b.dataset.zoom; paintModal(); }));
     q('[data-zx]')?.addEventListener('click', () => { V.zoom = null; paintModal(); }); q('[data-zclose]')?.addEventListener('click', (e) => { if (e.target.hasAttribute('data-zclose')) { V.zoom = null; paintModal(); } });
@@ -527,6 +597,6 @@ export function mountCampaigns(root, ctx = {}) {
 
   // ================================================================== lifecycle
   render(); refresh();
-  timer = setInterval(() => { if (!root.isConnected) return; if (V.busy || V.modal || V.zoom || V.up.some((u) => u.status === 'up' || u.status === 'wait') || document.activeElement?.closest?.('.cp input, .cp textarea, .cp select')) return; load().then(render).catch(() => {}); }, 30000);
+  timer = setInterval(() => { if (!root.isConnected) return; if (V.busy || V.modal || V.zoom || V.up.some((u) => ['up', 'wait', 'retry'].includes(u.status)) || document.activeElement?.closest?.('.cp input, .cp textarea, .cp select')) return; load().then(render).catch(() => {}); }, 30000);
   return { refresh, destroy() { clearInterval(timer); } };
 }
