@@ -292,6 +292,44 @@ try {
   await call('POST', `/${c7.id}/end`); await call('DELETE', `/${c7.id}`);
   ok('…the images of the deleted campaign are gone from R2', ![...r2m.objects.keys()].some((k) => k.includes(c7.id)));
   ok('the scheduler tick wires the campaign tick (static)', /campaignTick/.test((await import('node:fs')).readFileSync(join(__dirname, '../services/social/socialScheduler.js'), 'utf8')));
+
+  const calls0_11 = calls.filter((x) => x.method === 'POST' && /\/(feed|photos|videos|video_reels|photo_stories)$/.test(x.path)).length;
+  console.log('11. Pages added / removed on a RUNNING campaign: no duplicates, history kept (the 24-item scenario)');
+  { const c = (await call('POST', '/', { productId: ids.P })).body.campaign;
+    for (let i = 0; i < 3; i += 1) await upload(c.id, mp4('s11-' + i), `k${i}.mp4`); await putImage(c.id, png('s11'));
+    await call('PATCH', `/${c.id}`, { pageIds: ['111', '222'], startDate: D(2), durationDays: 3, kinds: { reel: true, post: true, story: true }, videoPlan: { perDay: 1, firstTime: '10:00', gapHours: 4 }, posts: { perDay: 1, mode: 'MANUAL', firstTime: '12:00', manualTexts: ['سطر أول\nسطر تاني\n\nhttps://example.com/p'] }, stories: { perDay: 2, mode: 'MANUAL', firstTime: '13:00', gapHours: 3, manualTexts: ['اطلب دلوقتي', 'الدفع عند الاستلام'] } });
+    const act = await call('POST', `/${c.id}/activate`); ok('24-item campaign activates', act.status === 200, JSON.stringify(act.body).slice(0, 160));
+    const items = async () => (await call('GET', `/${c.id}`)).body.items.filter((i) => i.status !== 'EXCLUDED');
+    const slot = (i) => `${i.pageId}|${i.kind}|${i.date} ${i.time}`; const full = (i) => `${slot(i)}|${i.mediaId || ''}|${i.text}`;
+    const dup = (a) => a.length !== new Set(a.map(slot)).size; const byPage = (a, p) => a.filter((i) => i.pageId === p);
+    const s0 = await items(); ok('2 Pages x (3 reels + 3 posts + 6 stories) = 24 items, no duplicated slot', s0.length === 24 && !dup(s0), `${s0.length}`);
+    // repeated saves that change nothing in the plan → items are byte-for-byte the same (same ids)
+    await call('PATCH', `/${c.id}`, { notes: 'a' }); await call('PATCH', `/${c.id}`, { notes: 'b', pageIds: ['111', '222'] }); await call('PATCH', `/${c.id}`, { pageIds: ['222', '111'] });
+    const s1 = await items(); ok('repeated saves (notes, same Pages, Pages in another order) change nothing — same 24 ids', s1.length === 24 && JSON.stringify(s1.map((i) => i.id).sort()) === JSON.stringify(s0.map((i) => i.id).sort()));
+    // remove Page 222: only its unsent items go
+    await call('PATCH', `/${c.id}`, { pageIds: ['111'] }); const s2 = await items();
+    ok('removing a Page cancels only that Page\'s items (12 left, all of the other Page)', s2.length === 12 && s2.every((i) => i.pageId === '111'), `${s2.length}`);
+    ok('the other Page\'s items are untouched (same ids, times, media, texts)', JSON.stringify(byPage(s0, '111').map((i) => i.id + full(i)).sort()) === JSON.stringify(s2.map((i) => i.id + full(i)).sort()));
+    // add it back: only the new Page's items are generated, with its ORIGINAL times
+    await call('PATCH', `/${c.id}`, { pageIds: ['111', '222'] }); const s3 = await items();
+    ok('adding the Page back generates only its 12 items — total 24, no duplicates', s3.length === 24 && !dup(s3), `${s3.length}`);
+    ok('the first Page kept the very same items (ids unchanged)', JSON.stringify(byPage(s3, '111').map((i) => i.id).sort()) === JSON.stringify(byPage(s0, '111').map((i) => i.id).sort()));
+    ok('the re-added Page got its original slots, texts and media', JSON.stringify(byPage(s3, '222').map(full).sort()) === JSON.stringify(byPage(s0, '222').map(full).sort()));
+    ok('hand-written texts are intact (one multi-line post per day)', s3.filter((i) => i.kind === 'post').every((i) => i.text.startsWith('سطر أول\nسطر تاني')));
+    // a Page with history: what was already published stays and is never planned twice
+    const p222 = byPage(s3, '222').find((i) => i.kind === 'post'); const sent = await call('POST', `/${c.id}/items/${encodeURIComponent(p222.id)}/publish-now`, { confirm: true }); ok('one item of that Page is published (SIMULATION)', sent.status === 200 && sent.body.item.status === 'SIMULATED');
+    await call('PATCH', `/${c.id}`, { pageIds: ['111'] }); const s4 = await items();
+    ok('removing the Page keeps its published item (history) and drops only the unsent ones', byPage(s4, '222').length === 1 && byPage(s4, '222')[0].status === 'SIMULATED' && byPage(s4, '111').length === 12, `${s4.length}`);
+    await call('PATCH', `/${c.id}`, { pageIds: ['111', '222'] }); const s5 = await items(); const p5 = byPage(s5, '222');
+    ok('adding it again never re-plans or re-publishes the published slot (still 12 items, exactly one SIMULATED, no duplicate slot)', p5.length === 12 && p5.filter((i) => i.status === 'SIMULATED').length === 1 && !dup(s5), `${p5.length}`);
+    ok('nothing was sent to Facebook during all of this', calls.filter((x) => x.method === 'POST' && /\/(feed|photos|videos|video_reels|photo_stories)$/.test(x.path)).length === calls0_11);
+    // overlapping saves that DO change the plan (queued, never interleaved)
+    await Promise.all([1, 2, 3].map((n) => call('PATCH', `/${c.id}`, { posts: { firstTime: `1${n}:00` } }))); const s6 = await items();
+    ok('three overlapping saves that change the plan leave no duplicated slot', !dup(s6), `${s6.length}`);
+    await call('POST', `/${c.id}/replan`); await call('POST', `/${c.id}/replan`); const s7 = await items();
+    ok('re-planning twice more keeps the same number of items and the published one', s7.length === s6.length && s7.filter((i) => i.status === 'SIMULATED').length === 1 && !dup(s7), `${s6.length} → ${s7.length}`);
+    await call('POST', `/${c.id}/end`); await call('DELETE', `/${c.id}`);
+  }
 } catch (e) { fail++; console.log('  ✗ crashed:', e.stack || e.message); }
 finally {
   await cleanRows().catch(() => {}); await dropBlobs().catch(() => {});

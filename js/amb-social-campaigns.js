@@ -131,7 +131,6 @@ export function mountCampaigns(root, ctx = {}) {
   function pagesMulti(c, pages, editable) {
     if (!pages.length) return '<div class="cp-mut">مفيش صفحات مربوطة. اربطها من «الصفحات والربط».</div>';
     const sel = new Set(c.pageIds || []); const chosen = pages.filter((p) => sel.has(p.id)); const dis = editable ? '' : 'disabled';
-    if (c.status !== 'DRAFT') return `<div class="cpx-ms-box locked">${chosen.map((p) => `<span class="cpx-ms-chip"><span class="cpx-av">f</span>${esc(p.name)}</span>`).join('') || '<span class="cpx-ms-ph">—</span>'}<span class="cpx-ms-caret">🔒</span></div><div hidden>${chosen.map((p) => `<input type="checkbox" data-pg="${esc(p.id)}" checked disabled>`).join('')}</div><small class="cp-mut">الصفحات بتتغيّر في المسودة بس. تغييرها على حملة شغّالة بيكرر المنشورات، فاقفلها وانشئ حملة جديدة لو عايز صفحات تانية.</small>`;
     const chips = chosen.slice(0, 4).map((p) => `<span class="cpx-ms-chip"><span class="cpx-av">f</span>${esc(p.name)}${editable ? `<em data-msrm="${esc(p.id)}" title="شيل">×</em>` : ''}</span>`).join('') + (chosen.length > 4 ? `<span class="cpx-ms-more">+${chosen.length - 4}</span>` : '');
     return `<div class="cpx-ms ${V.pgOpen ? 'open' : ''}" data-ms><div class="cpx-ms-box" data-msopen>${chips || '<span class="cpx-ms-ph">اختار صفحة أو أكتر…</span>'}<span class="cpx-ms-caret">▾</span></div>
       <div class="cpx-ms-panel" ${V.pgOpen ? '' : 'hidden'}><input class="so-in" data-msq placeholder="ابحث عن صفحة بالاسم…" autocomplete="off">

@@ -26,6 +26,15 @@ export const MAX_VIDEOS = 100; export const MAX_VIDEO_BYTES = 120 * 1024 * 1024;
 export const ENDING_WARN_DAYS = 3;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/; const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const REMOVABLE = new Set(['PLANNED', 'PENDING_REVIEW', 'NEEDS_MEDIA']); // unsent items a re-plan may replace
+/** One planner run per campaign at a time (two overlapping saves used to clear + add twice → duplicated items). */
+const planLocks = new Map();
+async function withPlanLock(id, fn) {
+  const prev = planLocks.get(id) || Promise.resolve(); let release; const mine = new Promise((r) => { release = r; }); const chain = prev.then(() => mine); planLocks.set(id, chain);
+  await prev;
+  try { return await fn(); } finally { release(); if (planLocks.get(id) === chain) planLocks.delete(id); }
+}
+/** Everything that changes WHAT or WHEN content is planned — except the Pages (those are synced separately, per Page). */
+const planSig = (x) => JSON.stringify([x.kinds, x.startDate, x.durationDays, x.distribute, x.videoPlan, x.posts, x.stories, x.reels, x.buyLink, x.appendLink]);
 const SENT = new Set(['PUBLISHED', 'PUBLISHING', 'SIMULATED', 'UNKNOWN']);
 const MODES = ['AI', 'MANUAL', 'AI_REVIEW']; const ON_END = ['ASK', 'WAIT', 'STOP'];
 export const STATUS_AR = { DRAFT: 'مسودة', ACTIVE: 'جاري النشر', PAUSED: 'متوقفة', AWAITING_DECISION: 'اكتملت — في انتظار قرارك', ENDED: 'منتهية' };
@@ -143,8 +152,11 @@ export async function updateCampaign(id, patch, { now = new Date() } = {}) {
       await mutateOne(id, (x) => { x.productId = prod.id; x.productName = prod.name; if (/^حملة /.test(x.name)) x.name = `حملة ${prod.name}`.slice(0, 80); });
     }
   }
-  const c = await mutateOne(id, (x) => { if (x.status === 'ENDED') throw bad('الحملة منتهية — مينفعش تتعدّل.', 409); const wasActive = x.status === 'ACTIVE'; applyPatch(x, patch); distribute(x); return { ...x, _wasActive: wasActive }; });
-  if (c._wasActive) await planCampaign(id, { now });
+  const c = await mutateOne(id, (x) => { if (x.status === 'ENDED') throw bad('الحملة منتهية — مينفعش تتعدّل.', 409); const wasActive = x.status === 'ACTIVE'; const sigBefore = planSig(x); const pagesBefore = [...(x.pageIds || [])]; applyPatch(x, patch); distribute(x); return { ...x, _wasActive: wasActive, _sigBefore: sigBefore, _sigAfter: planSig(x), _pagesBefore: pagesBefore }; });
+  if (c._wasActive) {
+    if (c._sigBefore !== c._sigAfter) await planCampaign(id, { now }); // schedule / content settings changed → rebuild the unsent plan
+    else { const added = (c.pageIds || []).filter((p) => !c._pagesBefore.includes(p)); const removed = c._pagesBefore.filter((p) => !(c.pageIds || []).includes(p)); if (added.length || removed.length) await syncPages(id, { added, removed, now }); } // pages only → touch only those Pages
+  }
   return getCampaign(id);
 }
 export async function removeCampaign(id) {
@@ -409,13 +421,31 @@ async function clearItems(c, pred) {
 }
 
 // ---------------------------------------------------------------- planning (idempotent: removes the unsent plan and rebuilds it from what is left)
-export async function planCampaign(id, { now = new Date(), deps = {} } = {}) {
+export async function planCampaign(id, opts = {}) { return withPlanLock(id, () => planInner(id, opts)); }
+/** A Page was added / removed on a RUNNING campaign: cancel only that Page's unsent items, and plan only the new Page. Everything else is left byte-for-byte as it was. */
+export async function syncPages(id, { added = [], removed = [], now = new Date() } = {}) {
+  return withPlanLock(id, async () => {
+    const c = await getCampaign(id); if (!c || c.status !== 'ACTIVE') return { removed: 0, plan: null };
+    let gone = 0; if (removed.length) gone = await clearItems(c, (i) => removed.includes(i.pageId) && REMOVABLE.has(i.status));
+    const plan = added.length ? await planInner(id, { now, addOnly: added }) : null; return { removed: gone, plan };
+  });
+}
+/** The planned times of a day that no existing item already covers (each existing item covers the nearest planned time). */
+function uncoveredTimes(times, kept) {
+  const left = times.map((t) => ({ t, m: toMin(t) }));
+  for (const k of kept) { const km = toMin(String(k.scheduledAtLocal).slice(11)); let bi = -1; let bd = Infinity; left.forEach((x, i) => { const dd = Math.abs(x.m - km); if (dd < bd) { bd = dd; bi = i; } }); if (bi >= 0) left.splice(bi, 1); }
+  return left.map((x) => x.t);
+}
+async function planInner(id, { now = new Date(), deps = {}, addOnly = null } = {}) {
   const c0 = await getCampaign(id); const out = { created: 0, videos: 0, posts: 0, stories: 0, missed: 0, notes: [] };
   if (!c0 || c0.status !== 'ACTIVE') return out;
-  await clearItems(c0, (i) => REMOVABLE.has(i.status) && !(i.edited && i.kind !== 'reel'));
+  if (!addOnly) await clearItems(c0, (i) => REMOVABLE.has(i.status) && (!(i.edited && i.kind !== 'reel') || !(c0.pageIds || []).includes(i.pageId))); // unsent items of removed Pages go too, even hand-written ones
   const cfg = await getConfig(); const st = await getStatusLite(); const prod = (await loadProducts({ cfg, ids: [c0.productId] }))[0];
   if (!prod || !prod.eligible) { out.notes.push('المنتج مش متاح — الحملة محتاجة مراجعة.'); return out; }
-  const pages = c0.pageIds.map((pid) => st.pages.find((p) => p.id === pid)).filter((p) => p && p.hasToken && !p.fetchError);
+  const pagesAll = c0.pageIds.map((pid) => st.pages.find((p) => p.id === pid)).filter((p) => p && p.hasToken && !p.fetchError);
+  // a Page keeps its time-stagger slot for good (it used to be the list position, so adding/removing a Page re-timed the others)
+  const slots = {}; { const live = new Set(c0.pageIds || []); const old = c0.pageSlots || {}; for (const k of Object.keys(old)) if (live.has(k)) slots[k] = old[k]; const used = new Set(Object.values(slots)); for (const pid of c0.pageIds || []) if (slots[pid] === undefined) { let n = 0; while (used.has(n)) n += 1; slots[pid] = n; used.add(n); } if (JSON.stringify(slots) !== JSON.stringify(old)) await mutateOne(id, (x) => { x.pageSlots = slots; }); }
+  const pages = addOnly ? pagesAll.filter((p) => addOnly.includes(p.id)) : pagesAll;
   if (!pages.length) { out.notes.push('مفيش صفحات سليمة في الحملة.'); return out; }
   const today = cairoDate(now); const nowMs = now.getTime(); const begin = c0.startDate > today ? c0.startDate : today;
   const keep = await campaignItems(c0); const taken = new Set(keep.map(slotKey));
@@ -436,8 +466,8 @@ export async function planCampaign(id, { now = new Date(), deps = {} } = {}) {
   // ---- Reels / video posts from the uploaded videos
   if (c0.kinds.reel) {
     const times = videoSlotTimes(c0.videoPlan); const videos = activeVideos(c0);
-    for (const [pi, pg] of pages.entries()) {
-      const used = usedVideo.get(pg.id) || new Set(); const queue = videos.filter((v) => !used.has(`${c0.round}:${v.id}`)); let d = begin; let guard = 0;
+    for (const pg of pages) {
+      const pi = slots[pg.id] ?? 0; const used = usedVideo.get(pg.id) || new Set(); const queue = videos.filter((v) => !used.has(`${c0.round}:${v.id}`)); let d = begin; let guard = 0;
       while (queue.length && guard < MAX_PLAN_DAYS) {
         guard += 1;
         if (weekdayOk(d, c0.videoPlan.weekdays)) {
@@ -460,11 +490,12 @@ export async function planCampaign(id, { now = new Date(), deps = {} } = {}) {
   const endDay = addDays(c0.startDate, Math.max(1, c0.durationDays) - 1); const lastVideoDay = [...created.keys()].sort().pop() || endDay; const until = lastVideoDay > endDay && c0.kinds.reel ? lastVideoDay : endDay;
   for (const kind of ['post', 'story']) {
     if (!c0.kinds[kind]) continue; const times = kind === 'post' ? postTimes(c0.posts) : storyTimes(c0.stories); if (!times.length) continue;
-    for (const [pi, pg] of pages.entries()) {
-      let n = 0;
+    for (const pg of pages) {
+      const pi = slots[pg.id] ?? 0; let n = 0;
       for (let d = begin; d <= until; d = addDays(d, 1)) {
         const hist = (await dayOf(d)).filter((i) => i.pageId === pg.id && i.kind === kind && !['SKIPPED', 'EXCLUDED'].includes(i.status)).length; let room = LIMITS[kind] - hist;
-        for (const t of times) {
+        const keptHere = (await dayOf(d)).filter((i) => i.campaignId === c0.id && i.pageId === pg.id && i.kind === kind && !['SKIPPED', 'EXCLUDED'].includes(i.status)); // already there (sent, failed, hand-written…) → never planned twice
+        for (const t of uncoveredTimes(times, keptHere)) {
           if (room <= 0) break;
           let m = chooseMedia({ kind, media, seed: `${c0.id}|${pg.id}|${d}|${t}` }); if (campImgs.length && m?.type === 'image') { const im = campImgs[(n + pi) % campImgs.length]; m = { type: 'image', url: im.url, source: 'campaign', title: im.title, mediaId: im.mediaId }; } else if (m?.type === 'video' && m.source === 'campaign') { const sv = sVids.find((x) => x.url === m.url); if (sv) m = { ...m, title: sv.title, mediaId: sv.mediaId }; }
           const it = await place(d, pg, kind, toMin(t) + pi * 3, null); if (!it) continue; room -= 1; n += 1;
