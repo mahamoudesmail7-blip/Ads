@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { prisma } from '../../prisma.js';
 import { currentWorkspaceOrOwner, OWNER_WORKSPACE_ID } from '../../tenancy/context.js';
-import { r2KeyOf, presignGet } from './socialStorage.js';
+import { r2KeyOf, presignGet, getObject as r2Get } from './socialStorage.js';
 
 const CONTEXT = 'ai-social-media/media-link/v1';
 const nodeRequire = createRequire(import.meta.url);
@@ -149,6 +149,13 @@ ${tspans}</svg>`;
 export async function resolveMedia(item, { deps = {} } = {}) {
   const m = item.media || { type: 'none' }; if (m.type === 'none' || !m.url) return { media: m, publicLink: true };
   const r2key = r2KeyOf(m.url); // a campaign video in the private bucket: Meta gets a short-lived presigned link straight to R2 (no bytes through this server)
+  if (r2key && item.kind === 'story' && m.type === 'image' && overlayText(item.text)) { // a Story picture from the private bucket with text on it: compose the PNG, then Meta gets our signed link
+    const o = await r2Get(r2key); if (!o) throw new Error('الصورة مش موجودة في التخزين.');
+    const png = composeStoryPng({ image: o.data, text: item.text });
+    const key = `social/${crypto.createHash('sha1').update(`${m.url}|${overlayText(item.text)}`).digest('hex')}.png`;
+    await putBlob(key, png, 'image/png');
+    const s = signMediaUrl(key); return { media: { ...m, url: s.url }, composed: { key, bytes: png.length }, publicLink: s.public };
+  }
   if (r2key) { const s = presignGet(r2key, { ttlSec: 24 * 3600 }); return { media: { ...m, url: s.url }, publicLink: true }; }
   const ref = blobKeyOf(m.url);
   const loadSource = async () => {

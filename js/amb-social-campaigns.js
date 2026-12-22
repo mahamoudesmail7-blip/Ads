@@ -18,13 +18,14 @@ const dur = (s) => (s ? `${String(Math.floor(s / 60)).padStart(2, '0')}:${String
 const cairoToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
 
 export function mountCampaigns(root, ctx = {}) {
-  const V = { fq: '', fs: '', view: 'list', list: null, id: null, det: null, products: null, pick: false, q: '', up: [], cal: { mode: 'week', items: null, day: null }, msg: null, busy: false, republish: false, preview: null, vidOpen: null };
+  const V = { fq: '', fs: '', view: 'list', list: null, id: null, det: null, products: null, pick: false, q: '', up: [], cal: { mode: 'week', items: null, day: null }, msg: null, busy: false, republish: false,
+    utab: 'reel', ctab: 'post', ptab: 'reel', pidx: { reel: 0, post: 0, story: 0 }, pcache: {}, ready: null, modal: null, zoom: null, prodOpen: false, pq: '', stab: 'day', showExc: false, gen: {}, angle: '', mt: { post: [], story: [], reel: [] }, mtId: null, step: 's1', saved: false };
   const say = (text, kind = 'ok') => { V.msg = { text, kind }; };
   let timer = null;
 
   async function load() {
     const r = await api.get(B).catch((e) => { say(e.message, 'bad'); return null; }); if (r) V.list = r;
-    if (V.view === 'edit' && V.id) V.det = await api.get(`${B}/${V.id}`).catch((e) => { say(e.message, 'bad'); return V.det; });
+    if (V.view === 'edit' && V.id) { V.det = await api.get(`${B}/${V.id}`).catch((e) => { say(e.message, 'bad'); return V.det; }); V.ready = await api.get(`${B}/${V.id}/readiness`).catch(() => V.ready); }
     if (V.view === 'list') V.cal.items = (await api.get(`${B}/calendar`, { from: cairoToday(), days: 7 }).catch(() => ({ items: [] }))).items;
   }
   async function refresh() { await load(); render(); }
@@ -104,157 +105,331 @@ export function mountCampaigns(root, ctx = {}) {
       <div class="cp-picklist">${V.products ? (list.length ? list.map((p) => `<button class="cp-pickrow" data-pickid="${p.id}"><b>${esc(p.name)}</b><span class="cp-mut">${p.price ? `${p.price} جنيه` : 'بدون سعر مؤكد'}${p.stockState === 'UNKNOWN' ? '' : ` · مخزون ${p.stock ?? '—'}`}</span></button>`).join('') : '<div class="cp-mut">مفيش منتجات مطابقة.</div>') : '<div class="cp-mut">بحمّل المنتجات…</div>'}</div></div></div>`;
   }
 
-  // ================================================================== EDITOR
+  // ================================================================== EDITOR — one screen, 8 linked sections (reference design)
   const pagesAll = () => (ctx.pages?.() || []).filter((p) => p.hasToken && !p.fetchError);
-  function libraryCard(c, d) {
-    const vids = (c.videos || []).filter((v) => (v.round || 1) === c.round);
-    const tiles = vids.map((v) => `<div class="cp-vid"><div class="cp-th" data-play="${esc(v.id)}">${v.poster ? `<img src="${B}/${c.id}/videos/${v.id}/poster" alt="">` : '<span>🎬</span>'}<em>${dur(v.durationSec)}</em><b>▶</b></div><div class="cp-vt" title="${esc(v.title)}">${esc(v.title)}</div><div class="cp-mut">${mb(v.bytes)}</div>${['DRAFT', 'PAUSED', 'AWAITING_DECISION', 'ACTIVE'].includes(c.status) ? `<button class="cp-x" data-vdel="${esc(v.id)}" title="مسح">×</button>` : ''}</div>`).join('');
+  const STEPS = [['s1', 'بيانات الحملة'], ['s2', 'أنواع المحتوى'], ['s3', 'رفع المحتوى'], ['s4', 'كتابة المحتوى'], ['s5', 'الجدولة'], ['s6', 'المعاينة والتفعيل']];
+  const KICON = { reel: '▶', post: '▤', story: '◔' };
+  const ANGLES = [['', 'تلقائي'], ['problem', 'المشكلة والحل'], ['benefits', 'المميزات'], ['occasion', 'مناسبات واستخدام'], ['trust', 'ثقة ودفع عند الاستلام'], ['curiosity', 'فضول وسؤال']];
+  const MAXC = { post: 3000, story: 110, reel: 2000 };
+  const mFile = (c, type, id) => `${B}/${c.id}/${type === 'images' ? 'images' : 'videos'}/${id}/file`;
+  const spacedC = (first, gap, n, max) => { const out = []; if (!/^\d\d:\d\d$/.test(first || '')) return out; const g = Math.max(30, Math.round((Number(gap) || 3) * 60)); for (let k = 0; k < Math.min(n, max); k += 1) { const m = Number(first.slice(0, 2)) * 60 + Number(first.slice(3)) + k * g; if (m > 1410) break; out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); } return out; };
+  const timesOf = (o, max) => ((o.times || []).length ? o.times : spacedC(o.firstTime, o.gapHours, Number(o.perDay) || 0, max));
+  const reelVids = (c) => (c.videos || []).filter((v) => (v.round || 1) === c.round && v.purpose !== 'story');
+  const storyVids = (c) => (c.videos || []).filter((v) => v.purpose === 'story');
+  const syncMt = () => { const c = V.det?.campaign; if (!c || V.mtId === c.id) return; V.mtId = c.id; V.mt = { post: [...(c.posts?.manualTexts || [])], story: [...(c.stories?.manualTexts || [])], reel: [...(c.reels?.manualTexts || [])] }; };
+
+  /** The campaign as the form shows it RIGHT NOW (unsaved edits included) — feeds the live preview + summary. */
+  function eff() {
+    const c = V.det?.campaign; if (!c) return null; let b = {}; try { if (V.domReady) b = gather(); } catch { b = {}; }
+    const e = { ...c, kinds: b.kinds || c.kinds, pageIds: b.pageIds || c.pageIds, notes: b.notes ?? c.notes, name: b.name || c.name, buyLink: b.buyLink ?? c.buyLink, appendLink: b.appendLink ?? c.appendLink };
+    e.posts = { ...c.posts, ...(b.posts || {}) }; e.stories = { ...c.stories, ...(b.stories || {}) }; e.reels = { ...(c.reels || {}), ...(b.reels || {}) }; e.videoPlan = { ...c.videoPlan, ...(b.videoPlan || {}) };
+    if (b.startDate) e.startDate = b.startDate; if (b.durationDays) e.durationDays = b.durationDays; return e;
+  }
+
+  // ---------------------------------------------------------------- 1. بيانات الحملة
+  function secData(c, editable) {
+    const pages = pagesAll(); const q = V.pq.trim().toLowerCase(); const list = (V.products || []).filter((p) => p.eligible && (!q || p.name.toLowerCase().includes(q) || String(p.id) === q)).slice(0, 30);
+    return `<div class="cpx-card" id="s1"><div class="cpx-h"><b>1</b><span>بيانات الحملة</span></div><div class="cpx-b">
+      <label class="cpx-f"><span>اسم الحملة <i>*</i></span><input class="so-in" data-f="name" value="${esc(c.name)}" placeholder="مثال: كشاف حفلات Bee Eye" ${editable ? '' : 'disabled'}></label>
+      <div class="cpx-f"><span>المنتج <i>*</i></span><div class="cpx-prod"><img src="${B}/product-image/${c.productId}" alt="" onerror="this.style.visibility='hidden'"><div><b>${esc(c.productName)}</b><small>ID: ${c.productId}</small></div>${c.status === 'DRAFT' ? '<button class="so-btn sm" data-prodtoggle>تغيير</button>' : ''}</div>
+        ${V.prodOpen ? `<div class="cpx-plist"><input class="so-in" data-pq2 placeholder="ابحث باسم المنتج أو الـ ID…" value="${esc(V.pq)}">${V.products ? (list.length ? list.map((p) => `<button class="cp-pickrow" data-prodpick="${p.id}"><b>${esc(p.name)}</b><span class="cp-mut">ID ${p.id} · ${p.price ? `${p.price} جنيه` : 'بدون سعر مؤكد'}</span></button>`).join('') : '<div class="cp-mut">مفيش منتجات مطابقة.</div>') : '<div class="cp-mut">بحمّل المنتجات…</div>'}</div>` : ''}</div>
+      <div class="cpx-f"><span>الصفحات <i>*</i> <small>(${(c.pageIds || []).length} مختارة)</small></span><div class="cpx-pages">${pages.length ? pages.map((p) => `<label class="cpx-pg ${(c.pageIds || []).includes(p.id) ? 'on' : ''}"><input type="checkbox" data-pg="${esc(p.id)}" ${(c.pageIds || []).includes(p.id) ? 'checked' : ''} ${editable ? '' : 'disabled'}><span class="cpx-av">f</span>${esc(p.name)}</label>`).join('') : '<div class="cp-mut">مفيش صفحات مربوطة. اربطها من «الصفحات والربط».</div>'}</div></div>
+      <label class="cpx-f"><span>ملاحظات الحملة</span><textarea class="so-in" rows="2" data-f="notes" placeholder="ملاحظات داخلية (مش بتتنشر)">${esc(c.notes || '')}</textarea></label></div></div>`;
+  }
+  // ---------------------------------------------------------------- 2. أنواع المحتوى
+  function secKinds(c, editable) {
+    const card = (k, label, sub) => `<label class="cpx-kind ${c.kinds[k] ? 'on' : ''}"><input type="checkbox" data-f="k_${k}" ${c.kinds[k] ? 'checked' : ''} ${editable ? '' : 'disabled'}><span class="cpx-ki">${KICON[k]}</span><b>${label}</b><small>${sub}</small></label>`;
+    return `<div class="cpx-card" id="s2"><div class="cpx-h"><b>2</b><span>أنواع المحتوى المطلوب نشرها</span></div><div class="cpx-b cpx-kinds">${card('reel', 'Reels', 'فيديو قصير')}${card('post', 'بوستات', 'نص / صور')}${card('story', 'Stories', 'استوري')}</div></div>`;
+  }
+  // ---------------------------------------------------------------- 3. رفع المحتوى
+  const tile = (c, type, m, idx, total, editable) => {
+    const vid = type === 'videos'; const th = vid ? (m.poster ? `<img src="${B}/${c.id}/videos/${m.id}/poster" alt="">` : '<span>🎬</span>') : `<img src="${mFile(c, 'images', m.id)}" alt="" loading="lazy">`;
+    return `<div class="cpx-tile ${m.excluded ? 'off' : ''}"><div class="cpx-th" data-zoom="${type}:${esc(m.id)}">${th}${vid ? `<em>${dur(m.durationSec)}</em><b>▶</b>` : ''}</div><div class="cpx-tt" title="${esc(m.title)}">${esc(m.title)}</div>
+      <div class="cpx-ta">${editable ? `<button title="قدّم" data-mmv="${type}:${esc(m.id)}:-1" ${idx === 0 ? 'disabled' : ''}>▶</button><button title="أخّر" data-mmv="${type}:${esc(m.id)}:1" ${idx === total - 1 ? 'disabled' : ''}>◀</button><button title="${m.excluded ? 'رجّعه' : 'استبعد'}" data-mex="${type}:${esc(m.id)}:${m.excluded ? 0 : 1}">${m.excluded ? '👁' : '🚫'}</button><button class="del" title="مسح" data-mdel="${type}:${esc(m.id)}">🗑</button>` : ''}</div></div>`;
+  };
+  const dropzone = (label, sub, attr, accept, ok) => `<div class="cpx-drop ${ok ? '' : 'dis'}" data-drop="${attr}"><span>⬆</span><b>${label}</b><small>${sub}</small><input type="file" data-up="${attr}" accept="${accept}" multiple hidden></div>`;
+  function secUpload(c, editable) {
+    const ok = storageOk() && editable; const t = V.utab; const rv = reelVids(c); const sv = storyVids(c); const im = c.images || [];
+    const tab = (k, l, n) => `<button class="cpx-tab ${t === k ? 'on' : ''}" data-utab="${k}">${l} <em>${n}</em></button>`;
+    const grid = (type, arr) => (arr.length ? `<div class="cpx-tiles">${arr.map((m, i) => tile(c, type, m, i, arr.length, editable)).join('')}</div>` : '<div class="cp-mut" style="padding:6px 2px;">لسه مفيش ملفات هنا.</div>');
+    const body = t === 'reel' ? `${dropzone('رفع فيديوهات Reels', `MP4 · MOV — حتى ${V.list?.limits?.maxVideoMb || 300} ميجا`, 'reel', 'video/mp4,video/quicktime,.mp4,.mov', ok)}${grid('videos', rv)}`
+      : t === 'post' ? `${dropzone('رفع صور البوستات', 'JPG · PNG — حتى 10 ميجا', 'post', 'image/jpeg,image/png,.jpg,.jpeg,.png', ok)}${grid('images', im)}<div class="cp-mut">الصور دي بتتوزّع على البوستات والاستوري بالترتيب. تقدر تختار صورة لكل منشور لوحده من الجدول.</div>`
+      : `<div class="cpx-two">${dropzone('رفع صور الاستوري', 'JPG · PNG — حتى 10 ميجا', 'story-img', 'image/jpeg,image/png,.jpg,.jpeg,.png', ok)}${dropzone('رفع فيديوهات الاستوري', 'MP4 · MOV — لحد 60 ثانية', 'story-vid', 'video/mp4,video/quicktime,.mp4,.mov', ok)}</div>${grid('images', im)}${sv.length ? `<div class="cp-mut" style="margin-top:6px;">فيديوهات الاستوري</div>${grid('videos', sv)}` : ''}`;
     const ups = V.up.filter((u) => u.status !== 'done');
-    return `<div class="so-card"><div class="so-chead"><span>مكتبة فيديوهات المنتج (${vids.length})</span><div><button class="so-btn primary sm" data-upbtn ${storageOk() ? '' : 'disabled title="التخزين مش متوصّل"'}>⬆ رفع فيديوهات متعددة</button><input type="file" data-upfile accept="video/mp4,video/quicktime,.mp4,.mov" multiple hidden></div></div>
-      <div class="so-cbody"><div class="cp-vids ${V.allVids ? 'all' : 'strip'}">${tiles || '<div class="cp-mut">لسه مفيش فيديوهات. ارفع حتى 100 فيديو (MP4/MOV، حتى ${d?.maxMb || 120} ميجا للفيديو) دفعة واحدة.</div>'}</div>
-      ${vids.length > 3 ? `<button class="cp-link" data-allvids>${V.allVids ? 'عرض أقل' : `عرض كل الفيديوهات (${vids.length})`}</button>` : ''}
-      <div class="cp-ups" data-ups>${upsHtml(ups)}</div>
-      ${V.preview ? `<div class="cp-modal" data-closeprev><div class="cp-mbody"><video src="${B}/${c.id}/videos/${V.preview}/file" controls autoplay playsinline></video><button class="so-btn sm">إغلاق</button></div></div>` : ''}</div></div>`;
+    return `<div class="cpx-card" id="s3"><div class="cpx-h"><b>3</b><span>رفع المحتوى (صور / فيديوهات)</span></div><div class="cpx-b">
+      ${storageOk() ? '' : '<div class="so-msg warn">تخزين الملفات (Cloudflare R2) مش متوصّل — رفع الملفات الجديدة متوقف.</div>'}
+      <div class="cpx-tabs">${tab('story', 'صور الاستوري', im.length + sv.length)}${tab('post', 'صور البوستات', im.length)}${tab('reel', 'فيديوهات Reels', rv.length)}</div>${body}<div class="cp-ups" data-ups>${upsHtml(ups)}</div></div></div>`;
   }
   const upsHtml = (ups) => ups.map((u) => `<div class="cp-up ${u.status}"><span class="cp-upn">${esc(u.name)}</span><div class="cp-bar"><i style="width:${Math.round((u.pct || 0) * 100)}%"></i></div><small>${u.status === 'error' ? `<span class="cp-badtxt">${esc(u.error)}</span>` : u.status === 'wait' ? 'في الانتظار' : `${Math.round((u.pct || 0) * 100)}%`}</small></div>`).join('');
-  function editor() {
-    const dt = V.det; if (!dt) return '<div class="so-msg warn">بحمّل الحملة…</div>';
-    const c = dt.campaign; const dist = dt.distribution; const times = dt.slotTimes || []; const stats = dt.stats; const editable = c.status !== 'ENDED'; const pages = pagesAll();
-    const f = (n, l, inner) => `<label class="cp-f"><span>${l}</span>${inner}</label>`;
-    const sel = (n, opts, cur) => `<select class="so-in" data-f="${n}">${opts.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-    const kindCard = (k, icon, label, sub) => `<label class="cp-kind ${c.kinds[k] ? 'on' : ''}"><input type="checkbox" data-f="k_${k}" ${c.kinds[k] ? 'checked' : ''} ${editable ? '' : 'disabled'}><span class="cp-ki">${icon}</span><b>${label}</b><small>${sub}</small></label>`;
+
+  // ---------------------------------------------------------------- 4. كتابة المحتوى
+  function secContent(c, editable) {
+    const t = V.ctab; const e = eff() || c; const mode = t === 'post' ? e.posts.mode : t === 'story' ? e.stories.mode || 'AI' : e.reels?.mode || 'AI'; const name = { post: 'pm', story: 'sm', reel: 'rm' }[t];
+    const tab = (k, l) => `<button class="cpx-tab ${t === k ? 'on' : ''}" data-ctab="${k}">${l}</button>`;
+    const opt = (v, l, sub) => `<label class="cpx-opt ${mode === v ? 'on' : ''}"><input type="radio" name="${name}" data-f="${name}" value="${v}" ${mode === v ? 'checked' : ''} ${editable ? '' : 'disabled'}><span><b>${l}</b><small>${sub}</small></span></label>`;
+    const list = V.mt[t] || []; const boxes = list.map((x, i) => `<div class="cpx-mt"><div class="cpx-mth"><b>${t === 'post' ? `بوست ${i + 1}` : t === 'story' ? `استوري ${i + 1}` : `وصف ${i + 1}`}</b><span><button class="so-btn sm" data-regen="${t}:${i}" title="إعادة توليد بالذكاء الاصطناعي">↻ توليد</button><button class="so-btn sm" data-mtdel="${t}:${i}">🗑</button></span></div><textarea class="so-in" rows="${t === 'story' ? 2 : 6}" data-mt="${t}" data-i="${i}" maxlength="${MAXC[t]}" placeholder="${t === 'post' ? 'اكتب البوست بالكامل — الأسطر المتعددة بتتحفظ كبوست واحد' : t === 'story' ? 'نص قصير يظهر على الاستوري' : 'وصف الـ Reel'}">${esc(x)}</textarea><div class="cpx-cc"><span data-cc>${x.length} / ${MAXC[t]}</span><span class="cpx-okc ${x.length && x.length <= MAXC[t] ? '' : 'bad'}">${x.length ? 'مناسب للنشر' : 'فاضي'}</span></div></div>`).join('');
+    const manual = mode === 'MANUAL';
+    const gen = V.gen[t] ? `<div class="cp-gen"><div class="cpx-pre">${esc(V.gen[t].text)}</div><div class="cp-mut">${V.gen[t].source === 'AI' ? 'كتبه الذكاء الاصطناعي' : 'من قوالب جاهزة'}${V.gen[t].price ? ` · السعر المؤكد ${V.gen[t].price} جنيه` : ' · بدون سعر (السعر مش مؤكد)'}</div><button class="so-btn sm primary" data-usegen="${t}">＋ استخدمه كنص يدوي</button></div>` : '';
+    return `<div class="cpx-card" id="s4"><div class="cpx-h"><b>4</b><span>كتابة المحتوى</span></div><div class="cpx-b">
+      <div class="cpx-tabs">${tab('reel', 'وصف الـ Reel')}${tab('story', 'نص الاستوري')}${tab('post', 'نص البوست')}</div>
+      <div class="cpx-opts">${opt('MANUAL', 'Manual', 'أكتب بنفسي')}${opt('AI', 'AI Automatic', 'تلقائي')}${opt('AI_REVIEW', 'AI With Approval', 'تلقائي + أعتمد')}</div>
+      ${manual ? `<div data-mlist="${t}">${boxes || '<div class="cp-mut">لسه مفيش نصوص. دوس «إضافة نص».</div>'}</div><div class="cpx-row"><button class="so-btn sm" data-mtadd="${t}" ${editable ? '' : 'disabled'}>＋ ${t === 'post' ? 'إضافة بوست منفصل' : 'إضافة نص'}</button><span class="cp-mut">${t === 'post' ? 'كل مربع = بوست مستقل، وبيتوزّعوا بالتتابع على الأيام.' : 'بيتوزّعوا بالتتابع.'}</span></div>`
+        : `<div class="cp-mut">${mode === 'AI' ? 'هيتكتب تلقائيًا بالمصري من بيانات المنتج (بدون اختراع سعر أو عرض) وهيتنشر في ميعاده.' : 'هيتكتب تلقائيًا وانت بتعتمده قبل النشر.'}</div>`}
+      <div class="cpx-row"><label class="cpx-f inl"><span>الزاوية التسويقية</span><select class="so-in" data-angle>${ANGLES.map(([v, l]) => `<option value="${v}" ${V.angle === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label><button class="so-btn primary" data-genpost="${t}">✨ إنشاء محتوى تلقائي</button></div>${gen}
+      ${t === 'post' ? `<div class="cpx-row"><label class="cpx-f inl grow"><span>رابط الشراء</span><input class="so-in" data-f="buyLink" value="${esc(c.buyLink || '')}" placeholder="https://… (اختياري)" dir="ltr"></label><label class="cp-chk"><input type="checkbox" data-f="appendLink" ${c.appendLink ? 'checked' : ''}> ضيف الرابط آخر كل بوست يدوي</label></div>` : ''}
+      </div></div>`;
+  }
+
+  // ---------------------------------------------------------------- 5. الجدولة
+  const schedRow = (c, it) => {
+    const late = ['PLANNED', 'PENDING_REVIEW'].includes(it.status) && Date.parse(it.at) < Date.now(); const editable = ['PLANNED', 'PENDING_REVIEW', 'NEEDS_MEDIA'].includes(it.status);
+    const mt = it.mediaType === 'video' ? '🎬 فيديو' : it.mediaType === 'image' ? '🖼 صورة' : '—';
+    return `<tr class="${it.status === 'EXCLUDED' ? 'off' : ''}"><td>${editable ? `<input class="so-in cpx-time" type="time" value="${esc(it.time)}" data-itime="${esc(it.id)}">` : ap(it.time)}</td><td>${KIND[it.kind]}</td><td>${esc(it.pageName)}</td><td>${mt}${it.mediaTitle ? `<div class="cp-mut">${esc(it.mediaTitle.slice(0, 22))}</div>` : ''}</td><td>${chip((IT_CHIP[it.status] || [it.status])[0], (IT_CHIP[it.status] || [])[1] || '')}${late ? chip('فات ميعاده', 'warn') : ''}${it.error ? `<div class="cp-badtxt">${esc(it.error)}</div>` : ''}</td>
+      <td class="cpx-ra"><button class="so-btn sm" data-iopen="${esc(it.id)}" title="معاينة وتعديل">👁</button>${editable ? `<button class="so-btn sm" data-iexc="${esc(it.id)}" title="استبعاد">🗑</button>` : ''}${it.status === 'EXCLUDED' ? `<button class="so-btn sm" data-ires="${esc(it.id)}" title="استرجاع">↺</button>` : ''}</td></tr>`;
+  };
+  function schedTable(c, items) {
+    if (!items.length) return `<div class="cp-mut" style="padding:8px 0;">${c.status === 'DRAFT' ? 'الجدول بيتبني أول ما تفعّل الحملة — معاينة المواعيد المتوقعة تحت.' : 'مفيش عناصر مجدولة.'}</div>`;
+    const groups = new Map(); for (const it of items) { const k = V.stab === 'week' ? `${DAYS[new Date(`${it.date}T00:00:00`).getDay()]} ${fdate(it.date)}` : it.date; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
+    return `<div class="cpx-sched">${[...groups.entries()].slice(0, 40).map(([k, arr]) => `<div class="cpx-day"><div class="cpx-dayh">${V.stab === 'week' ? esc(k) : `${DAYS[new Date(`${k}T00:00:00`).getDay()]} ${fdate(k)}`} <small>${arr.length} عنصر</small></div><table class="so-tbl"><tbody>${arr.map((it) => schedRow(c, it)).join('')}</tbody></table></div>`).join('')}</div>`;
+  }
+  function timeFields(prefix, o, label, max, min = 0) {
+    return `<div class="cpx-trow"><b>${label}</b><label><small>عدد يوميًا</small><select class="so-in" data-f="${prefix}perDay">${Array.from({ length: max + 1 - min }, (_, n) => n + min).map((n) => `<option value="${n}" ${Number(o.perDay) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label><small>أول ميعاد</small><input class="so-in" type="time" data-f="${prefix}first" value="${esc(o.firstTime || '')}"></label><label><small>الفاصل (ساعات)</small><select class="so-in" data-f="${prefix}gap">${[1, 2, 3, 4, 5, 6, 8].map((n) => `<option value="${n}" ${Number(o.gapHours) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label class="wide"><small>أو مواعيد يدوية (10:00, 14:00)</small><input class="so-in" data-f="${prefix}times" value="${esc((o.manualTimes || o.times || []).join(', '))}" placeholder="سيبها فاضية للحساب التلقائي"></label></div>`;
+  }
+  function schedDyn(c) {
+    const dt = V.det; const e = eff() || c; const stats = dt.stats; const dist = dt.distribution; const items = (dt.items || []).filter((i) => i.status !== 'EXCLUDED' || V.showExc); const rv = reelVids(c).filter((v) => !v.excluded);
+    const preview = c.status === 'DRAFT' ? `<div class="cp-sched-h">المواعيد المتوقعة يوميًا</div><div class="cp-sched">${[...(c.kinds.reel ? (dt.slotTimes || []).map((t) => `${KICON.reel} ${ap(t)}`) : []), ...(c.kinds.post ? timesOf(e.posts, 5).map((t) => `${KICON.post} ${ap(t)}`) : []), ...(c.kinds.story ? timesOf(e.stories, 5).map((t) => `${KICON.story} ${ap(t)}`) : [])].map((x) => `<div class="cp-slot"><i>${x}</i></div>`).join('') || '<span class="cp-mut">حدد مواعيد صالحة.</span>'}</div>` : '';
+    return `<div class="cp-strip"><div><small>من</small><b>${fdate(c.startDate)}</b></div><div><small>إلى</small><b>${fdate(stats.endDate)}</b></div>${c.kinds.reel ? `<div><small>فيديوهات Reels</small><b>${rv.length}</b></div><div><small>مدة نشرها</small><b>${dist.days} يوم</b></div>` : ''}</div>
+      ${preview}
+      <div class="cpx-rowh"><b>جدول النشر</b><div class="cp-seg"><button class="${V.stab === 'day' ? 'on' : ''}" data-stab="day">يومي</button><button class="${V.stab === 'week' ? 'on' : ''}" data-stab="week">أسبوعي</button></div><label class="cp-chk"><input type="checkbox" data-showexc ${V.showExc ? 'checked' : ''}> أظهر المستبعد</label></div>
+      ${schedTable(c, items)}
+      <div class="cp-mut">أي ميعاد فات وقته بيتنقل لأقرب ميعاد جاي (الفيديوهات) — مفيش محتوى بيتفقد. السيستم بيمنع ميعادين لنفس الصفحة في أقل من 4 دقايق، وبيلتزم بحدود النشر اليومية.</div>`;
+  }
+  function secSched(c) {
     const wd = c.videoPlan.weekdays;
-    const slots = times.slice(0, 5).map((t, i) => `<div class="cp-slot"><span>🎬</span><b>الفيديو ${i + 1}</b><i>${ap(t)}</i></div>`).join('<span class="cp-arrow">←</span>');
-    const needsReview = (dt.items || []).filter((i) => i.status === 'PENDING_REVIEW');
-    const manual = c.posts.mode === 'MANUAL';
-    return `<div class="cp-top"><div><button class="so-btn sm" data-back>→ العودة للحملات</button></div><div class="cp-h">${c.status === 'DRAFT' ? 'إنشاء حملة نشر منتج' : esc(c.name)} ${chip((ST_CHIP[c.status] || [c.status])[0], (ST_CHIP[c.status] || [])[1] || '')}</div></div>${msgBox()}
-      <div class="cp-grid">
-        <div class="cp-main">
-          <div class="so-card"><div class="so-chead"><span>المنتج المختار</span></div><div class="so-cbody cp-prodcard"><img src="${B}/product-image/${c.productId}" alt="" onerror="this.style.visibility='hidden'"><div><b>${esc(c.productName)}</b><div class="cp-mut">${esc(c.name)}</div>${editable ? `<input class="so-in" data-f="name" value="${esc(c.name)}" placeholder="اسم الحملة" style="margin-top:8px;">` : ''}</div></div></div>
-          <div class="so-card"><div class="so-chead"><span>نوع المحتوى المطلوب نشره</span></div><div class="so-cbody cp-kinds">${kindCard('reel', '▶', 'Reels', 'فيديوهات قصيرة')}${kindCard('post', '▤', 'بوستات', 'صور / نص')}${kindCard('story', '◔', 'Stories', 'استوري')}</div></div>
-          <div class="so-card"><div class="so-chead"><span>اختيار صفحات النشر</span><small class="cp-mut">${(c.pageIds || []).length} مختارة</small></div><div class="so-cbody cp-pages">${pages.length ? pages.map((p) => `<label class="cp-pgc"><input type="checkbox" data-pg="${esc(p.id)}" ${(c.pageIds || []).includes(p.id) ? 'checked' : ''} ${editable ? '' : 'disabled'}><span>${esc(p.name)}</span></label>`).join('') : '<div class="cp-mut">مفيش صفحات مربوطة. اربط الصفحات من «الصفحات والربط».</div>'}</div></div>
-          ${c.kinds.reel ? `<div class="so-card"><div class="so-chead"><span>إعدادات النشر والتوزيع</span></div><div class="so-cbody">
-            <div class="cp-fields">
-              ${f('startDate', 'تاريخ بداية الحملة', `<input class="so-in" type="date" data-f="startDate" value="${esc(c.startDate)}" min="${cairoToday()}">`)}
-              ${f('perDay', 'عدد الفيديوهات يوميًا', sel('perDay', [1, 2, 3, 4, 5].map((n) => [n, n]), c.videoPlan.perDay))}
-              ${f('durationDays', 'مدة النشر (أيام)', `<input class="so-in" type="number" min="1" max="120" data-f="durationDays" value="${c.durationDays}">`)}
-              ${f('firstTime', 'ميعاد أول فيديو', `<input class="so-in" type="time" data-f="firstTime" value="${esc(c.videoPlan.firstTime)}">`)}
-              ${f('gapHours', 'الفاصل بين الفيديوهات (ساعات)', sel('gapHours', [1, 2, 3, 4, 5, 6, 8].map((n) => [n, `${n} ساعات`]), c.videoPlan.gapHours))}
-              ${f('manualTimes', 'أو مواعيد يدوية (10:00, 14:00, 18:00)', `<input class="so-in" data-f="manualTimes" value="${esc((c.videoPlan.manualTimes || []).join(', '))}" placeholder="سيبها فاضية للحساب التلقائي">`)}
-            </div>
-            <div class="cp-dist"><label><input type="radio" name="dist" data-f="distribute" value="perDay" ${c.distribute !== 'duration' ? 'checked' : ''}> احسب المدة من عدد الفيديوهات يوميًا</label><label><input type="radio" name="dist" data-f="distribute" value="duration" ${c.distribute === 'duration' ? 'checked' : ''}> احسب عدد الفيديوهات يوميًا من المدة</label></div>
-            <div class="cp-wd">${DAYS.map((d, i) => `<label class="${!wd || wd.includes(i) ? 'on' : ''}"><input type="checkbox" data-wd="${i}" ${!wd || wd.includes(i) ? 'checked' : ''}>${d}</label>`).join('')}</div>
-            <div class="cp-strip"><div><small>من</small><b>${fdate(c.startDate)}</b></div><div><small>إلى</small><b>${fdate(stats.endDate)}</b></div><div><small>النشر اليومي</small><b>${times.length} فيديو</b></div><div><small>إجمالي الفيديوهات</small><b>${(c.videos || []).filter((v) => (v.round || 1) === c.round).length}</b></div><div><small>مدة الحملة</small><b>${dist.days} أيام</b></div></div>
-            <div class="cp-sched-h">جدول النشر اليومي (مثال)</div><div class="cp-sched">${slots || '<span class="cp-mut">حدد مواعيد صالحة.</span>'}</div>
-          </div></div>` : ''}
-          ${(dt.items || []).length ? `<div class="so-card"><div class="so-chead"><span>جدول الحملة (${dt.items.length})</span></div><div class="so-cbody" style="padding:0;max-height:340px;overflow:auto;"><table class="so-tbl"><thead><tr><th>الميعاد</th><th>الصفحة</th><th>النوع</th><th>الحالة</th><th>النص</th><th></th></tr></thead><tbody>${dt.items.slice(0, 120).map((i) => `<tr><td>${fdate(i.date)} · ${ap(i.time)}</td><td>${esc(i.pageName)}</td><td>${KIND[i.kind]}</td><td>${chip((IT_CHIP[i.status] || [i.status])[0], (IT_CHIP[i.status] || [])[1] || '')}${i.error ? `<div class="cp-badtxt">${esc(i.error)}</div>` : ''}</td><td class="cp-txt">${i.status === 'PENDING_REVIEW' ? `<textarea class="so-in" data-itxt="${esc(i.id)}" rows="3">${esc(i.text)}</textarea>` : esc(i.text.slice(0, 90))}</td><td>${i.status === 'PENDING_REVIEW' ? `<button class="so-btn sm primary" data-approve="${esc(i.id)}">✓ اعتمد</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
-        </div>
-        <div class="cp-side">
-          ${c.kinds.reel ? libraryCard(c, { maxMb: V.list?.limits?.maxVideoMb }) : ''}
-          ${c.kinds.post ? `<div class="so-card"><div class="so-chead"><span>إعدادات البوستات اليومية</span></div><div class="so-cbody cp-posts">
-            <label class="cp-opt"><input type="radio" name="pm" data-f="pmode" value="AI" ${c.posts.mode === 'AI' ? 'checked' : ''}><span><b>إنشاء تلقائي بالذكاء الاصطناعي</b><small>كتابة بوست جديد تلقائيًا من بيانات المنتج (بدون اختراع سعر أو عرض).</small></span></label>
-            <label class="cp-opt"><input type="radio" name="pm" data-f="pmode" value="MANUAL" ${manual ? 'checked' : ''}><span><b>إضافة البوست بنفسي</b><small>اكتب النصوص — بتتوزّع بالتتابع على الأيام.</small></span></label>
-            <label class="cp-opt"><input type="radio" name="pm" data-f="pmode" value="AI_REVIEW" ${c.posts.mode === 'AI_REVIEW' ? 'checked' : ''}><span><b>إنشاء تلقائي مع المراجعة</b><small>يتكتب البوست وانت بتعتمده قبل النشر.</small></span></label>
-            ${manual ? `<textarea class="so-in" rows="5" data-f="manualTexts" placeholder="نص بوست في كل سطر…">${esc((c.posts.manualTexts || []).join('\n'))}</textarea>` : ''}
-            <div class="cp-fields">${f('ppd', 'عدد البوستات يوميًا', sel('ppd', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), c.posts.perDay))}${f('ptimes', 'مواعيد البوستات (اختياري)', `<input class="so-in" data-f="ptimes" value="${esc((c.posts.times || []).join(', '))}" placeholder="12:00, 18:00">`)}</div>
-            <button class="so-btn" data-genpost>✨ إنشاء بوست تلقائي</button>${V.preview === null && V.genText ? '' : ''}
-            ${V.genText ? `<div class="cp-gen"><div>${esc(V.genText.text)}</div><div class="cp-mut">${V.genText.source === 'AI' ? 'كتبه الذكاء الاصطناعي' : 'من قوالب جاهزة'}${V.genText.price ? '' : ' · بدون سعر (السعر مش مؤكد)'}</div><button class="so-btn sm" data-usegen>استخدمه كنص يدوي</button> <button class="so-btn sm" data-genpost>↻ إعادة توليد</button></div>` : ''}
-            <label class="cp-chk"><input type="checkbox" data-f="cont" ${c.posts.continueAfterVideos ? 'checked' : ''}> كمّل البوستات بعد ما الفيديوهات تخلص</label></div></div>` : ''}
-          ${c.kinds.story ? `<div class="so-card"><div class="so-chead"><span>الاستوري اليومي</span></div><div class="so-cbody"><div class="cp-fields">${f('spd', 'عدد الاستوري يوميًا', sel('spd', [0, 1, 2, 3, 4, 5].map((n) => [n, n]), c.stories.perDay))}${f('stimes', 'مواعيد (اختياري)', `<input class="so-in" data-f="stimes" value="${esc((c.stories.times || []).join(', '))}" placeholder="13:00, 19:00">`)}</div><div class="cp-mut">صورة المنتج مع النص مكتوب عليها.</div></div></div>` : ''}
-          <div class="so-card"><div class="so-chead"><span>عند انتهاء الفيديوهات</span></div><div class="so-cbody cp-posts">
-            <label class="cp-opt"><input type="radio" name="oe" data-f="onEnd" value="ASK" ${c.onVideosEnd === 'ASK' ? 'checked' : ''}><span><b>إرسال تنبيه وسؤالي عن الخطوة التالية</b><small>أضيف فيديوهات جديدة أو أعيد نشرها أو أنهي الحملة.</small></span></label>
-            <label class="cp-opt"><input type="radio" name="oe" data-f="onEnd" value="WAIT" ${c.onVideosEnd === 'WAIT' ? 'checked' : ''}><span><b>انتظار رفع فيديوهات جديدة ثم الاستكمال</b><small>النشر يقف، ويكمّل لوحده أول ما أرفع فيديوهات.</small></span></label>
-            <label class="cp-opt"><input type="radio" name="oe" data-f="onEnd" value="STOP" ${c.onVideosEnd === 'STOP' ? 'checked' : ''}><span><b>إيقاف نشر الفيديوهات نهائيًا</b><small>الحملة تنتهي بعد آخر فيديو.</small></span></label>
-            <div class="cp-mut">إعادة نشر الفيديوهات السابقة بتحصل <b>بس بموافقتك الصريحة</b> — مفيش إعادة نشر تلقائي.</div></div></div>
-        </div>
-      </div>
-      <div class="cp-foot">
-        ${c.status === 'DRAFT' ? '<button class="so-btn primary" data-activate>▶ تفعيل الحملة وبدء الجدولة</button>' : ''}
-        ${c.status === 'ACTIVE' ? '<button class="so-btn" data-pause="' + esc(c.id) + '">⏸ إيقاف مؤقت</button>' : ''}
-        ${c.status === 'PAUSED' ? '<button class="so-btn primary" data-resume="' + esc(c.id) + '">▶ استكمال</button>' : ''}
-        ${['ACTIVE', 'PAUSED', 'AWAITING_DECISION'].includes(c.status) ? '<button class="so-btn" data-end="' + esc(c.id) + '">⊘ إنهاء الحملة</button>' : ''}
-        ${c.status === 'AWAITING_DECISION' ? decisionPanel(c) : ''}
-        <span class="cp-mut">${needsReview.length ? `${needsReview.length} بوست مستني اعتمادك` : ''}</span>
-      </div>`;
+    return `<div class="cpx-card" id="s5"><div class="cpx-h"><b>5</b><span>الجدولة وخطة النشر</span></div><div class="cpx-b">
+      <div class="cpx-two"><label class="cpx-f"><span>تاريخ البداية <i>*</i></span><input class="so-in" type="date" data-f="startDate" value="${esc(c.startDate)}" min="${cairoToday()}"></label><label class="cpx-f"><span>مدة الحملة (أيام)</span><input class="so-in" type="number" min="1" max="120" data-f="durationDays" value="${c.durationDays}"></label></div>
+      ${c.kinds.reel ? timeFields('', c.videoPlan, 'الفيديوهات', 5, 1) : ''}${c.kinds.post ? timeFields('p', { ...c.posts, manualTimes: c.posts.times }, 'البوستات', 5) : ''}${c.kinds.story ? timeFields('s', { ...c.stories, manualTimes: c.stories.times }, 'الاستوري', 5) : ''}
+      ${c.kinds.reel ? `<div class="cp-dist"><label><input type="radio" name="dist" data-f="distribute" value="perDay" ${c.distribute !== 'duration' ? 'checked' : ''}> احسب المدة من عدد الفيديوهات يوميًا</label><label><input type="radio" name="dist" data-f="distribute" value="duration" ${c.distribute === 'duration' ? 'checked' : ''}> احسب عدد الفيديوهات يوميًا من المدة</label></div><div class="cp-wd">${DAYS.map((d, i) => `<label class="${!wd || wd.includes(i) ? 'on' : ''}"><input type="checkbox" data-wd="${i}" ${!wd || wd.includes(i) ? 'checked' : ''}>${d}</label>`).join('')}</div>` : ''}
+      <div data-dyn="sched">${schedDyn(c)}</div></div></div>`;
+  }
+
+  // ---------------------------------------------------------------- 6. إعدادات النشر
+  function secSettings(c) {
+    const L = V.list || {}; const live = L.mode === 'LIVE'; const lock = (t, sub) => `<div class="cpx-lock"><span>✓</span><div><b>${t}</b><small>${sub}</small></div></div>`;
+    return `<div class="cpx-card" id="s6"><div class="cpx-h"><b>6</b><span>إعدادات النشر</span></div><div class="cpx-b">
+      <div class="cpx-mode"><span class="${live ? '' : 'on'}">⚗ محاكاة (تجربة)</span><span class="${live ? 'on live' : ''}">● حقيقي (فيسبوك)</span></div><div class="cp-mut">الوضع ده عام للسيستم — تفعيل الحملة <b>مبيغيّرهوش</b>. ${live && L.liveAllowed ? 'النشر الحقيقي مفتوح.' : 'النشر الحقيقي مقفول حاليًا.'}</div>
+      <div class="cpx-switch"><span>النشر الأوتوماتيك (تنفيذ الجدولة تلقائيًا)</span><i class="${L.automation ? 'on' : ''}"></i><small>${L.automation ? 'شغّال' : 'مقفول'} — بيتغيّر من الهيدر فقط</small></div>
+      <label class="cpx-switch"><span>إشعار عند نجاح كل نشر</span><input type="checkbox" data-f="notifySuccess" ${c.notifySuccess ? 'checked' : ''}><small>تنبيه داخل السيستم لكل منشور بيتنشر من الحملة دي</small></label>
+      ${lock('إشعار عند الفشل', 'دايمًا مفعّل — أي فشل بيظهر كتنبيه')}${lock('إعادة المحاولة الآمنة', 'محاولات محدودة بفاصل متزايد، ومفيش نشر مرتين لنفس العنصر حتى بعد Restart')}${lock('منع التكرار', 'نفس الفيديو مرة واحدة لكل صفحة في الجولة، ونفس النص ما بيتكررش')}${lock('حماية المخزون وحدود ميتا', 'بيوقف نشر منتج خلص، وبيهدّى لما ميتا تطلب كده، وبيسيب أولوية للإعلانات')}
+      <div class="cpx-sep"></div><b>عند انتهاء الفيديوهات</b><div class="cp-mut">تنبيه قبل آخر نشر بـ 3 أيام، وبعدها نشر الفيديوهات بيقف وبيستنى قرارك — مفيش تكرار تلقائي.</div>
+      ${[['ASK', 'إرسال تنبيه وسؤالي عن الخطوة التالية', 'أضيف فيديوهات جديدة أو أعيد جدولة القديمة أو أنهي الحملة.'], ['WAIT', 'انتظار فيديوهات جديدة ثم الاستكمال', 'النشر يقف، ويكمّل لما أرفع فيديوهات.'], ['STOP', 'إيقاف نشر الفيديوهات نهائيًا', 'الحملة تنتهي بعد آخر فيديو.']].map(([v, l, s]) => `<label class="cpx-opt ${c.onVideosEnd === v ? 'on' : ''}"><input type="radio" name="oe" data-f="onEnd" value="${v}" ${c.onVideosEnd === v ? 'checked' : ''}><span><b>${l}</b><small>${s}</small></span></label>`).join('')}
+      <label class="cp-chk"><input type="checkbox" data-f="cont" ${c.posts.continueAfterVideos ? 'checked' : ''}> كمّل البوستات والاستوري بعد ما الفيديوهات تخلص</label></div></div>`;
+  }
+
+  // ---------------------------------------------------------------- 7. المعاينة النهائية (phone)
+  function phoneHtml(p) {
+    if (!p || p.failed) return `<div class="cpx-phone"><div class="cpx-scr empty">${p?.failed ? 'مقدرتش أحمّل المعاينة.' : 'مفيش محتوى للمعاينة لسه.'}</div></div>`;
+    const m = p.media || { type: 'none' }; const vid = m.type === 'video' && m.url; const img = m.type === 'image' && m.url;
+    const media = vid ? `<video src="${esc(m.url)}" controls playsinline preload="metadata"></video>` : img ? `<img src="${esc(m.url)}" alt="">` : '';
+    const pn = esc(p.pageName || 'الصفحة'); const av = `<span class="cpx-av">${pn.slice(0, 1)}</span>`;
+    let inner;
+    if (p.kind === 'post') inner = `<div class="cpx-fb"><div class="cpx-fbh">${av}<div><b>${pn}</b><small>${p.time ? `${ap(p.time)} · ` : ''}🌐 ${p.draft ? 'معاينة تقديرية' : ''}</small></div></div><div class="cpx-fbt">${esc(p.text || '')}</div>${media ? `<div class="cpx-fbm">${media}</div>` : ''}<div class="cpx-fba"><span>👍 أعجبني</span><span>💬 تعليق</span><span>↪ مشاركة</span></div></div>`;
+    else if (p.kind === 'story') inner = `<div class="cpx-scr story">${media || '<div class="cpx-nomedia">محتاج صورة</div>'}<div class="cpx-sbar"><i></i></div><div class="cpx-top">${av}<b>${pn}</b></div>${p.overlay || p.text ? `<div class="cpx-ov">${esc(p.overlay || p.text)}</div>` : ''}</div>`;
+    else inner = `<div class="cpx-scr reel">${media || '<div class="cpx-nomedia">مفيش فيديو</div>'}<div class="cpx-top">${av}<b>${pn}</b></div>${p.text ? `<div class="cpx-cap">${esc(p.text.slice(0, 140))}</div>` : ''}</div>`;
+    return `<div class="cpx-phone"><div class="cpx-notch"></div>${inner}</div>`;
+  }
+  /** What to show in the phone for a kind: the REAL scheduled items when they exist, else an estimate built from the draft. */
+  function previewList(c, kind) {
+    const items = (V.det?.items || []).filter((i) => i.kind === kind && i.status !== 'EXCLUDED'); if (items.length) return items.map((i) => ({ real: true, id: i.id }));
+    const e = eff() || c; const pg = pagesAll().find((p) => (e.pageIds || [])[0] === p.id)?.name || 'الصفحة';
+    if (!e.kinds[kind]) return [];
+    if (kind === 'reel') { const v = reelVids(c).find((x) => !x.excluded); return [{ draft: true, p: { kind, draft: true, pageName: pg, text: (V.mt.reel || [])[0] || '', media: v ? { type: 'video', url: mFile(c, 'videos', v.id) } : { type: 'none' } } }]; }
+    const im = (c.images || []).find((x) => !x.excluded); const sv = storyVids(c).find((x) => !x.excluded);
+    const media = im ? { type: 'image', url: mFile(c, 'images', im.id) } : kind === 'story' && sv ? { type: 'video', url: mFile(c, 'videos', sv.id) } : { type: 'image', url: `${B}/product-image/${c.productId}` };
+    const text = kind === 'post' ? ((V.mt.post || [])[0] || V.gen.post?.text || 'نص البوست هيتكتب تلقائيًا من بيانات المنتج.') : ((V.mt.story || [])[0] || V.gen.story?.text || 'نص الاستوري');
+    return [{ draft: true, p: { kind, draft: true, pageName: pg, text, overlay: kind === 'story' ? text : '', media } }];
+  }
+  async function loadPreview(c, id) {
+    if (V.pcache[id]) return V.pcache[id]; const r = await api.get(`${B}/${c.id}/items/${encodeURIComponent(id)}/preview`).catch(() => null); V.pcache[id] = r?.item ? { ...r.item, draft: false } : { failed: true }; return V.pcache[id];
+  }
+  function secPreview(c) {
+    const kinds = ['reel', 'post', 'story']; const ee = eff() || c; const k = ee.kinds[V.ptab] ? V.ptab : (kinds.find((x) => ee.kinds[x]) || V.ptab); const list = previewList(c, k); const i = Math.min(V.pidx[k] || 0, Math.max(0, list.length - 1)); const cur = list[i]; let ph = null; let loading = false;
+    if (cur?.draft) ph = cur.p; else if (cur?.real) { ph = V.pcache[cur.id] || null; if (!ph) { loading = true; loadPreview(c, cur.id).then(() => paintSide()); } }
+    return `<div class="cpx-card" id="s7"><div class="cpx-h"><b>7</b><span>المعاينة النهائية</span></div><div class="cpx-b">
+      <div class="cpx-tabs">${kinds.map((x) => `<button class="cpx-tab ${k === x ? 'on' : ''}" data-ptab="${x}">${KICON[x]} ${KIND[x]}</button>`).join('')}</div>
+      <div class="cpx-pv"><button class="cpx-nav" data-pnav="1" ${i >= list.length - 1 ? 'disabled' : ''}>‹</button>${loading ? '<div class="cpx-phone"><div class="cpx-scr empty">بحمّل…</div></div>' : phoneHtml(ph)}<button class="cpx-nav" data-pnav="-1" ${i <= 0 ? 'disabled' : ''}>›</button></div>
+      <div class="cpx-dots">${list.slice(0, 12).map((_, n) => `<i class="${n === i ? 'on' : ''}"></i>`).join('')}</div><div class="cp-mut" style="text-align:center;">${list.length ? `<bdi dir="ltr">${i + 1} / ${list.length}</bdi>${cur?.draft ? ' — معاينة تقديرية قبل التفعيل' : ''}` : 'النوع ده مش مفعّل في الحملة.'}</div>
+      ${cur?.real ? `<button class="so-btn sm" data-iopen="${esc(cur.id)}">⛶ فتح المعاينة الكاملة والتعديل</button>` : ''}</div></div>`;
+  }
+  // ---------------------------------------------------------------- 8. ملخص الحملة
+  function problemsOf(c, e) {
+    const P = []; const W = []; const R = V.ready || { problems: [], warnings: [] };
+    if (!(e.pageIds || []).length) P.push('اختار صفحة واحدة على الأقل.'); if (!e.kinds.reel && !e.kinds.post && !e.kinds.story) P.push('اختار نوع محتوى واحد على الأقل.');
+    if (e.kinds.reel && !reelVids(c).filter((v) => !v.excluded).length) P.push('ارفع فيديو واحد على الأقل للـ Reels (أو شيل Reels).');
+    if (e.kinds.story && !(c.images || []).some((m) => !m.excluded) && !storyVids(c).length) P.push('الاستوري محتاج صورة أو فيديو مرفوع.');
+    if (e.kinds.post && e.posts.mode === 'MANUAL' && !(V.mt.post || []).some((x) => x.trim())) P.push('اكتب نص البوست (أو غيّر الطريقة لتلقائي).');
+    if (e.kinds.story && e.stories.mode === 'MANUAL' && !(V.mt.story || []).some((x) => x.trim())) P.push('اكتب نص الاستوري (أو غيّر الطريقة).');
+    if (e.kinds.reel && e.reels?.mode === 'MANUAL' && !(V.mt.reel || []).some((x) => x.trim())) P.push('اكتب وصف الـ Reel (أو غيّر الطريقة).');
+    for (const x of R.problems || []) if (!P.includes(x)) P.push(x); for (const x of R.warnings || []) W.push(x);
+    return { P, W };
+  }
+  function secSummary(c) {
+    const e = eff() || c; const dt = V.det; const { P, W } = problemsOf(c, e); const pages = (e.pageIds || []).map((id) => pagesAll().find((p) => p.id === id)?.name || id);
+    const rv = reelVids(c).filter((v) => !v.excluded).length; const im = (c.images || []).filter((m) => !m.excluded).length; const sv = storyVids(c).filter((v) => !v.excluded).length;
+    const kinds = ['reel', 'post', 'story'].filter((k) => e.kinds[k]).map((k) => KIND[k]).join(' + ') || '—'; const L = V.list || {};
+    const per = [e.kinds.reel ? `${(dt.slotTimes || []).length} فيديو` : '', e.kinds.post ? `${timesOf(e.posts, 5).length} بوست` : '', e.kinds.story ? `${timesOf(e.stories, 5).length} استوري` : ''].filter(Boolean).join(' · ') || '—';
+    const row = (l, v) => `<div class="cpx-sr"><span>${l}</span><b>${v}</b></div>`; const alerts = (L.alerts || []).filter((a) => a.campaignId === c.id);
+    return `<div class="cpx-card" id="s8"><div class="cpx-h"><b>8</b><span>ملخص الحملة</span></div><div class="cpx-b">
+      ${row('المنتج', esc(c.productName))}${row('الصفحات', esc(pages.join('، ') || '—'))}${row('أنواع المحتوى', kinds)}${row('فيديوهات Reels', rv)}${row('صور', im)}${row('فيديوهات استوري', sv)}${row('النشر اليومي', per)}${row('المدة', `${fdate(e.startDate)} ← ${fdate(dt.stats.endDate)}`)}${row('الوضع الحالي', L.mode === 'LIVE' ? chip('حقيقي', 'bad') : chip('محاكاة (تجربة)', 'warn'))}
+      ${P.length ? `<div class="so-msg bad"><b>لازم تتصلّح قبل التفعيل:</b><ul>${P.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : (c.status === 'DRAFT' || c.status === 'PAUSED' ? '<div class="so-msg ok">الحملة جاهزة للتفعيل ✓</div>' : '')}
+      ${W.length ? `<div class="so-msg warn"><ul>${W.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${alerts.length ? `<div class="so-msg warn"><b>تنبيهات:</b><ul>${alerts.map((a) => `<li>${esc(a.message)}</li>`).join('')}</ul></div>` : ''}
+    </div></div>`;
+  }
+  function secFoot(c) {
+    const { P } = problemsOf(c, eff() || c); const ready = !P.length;
+    return `<div class="cpx-foot"><button class="so-btn danger" data-cancel>${c.status === 'DRAFT' ? '🗑 إلغاء الحملة' : '⊘ إنهاء الحملة'}</button><button class="so-btn" data-savedraft>💾 حفظ كمسودة</button><button class="so-btn" data-fullprev>👁 معاينة شاملة</button>
+      ${c.status === 'ACTIVE' ? `<button class="so-btn" data-pause="${esc(c.id)}">⏸ إيقاف مؤقت</button>` : ''}${c.status === 'DRAFT' ? `<button class="so-btn primary big" data-activate ${ready ? '' : 'disabled title="كمّل الناقص الأول"'}>▶ تفعيل الحملة وبدء الجدولة</button>` : ''}${c.status === 'PAUSED' ? `<button class="so-btn primary big" data-resume="${esc(c.id)}" ${ready ? '' : 'disabled'}>▶ استكمال</button>` : ''}
+      ${c.status === 'AWAITING_DECISION' ? decisionPanel(c) : ''}</div>`;
   }
   function decisionPanel(c) {
-    return `<div class="cp-decision"><b>الفيديوهات خلصت — اختار:</b> <button class="so-btn sm primary" data-upbtn2 ${storageOk() ? '' : 'disabled'}>⬆ إضافة فيديوهات جديدة</button> <button class="so-btn sm" data-republish>↻ إعادة نشر الفيديوهات السابقة</button> <button class="so-btn sm" data-end="${esc(c.id)}">⊘ إنهاء</button>
-      ${V.republish ? `<div class="cp-repub"><div class="cp-fields"><label class="cp-f"><span>تاريخ البداية</span><input class="so-in" type="date" data-r="start" value="${cairoToday()}"></label><label class="cp-f"><span>فيديوهات يوميًا</span><input class="so-in" type="number" min="1" max="5" data-r="perDay" value="${c.videoPlan.perDay}"></label><label class="cp-f"><span>ميعاد أول فيديو</span><input class="so-in" type="time" data-r="first" value="${esc(c.videoPlan.firstTime)}"></label><label class="cp-f"><span>الفاصل (ساعات)</span><input class="so-in" type="number" min="1" max="12" data-r="gap" value="${c.videoPlan.gapHours}"></label></div><label class="cp-chk"><input type="checkbox" data-r="ok"> أوافق على إعادة نشر الفيديوهات السابقة على نفس الصفحات.</label> <button class="so-btn primary sm" data-republish-go>تأكيد إعادة النشر</button></div>` : ''}</div>`;
+    return `<div class="cp-decision"><b>الفيديوهات خلصت — اختار:</b> <button class="so-btn sm primary" data-gou>⬆ إضافة فيديوهات جديدة</button> <button class="so-btn sm" data-republish>↻ إعادة جدولة الفيديوهات السابقة</button> <button class="so-btn sm" data-end="${esc(c.id)}">⊘ إنهاء</button>
+      ${V.republish ? `<div class="cp-repub"><div class="cp-fields"><label class="cp-f"><span>تاريخ البداية</span><input class="so-in" type="date" data-r="start" value="${cairoToday()}"></label><label class="cp-f"><span>فيديوهات يوميًا</span><input class="so-in" type="number" min="1" max="5" data-r="perDay" value="${c.videoPlan.perDay}"></label><label class="cp-f"><span>ميعاد أول فيديو</span><input class="so-in" type="time" data-r="first" value="${esc(c.videoPlan.firstTime)}"></label><label class="cp-f"><span>الفاصل (ساعات)</span><input class="so-in" type="number" min="1" max="12" data-r="gap" value="${c.videoPlan.gapHours}"></label></div><label class="cp-chk"><input type="checkbox" data-r="ok"> أوافق على إعادة نشر الفيديوهات السابقة على نفس الصفحات.</label> <button class="so-btn primary sm" data-republish-go>تأكيد إعادة الجدولة</button></div>` : ''}</div>`;
+  }
+
+  // ---------------------------------------------------------------- the item modal (full preview + edit + per-item media + the single trial)
+  function modalHtml(c) {
+    const M = V.modal; if (!M) return ''; const cur = M.list[M.i]; let body = '';
+    if (!cur) body = '<div class="cp-mut">مفيش عناصر للمعاينة.</div>';
+    else if (cur.draft) body = `<div class="cpx-mgrid">${phoneHtml(cur.p)}<div class="cpx-mside"><div class="so-msg warn">دي معاينة تقديرية قبل التفعيل — العناصر الحقيقية بتتبني بعد ما تفعّل الحملة.</div></div></div>`;
+    else {
+      const p = V.pcache[cur.id]; if (!p) { loadPreview(c, cur.id).then(() => paintModal()); body = '<div class="cp-mut" style="padding:30px;text-align:center;">بحمّل…</div>'; }
+      else {
+        const L = V.list || {}; const real = L.mode === 'LIVE' && L.liveAllowed; const media = [...(c.images || []).filter((m) => !m.excluded).map((m) => ({ type: 'image', id: m.id, th: mFile(c, 'images', m.id), t: m.title })), ...(p.kind === 'reel' ? [] : [...storyVids(c), ...reelVids(c)].filter((v) => !v.excluded).map((v) => ({ type: 'video', id: v.id, th: v.poster ? `${B}/${c.id}/videos/${v.id}/poster` : '', t: v.title })))];
+        body = `<div class="cpx-mgrid">${phoneHtml({ ...p, kind: p.kind })}<div class="cpx-mside">
+          <div class="cpx-mrow">${chip(KIND[p.kind])} ${chip((IT_CHIP[p.status] || [p.status])[0], (IT_CHIP[p.status] || [])[1] || '')} <b>${esc(p.pageName)}</b> <span class="cp-mut">${fdate(p.date)} · ${ap(p.time)}</span></div>
+          ${p.error ? `<div class="so-msg bad">${esc(p.error)}</div>` : ''}${p.note ? `<div class="so-msg warn">${esc(p.note)}</div>` : ''}
+          <label class="cpx-f"><span>النص (${p.kind === 'story' ? 'بيظهر على الصورة' : p.kind === 'reel' ? 'وصف الـ Reel' : 'نص البوست'})</span><textarea class="so-in" rows="${p.kind === 'post' ? 8 : 3}" data-mtext maxlength="${MAXC[p.kind]}" ${p.editable ? '' : 'disabled'}>${esc(p.text)}</textarea></label>
+          ${p.editable ? '<div><button class="so-btn sm primary" data-msave>💾 حفظ النص</button></div>' : ''}
+          ${p.kind !== 'reel' && p.editable ? `<div class="cpx-f"><span>ميديا المنشور ده</span><div class="cpx-pick">${p.kind === 'post' ? `<button class="cpx-pk ${p.media.type === 'none' ? 'on' : ''}" data-mpick="none:">نص فقط</button>` : ''}${media.map((m) => `<button class="cpx-pk ${p.media.mediaId === m.id ? 'on' : ''}" data-mpick="${m.type}:${esc(m.id)}" title="${esc(m.t)}">${m.th ? `<img src="${m.th}" alt="">` : '🎬'}${m.type === 'video' ? '<em>▶</em>' : ''}</button>`).join('') || '<span class="cp-mut">ارفع صور أو فيديوهات الأول (قسم 3).</span>'}</div></div>` : ''}
+          <div class="cpx-mact">${p.status === 'PENDING_REVIEW' ? '<button class="so-btn primary" data-mapprove>✓ اعتمد</button>' : ''}${p.status === 'PLANNED' && c.status === 'ACTIVE' ? `<button class="so-btn ${real ? 'danger' : ''}" data-mnow>${real ? '⚠ نشر الآن (حقيقي)' : '⚗ نشر الآن (محاكاة)'}</button>` : ''}</div>
+          <div class="cp-mut">${real ? 'النشر الحقيقي مفتوح — «نشر الآن» هينشر العنصر ده بس على الصفحة فعليًا بعد تأكيدك.' : 'النشر الحقيقي مقفول: «نشر الآن» بيعمل محاكاة بس ومفيش حاجة بتروح فيسبوك.'}</div></div></div>`;
+      }
+    }
+    return `<div class="cpx-modal" data-mclose><div class="cpx-mbox"><div class="cpx-mhead"><b>معاينة المنشور</b><span><button class="so-btn sm" data-mnav="1" ${M.i >= M.list.length - 1 ? 'disabled' : ''}>‹ التالي</button> <span class="cp-mut"><bdi dir="ltr">${M.list.length ? M.i + 1 : 0} / ${M.list.length}</bdi></span> <button class="so-btn sm" data-mnav="-1" ${M.i <= 0 ? 'disabled' : ''}>السابق ›</button> <button class="so-btn sm" data-mx>✕</button></span></div>${body}</div></div>`;
+  }
+  function zoomHtml(c) {
+    const Z = V.zoom; if (!Z) return ''; const [type, id] = Z.split(':'); const src = mFile(c, type, id);
+    return `<div class="cpx-modal" data-zclose><div class="cpx-zbox">${type === 'videos' ? `<video src="${src}" controls autoplay playsinline></video>` : `<img src="${src}" alt="">`}<button class="so-btn sm" data-zx>إغلاق</button></div></div>`;
+  }
+
+  function editor() {
+    const dt = V.det; if (!dt) return '<div class="so-msg warn">بحمّل الحملة…</div>'; syncMt();
+    const c = dt.campaign; const editable = c.status !== 'ENDED';
+    return `<div class="cp-top"><div><button class="so-btn sm" data-back>→ رجوع</button></div><div class="cp-h">${c.status === 'DRAFT' ? 'إنشاء حملة نشر منتج' : 'تعديل حملة نشر منتج'} ${chip((ST_CHIP[c.status] || [c.status])[0], (ST_CHIP[c.status] || [])[1] || '')}</div><span class="cpx-saved" data-saved>${V.saved ? '✓ اتحفظ' : ''}</span></div>${msgBox()}
+      <div class="cpx-steps">${STEPS.map(([id, l], n) => `<button class="cpx-step ${V.step === id ? 'on' : ''}" data-step="${id}"><i>${n + 1}</i>${l}</button>`).join('')}</div>
+      <div class="cpx-grid">
+        <div class="cpx-col">${secData(c, editable)}${secKinds(c, editable)}${secUpload(c, editable)}${secContent(c, editable)}</div>
+        <div class="cpx-col">${secSched(c)}${secSettings(c)}</div>
+        <div class="cpx-col"><div class="cpx-sticky" data-dyn="side">${secPreview(c)}${secSummary(c)}</div></div>
+      </div>
+      <div data-dyn="foot">${secFoot(c)}</div><div data-dyn="modal">${modalHtml(c)}${zoomHtml(c)}</div>`;
   }
 
   // ================================================================== render + wiring
   function render() {
-    root.innerHTML = `<div class="cp">${V.view === 'edit' ? editor() : listView()}</div>`; wire();
+    const y = window.scrollY; V.domReady = false; root.innerHTML = `<div class="cp ${V.view === 'edit' ? 'cpx' : ''}">${V.view === 'edit' ? editor() : listView()}</div>`; V.domReady = V.view === 'edit' && !!V.det; wire(root); window.scrollTo(0, y);
   }
-  const $$ = (sel, fn) => root.querySelectorAll(sel).forEach(fn);
+  /** Re-draw only the parts that depend on server data (keeps the form focus / scroll while editing). */
+  function repaint(names) { const c = V.det?.campaign; if (!c) return; const fn = { sched: () => schedDyn(c), side: () => secPreview(c) + secSummary(c), foot: () => secFoot(c), modal: () => modalHtml(c) + zoomHtml(c) }; for (const n of names) { const el = q1(`[data-dyn="${n}"]`); if (!el || !fn[n]) continue; el.innerHTML = fn[n](); wire(el); } }
+  const paintSide = () => repaint(['side', 'foot']); const paintModal = () => repaint(['modal']);
   const q1 = (sel) => root.querySelector(sel);
   const gather = () => {
     const v = (n) => q1(`[data-f="${n}"]`); const has = (n) => !!v(n);
     const split = (s) => String(s || '').split(/[,،\s]+/).filter(Boolean);
     const body = { pageIds: [...root.querySelectorAll('[data-pg]:checked')].map((i) => i.dataset.pg) };
-    if (has('name')) body.name = v('name').value;
+    if (has('name')) body.name = v('name').value; if (has('notes')) body.notes = v('notes').value;
     body.kinds = { reel: !!v('k_reel')?.checked, post: !!v('k_post')?.checked, story: !!v('k_story')?.checked };
-    if (has('startDate')) { body.startDate = v('startDate').value || undefined; body.durationDays = Number(v('durationDays').value); body.distribute = q1('[data-f="distribute"]:checked')?.value; body.videoPlan = { perDay: Number(v('perDay').value), firstTime: v('firstTime').value, gapHours: Number(v('gapHours').value), manualTimes: split(v('manualTimes').value), weekdays: (() => { const on = [...root.querySelectorAll('[data-wd]:checked')].map((i) => Number(i.dataset.wd)); return on.length === 7 || !on.length ? null : on; })() }; }
-    if (has('ppd')) { body.posts = { perDay: Number(v('ppd').value), times: split(v('ptimes').value), mode: q1('[data-f="pmode"]:checked')?.value, continueAfterVideos: !!v('cont')?.checked }; if (has('manualTexts')) body.posts.manualTexts = v('manualTexts').value.split('\n').map((x) => x.trim()).filter(Boolean); }
-    if (has('spd')) body.stories = { perDay: Number(v('spd').value), times: split(v('stimes').value) };
+    if (has('startDate')) body.startDate = v('startDate').value || undefined; if (has('durationDays')) body.durationDays = Number(v('durationDays').value);
+    const dist = q1('[data-f="distribute"]:checked')?.value; if (dist) body.distribute = dist;
+    if (has('perDay')) body.videoPlan = { perDay: Number(v('perDay').value), firstTime: v('first').value, gapHours: Number(v('gap').value), manualTimes: split(v('times').value), weekdays: (() => { const on = [...root.querySelectorAll('[data-wd]:checked')].map((i) => Number(i.dataset.wd)); return on.length === 7 || !on.length ? null : on; })() };
+    const posts = {}; const stories = {}; const reels = {};
+    if (has('pperDay')) { posts.perDay = Number(v('pperDay').value); posts.firstTime = v('pfirst').value || undefined; posts.gapHours = Number(v('pgap').value); posts.times = split(v('ptimes').value); }
+    if (has('sperDay')) { stories.perDay = Number(v('sperDay').value); stories.firstTime = v('sfirst').value || undefined; stories.gapHours = Number(v('sgap').value); stories.times = split(v('stimes').value); }
+    const pm = q1('[data-f="pm"]:checked')?.value; if (pm) posts.mode = pm; const sm = q1('[data-f="sm"]:checked')?.value; if (sm) stories.mode = sm; const rm = q1('[data-f="rm"]:checked')?.value; if (rm) reels.mode = rm;
+    if (V.mt) { posts.manualTexts = (V.mt.post || []).filter((x) => x.trim()); stories.manualTexts = (V.mt.story || []).filter((x) => x.trim()); reels.manualTexts = (V.mt.reel || []).filter((x) => x.trim()); }
+    if (has('cont')) posts.continueAfterVideos = !!v('cont').checked;
+    if (Object.keys(posts).length) body.posts = posts; if (Object.keys(stories).length) body.stories = stories; if (Object.keys(reels).length) body.reels = reels;
+    if (has('buyLink')) { body.buyLink = v('buyLink').value; body.appendLink = !!v('appendLink')?.checked; } if (has('notifySuccess')) body.notifySuccess = !!v('notifySuccess').checked;
     const oe = q1('[data-f="onEnd"]:checked')?.value; if (oe) body.onVideosEnd = oe;
     return body;
+  };
+  // Auto-save on every change, serialised. `full` = redraw the whole form (kinds / modes / pages changed), otherwise only the server-derived parts.
+  let saving = false; let again = false; let wantFull = false;
+  async function autoSave(full = false) {
+    wantFull = wantFull || full; if (saving) { again = true; return; } saving = true;
+    try { do { again = false; await api.patch(`${B}/${V.id}`, gather()); } while (again); V.saved = true; V.msg = null; } catch (e) { say(e.message || 'مقدرتش أحفظ', 'bad'); wantFull = true; }
+    saving = false; await load().catch(() => {}); V.pcache = {}; const f = wantFull; wantFull = false;
+    if (f) render(); else { repaint(['sched', 'side', 'foot']); const s = q1('[data-saved]'); if (s) s.textContent = V.saved ? '✓ اتحفظ' : ''; }
   }
-  // Auto-save on every change, serialised: edits made while a save is in flight are never dropped, and the form is only re-drawn once nothing is pending.
-  let saving = false; let again = false;
-  async function autoSave() {
-    if (saving) { again = true; return; }
-    saving = true;
-    try { do { again = false; await api.patch(`${B}/${V.id}`, gather()); } while (again); say('اتحفظت.'); } catch (e) { say(e.message || 'مقدرتش أحفظ', 'bad'); }
-    saving = false; await load().catch(() => {}); render();
-  }
-  const openEdit = async (id) => { V.view = 'edit'; V.id = id; V.msg = null; V.det = null; V.up = []; V.genText = null; V.republish = false; render(); await refresh(); };
+  const openEdit = async (id) => { V.view = 'edit'; V.id = id; V.msg = null; V.det = null; V.up = []; V.gen = {}; V.republish = false; V.mtId = null; V.pcache = {}; V.modal = null; V.zoom = null; V.saved = false; render(); await refresh(); };
 
   function readDuration(file) { return new Promise((res) => { const v = document.createElement('video'); const url = URL.createObjectURL(file); v.preload = 'metadata'; v.muted = true; v.onloadedmetadata = () => { const d = v.duration; res({ d: Number.isFinite(d) ? d : 0, v, url }); }; v.onerror = () => { URL.revokeObjectURL(url); res({ d: 0, v: null, url: null }); }; v.src = url; }); }
-  async function poster(v, url, d) { // one small JPEG frame (client side) so the library shows a real thumbnail
+  async function poster(v, url, d) {
     if (!v) return null; try { v.currentTime = Math.min(1, Math.max(0.1, d / 3)); await new Promise((r) => { v.onseeked = r; setTimeout(r, 1500); }); const w = 320; const h = Math.round((v.videoHeight || 180) * (w / (v.videoWidth || 320))); const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(v, 0, 0, w, h); return await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.7)); } catch { return null; } finally { URL.revokeObjectURL(url); }
   }
-  function xhrUpload(url, blob, headers, onProg) { return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('POST', url); x.withCredentials = true; for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); if (onProg) x.upload.onprogress = (e) => e.lengthComputable && onProg(e.loaded / e.total); x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch { /* empty */ } x.status < 300 ? res(j) : rej(new Error(j.message || `فشل الرفع (${x.status})`)); }; x.onerror = () => rej(new Error('انقطع الاتصال أثناء الرفع.')); x.send(blob); }); }
-  /** The video goes browser → R2 with a short-lived presigned PUT (no cookies, no server in the middle) — the progress bar is the real upload. */
-  function xhrPut(url, blob, headers, onProg) { return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('PUT', url); for (const [k, v] of Object.entries(headers || {})) x.setRequestHeader(k, v); if (onProg) x.upload.onprogress = (e) => e.lengthComputable && onProg(e.loaded / e.total); x.onload = () => (x.status < 300 ? res() : rej(new Error(`التخزين رفض الملف (${x.status}).`))); x.onerror = () => rej(new Error('الرفع للتخزين فشل — اتأكد من إعداد CORS للـ Bucket (موجود في إعدادات AI Social Media).')); x.onabort = () => rej(new Error('الرفع اتلغى.')); x.send(blob); }); }
+  function xhrUpload(url, blob, headers) { return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('POST', url); x.withCredentials = true; for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch { /* empty */ } x.status < 300 ? res(j) : rej(new Error(j.message || `فشل الرفع (${x.status})`)); }; x.onerror = () => rej(new Error('انقطع الاتصال أثناء الرفع.')); x.send(blob); }); }
+  /** Direct browser → R2 with a short-lived presigned PUT (no cookies, no server in the middle) — the progress bar is the real upload. */
+  function xhrPut(url, blob, headers, onProg) { return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('PUT', url); for (const [k, v] of Object.entries(headers || {})) x.setRequestHeader(k, v); if (onProg) x.upload.onprogress = (e) => e.lengthComputable && onProg(e.loaded / e.total); x.onload = () => (x.status < 300 ? res() : rej(new Error(`التخزين رفض الملف (${x.status}).`))); x.onerror = () => rej(new Error('الرفع للتخزين فشل — اتأكد من إعداد CORS للـ Bucket.')); x.onabort = () => rej(new Error('الرفع اتلغى.')); x.send(blob); }); }
   const paintUps = () => { const el = q1('[data-ups]'); if (el) el.innerHTML = upsHtml(V.up.filter((u) => u.status !== 'done')); };
   const storageOk = () => !!V.list?.storage?.canUpload;
-  async function uploadFiles(files) {
-    if (!storageOk()) { say('تخزين الفيديوهات (R2) مش متوصّل — رفع الفيديوهات متوقف. اربطه من تبويب «الصفحات والربط» ← تخزين الفيديوهات.', 'bad'); render(); return; }
-    const max = (V.list?.limits?.maxVideoMb || 300) * 1048576; const id = V.id;
+  async function uploadFiles(files, type, purpose = 'reel') {
+    if (!storageOk()) { say('تخزين الملفات (R2) مش متوصّل — الرفع متوقف.', 'bad'); render(); return; }
+    const img = type === 'image'; const max = img ? 10 * 1048576 : (V.list?.limits?.maxVideoMb || 300) * 1048576; const id = V.id;
     const queue = [...files].map((f) => ({ f, name: f.name, pct: 0, status: 'wait', error: null })); V.up.push(...queue); paintUps();
     for (const u of queue) {
       if (u.f.size > max) { u.status = 'error'; u.error = `أكبر من ${Math.round(max / 1048576)} ميجا`; paintUps(); continue; }
       u.status = 'up'; paintUps();
       try {
-        const m = await readDuration(u.f); const dsec = Math.round(m.d || 0);
-        const init = await api.post(`${B}/${id}/videos/init`, { name: u.f.name, size: u.f.size, mime: u.f.type || 'video/mp4', durationSec: dsec });
-        await xhrPut(init.upload.url, u.f, init.upload.headers, (p) => { u.pct = p * 0.97; paintUps(); });
-        const r = await api.post(`${B}/${id}/videos/${init.videoId}/complete`, { durationSec: dsec });
-        const jpg = await poster(m.v, m.url, m.d); if (jpg && r.video?.id) await xhrUpload(`${B}/${id}/videos/${r.video.id}/poster`, jpg, { 'Content-Type': 'image/jpeg' }).catch(() => {});
+        if (img) {
+          const init = await api.post(`${B}/${id}/images/init`, { name: u.f.name, size: u.f.size, mime: u.f.type || 'image/jpeg' });
+          await xhrPut(init.upload.url, u.f, init.upload.headers, (p) => { u.pct = p * 0.97; paintUps(); });
+          await api.post(`${B}/${id}/images/${init.imageId}/complete`, {});
+        } else {
+          const m = await readDuration(u.f); const dsec = Math.round(m.d || 0);
+          const init = await api.post(`${B}/${id}/videos/init`, { name: u.f.name, size: u.f.size, mime: u.f.type || 'video/mp4', durationSec: dsec, purpose });
+          await xhrPut(init.upload.url, u.f, init.upload.headers, (p) => { u.pct = p * 0.97; paintUps(); });
+          const r = await api.post(`${B}/${id}/videos/${init.videoId}/complete`, { durationSec: dsec });
+          const jpg = await poster(m.v, m.url, m.d); if (jpg && r.video?.id) await xhrUpload(`${B}/${id}/videos/${r.video.id}/poster`, jpg, { 'Content-Type': 'image/jpeg' }).catch(() => {});
+        }
         u.status = 'done'; u.pct = 1;
       } catch (e) { u.status = 'error'; u.error = e.message; }
       paintUps();
     }
-    V.up = V.up.filter((u) => u.status === 'error'); say(queue.some((u) => u.status === 'error') ? 'بعض الفيديوهات ماترفعتش — شوف الأخطاء تحت المكتبة.' : `اترفع ${queue.length} فيديو.`, queue.some((u) => u.status === 'error') ? 'warn' : 'ok');
+    V.up = V.up.filter((u) => u.status === 'error'); const bad = queue.some((u) => u.status === 'error'); say(bad ? 'بعض الملفات ماترفعتش — شوف الأخطاء تحت.' : `اترفع ${queue.length} ملف.`, bad ? 'warn' : 'ok');
     await refresh();
   }
+  const itemApi = (id) => `/api/social/items/${encodeURIComponent(id)}`;
+  function openModal(list, i = 0) { V.modal = { list, i }; paintModal(); }
+  const allItemsList = (c) => { const r = (V.det?.items || []).filter((x) => x.status !== 'EXCLUDED').map((x) => ({ real: true, id: x.id })); if (r.length) return r; return ['reel', 'post', 'story'].flatMap((k) => previewList(c, k)); };
 
-  function wire() {
+  function wire(sc) {
+    const $$ = (sel, fn) => sc.querySelectorAll(sel).forEach(fn); const q = (sel) => sc.querySelector(sel);
+    const c = () => V.det?.campaign;
+    // ---- list view
     $$('[data-new]', (b) => b.addEventListener('click', async () => { V.pick = true; render(); if (!V.products) { V.products = (await api.get('/api/social/products').catch(() => ({ products: [] }))).products; render(); } }));
     $$('[data-gotab]', (b) => b.addEventListener('click', () => ctx.goTab?.(b.dataset.gotab)));
-    q1('[data-fs]')?.addEventListener('change', (e) => { V.fs = e.target.value; render(); });
-    q1('[data-fq]')?.addEventListener('input', (e) => { V.fq = e.target.value; const pos = e.target.selectionStart; render(); const n = q1('[data-fq]'); n?.focus(); n?.setSelectionRange(pos, pos); });
+    q('[data-fs]')?.addEventListener('change', (e) => { V.fs = e.target.value; render(); });
+    q('[data-fq]')?.addEventListener('input', (e) => { V.fq = e.target.value; const pos = e.target.selectionStart; render(); const n = q1('[data-fq]'); n?.focus(); n?.setSelectionRange(pos, pos); });
     $$('[data-pickclose]', (b) => b.addEventListener('click', () => { V.pick = false; render(); }));
-    q1('[data-pq]')?.addEventListener('input', (e) => { V.q = e.target.value; const pos = e.target.selectionStart; render(); const n = q1('[data-pq]'); n?.focus(); n?.setSelectionRange(pos, pos); });
+    q('[data-pq]')?.addEventListener('input', (e) => { V.q = e.target.value; const pos = e.target.selectionStart; render(); const n = q1('[data-pq]'); n?.focus(); n?.setSelectionRange(pos, pos); });
     $$('[data-pickid]', (b) => b.addEventListener('click', () => guard('بجهّز الحملة…', async () => { const r = await api.post(B, { productId: Number(b.dataset.pickid) }); V.pick = false; await openEdit(r.campaign.id); })));
     $$('[data-edit]', (b) => b.addEventListener('click', () => openEdit(b.dataset.edit)));
-    $$('[data-back]', (b) => b.addEventListener('click', async () => { V.view = 'list'; V.id = null; V.det = null; V.msg = null; await refresh(); }));
+    $$('[data-back]', (b) => b.addEventListener('click', async () => { V.view = 'list'; V.id = null; V.det = null; V.msg = null; V.modal = null; await refresh(); }));
     $$('[data-ack]', (b) => b.addEventListener('click', async () => { await api.post('/api/social/alerts/ack', { id: b.dataset.ack }).catch(() => {}); await refresh(); }));
     $$('[data-pause]', (b) => b.addEventListener('click', () => guard('بوقّف الحملة…', async () => { const r = await api.post(`${B}/${b.dataset.pause}/pause`, {}); say(`الحملة اتوقفت (اتشال ${r.removed} عنصر مجدول — هيتجدولوا تاني عند الاستكمال).`); })));
     $$('[data-resume]', (b) => b.addEventListener('click', () => guard('باستكمل الحملة…', async () => { const r = await api.post(`${B}/${b.dataset.resume}/resume`, {}); say(`الحملة كمّلت: اتجدول ${r.plan?.created ?? 0} عنصر.`); })));
     $$('[data-end]', (b) => b.addEventListener('click', () => { if (!confirm('تنهي الحملة؟ هتتشال العناصر المجدولة اللي لسه ماتنشرتش. اللي اتنشر فعلًا مش هيتأثر.')) return; guard('بنهي الحملة…', async () => { await api.post(`${B}/${b.dataset.end}/end`, {}); say('الحملة اتنهت.'); }); }));
-    $$('[data-del]', (b) => b.addEventListener('click', () => { if (!confirm('تمسح الحملة وفيديوهاتها نهائيًا؟')) return; guard('بمسح…', async () => { await api.del(`${B}/${b.dataset.del}`); say('اتمسحت.'); }); }));
+    $$('[data-del]', (b) => b.addEventListener('click', () => { if (!confirm('تمسح الحملة وملفاتها نهائيًا؟')) return; guard('بمسح…', async () => { await api.delete(`${B}/${b.dataset.del}`); say('اتمسحت.'); }); }));
     $$('[data-decide]', (b) => b.addEventListener('click', async () => {
       const a = b.dataset.decide; const id = b.dataset.cid;
       if (a === 'END') { if (!confirm('تنهي الحملة؟')) return; return guard('بنهي الحملة…', async () => { await api.post(`${B}/${id}/decision`, { action: 'END' }); say('الحملة اتنهت.'); }); }
@@ -262,30 +437,76 @@ export function mountCampaigns(root, ctx = {}) {
     }));
     $$('[data-calmode]', (b) => b.addEventListener('click', () => { V.cal.mode = b.dataset.calmode; V.cal.day = V.cal.day || cairoToday(); render(); }));
     $$('[data-calday]', (b) => b.addEventListener('click', () => { V.cal.day = V.cal.day === b.dataset.calday ? null : b.dataset.calday; render(); }));
+    if (V.view !== 'edit') return;
 
-    // ---- editor
-    $$('[data-f],[data-pg],[data-wd]', (el) => el.addEventListener('change', () => { if (V.det?.campaign.status === 'ENDED') return; autoSave(); }));
-    q1('[data-activate]')?.addEventListener('click', () => { if (saving) { say('استنى لحظة — بيحفظ التعديلات…', 'warn'); render(); return; } guard('بفعّل الحملة وبجدول…', async () => { await api.patch(`${B}/${V.id}`, gather()); const r = await api.post(`${B}/${V.id}/activate`, {}); say(`الحملة اتفعّلت: اتجدول ${r.plan.created} عنصر (${r.plan.videos} فيديو · ${r.plan.posts} بوست · ${r.plan.stories} استوري).${r.plan.notes?.length ? ' — ' + r.plan.notes.join(' ') : ''}`, r.plan.created ? 'ok' : 'warn'); }); });
-    const fileIn = q1('[data-upfile]');
-    $$('[data-upbtn],[data-upbtn2]', (b) => b.addEventListener('click', () => { (q1('[data-upfile]') || fileIn)?.click(); }));
-    fileIn?.addEventListener('change', () => { const fl = [...fileIn.files]; fileIn.value = ''; if (fl.length) uploadFiles(fl); });
-    q1('[data-allvids]')?.addEventListener('click', () => { V.allVids = !V.allVids; render(); });
-    $$('[data-play]', (b) => b.addEventListener('click', () => { V.preview = b.dataset.play; render(); }));
-    q1('[data-closeprev]')?.addEventListener('click', (e) => { if (e.target.closest('video')) return; V.preview = null; render(); });
-    $$('[data-vdel]', (b) => b.addEventListener('click', () => { if (!confirm('تمسح الفيديو ده؟')) return; guard('بمسح الفيديو…', async () => { await api.del(`${B}/${V.id}/videos/${b.dataset.vdel}`); say('الفيديو اتمسح.'); }); }));
-    $$('[data-approve]', (b) => b.addEventListener('click', () => { const id = b.dataset.approve; const text = q1(`[data-itxt="${id}"]`)?.value; guard('باعتمد البوست…', async () => { await api.post(`${B}/${V.id}/items/${id}/approve`, { text }); say('البوست اتعتمد وهيتنشر في ميعاده.'); }); }));
-    $$('[data-genpost]', (b) => b.addEventListener('click', () => guard('بكتب بوست من بيانات المنتج…', async () => { V.genText = await api.post(`${B}/${V.id}/preview-post`, { recent: V.genText ? [V.genText.text] : [] }); say('ده مجرد معاينة — مش هيتنشر إلا لو اعتمدته.'); })));
-    q1('[data-usegen]')?.addEventListener('click', () => guard('بحفظ النص…', async () => { const cur = V.det.campaign.posts.manualTexts || []; await api.patch(`${B}/${V.id}`, { posts: { mode: 'MANUAL', manualTexts: [...cur, V.genText.text] } }); V.genText = null; say('اتضاف للنصوص اليدوية.'); }));
-    q1('[data-republish]')?.addEventListener('click', () => { V.republish = !V.republish; render(); });
-    q1('[data-republish-go]')?.addEventListener('click', () => {
+    // ---- editor: stepper
+    $$('[data-step]', (b) => b.addEventListener('click', () => { V.step = b.dataset.step; document.getElementById(V.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); $$('[data-step]', (x) => x.classList.toggle('on', x.dataset.step === V.step)); }));
+    // ---- editor: fields (save on change, live preview on input)
+    const FULL = new Set(['k_reel', 'k_post', 'k_story', 'pm', 'sm', 'rm']);
+    $$('[data-f],[data-pg],[data-wd]', (el) => el.addEventListener('change', () => { if (c()?.status === 'ENDED') return; autoSave(FULL.has(el.dataset.f) || el.hasAttribute('data-pg') || el.dataset.f === 'distribute'); }));
+    $$('[data-f]', (el) => { if (el.tagName === 'INPUT' && ['text', 'time', 'number', 'date'].includes(el.type) || el.tagName === 'TEXTAREA') el.addEventListener('input', () => paintSide()); });
+    $$('[data-mt]', (el) => { el.addEventListener('input', () => { const k = el.dataset.mt; V.mt[k][Number(el.dataset.i)] = el.value; const cc = el.parentElement.querySelector('[data-cc]'); if (cc) cc.textContent = `${el.value.length} / ${MAXC[k]}`; paintSide(); }); el.addEventListener('change', () => autoSave(false)); });
+    $$('[data-mtadd]', (b) => b.addEventListener('click', () => { const k = b.dataset.mtadd; V.mt[k].push(''); render(); }));
+    $$('[data-mtdel]', (b) => b.addEventListener('click', () => { const [k, i] = b.dataset.mtdel.split(':'); V.mt[k].splice(Number(i), 1); autoSave(true); }));
+    $$('[data-utab]', (b) => b.addEventListener('click', () => { V.utab = b.dataset.utab; render(); }));
+    $$('[data-ctab]', (b) => b.addEventListener('click', () => { V.ctab = b.dataset.ctab; render(); }));
+    $$('[data-ptab]', (b) => b.addEventListener('click', () => { V.ptab = b.dataset.ptab; paintSide(); }));
+    $$('[data-pnav]', (b) => b.addEventListener('click', () => { const k = V.ptab; V.pidx[k] = Math.max(0, (V.pidx[k] || 0) + Number(b.dataset.pnav)); paintSide(); }));
+    q('[data-angle]')?.addEventListener('change', (e) => { V.angle = e.target.value; });
+    // product picker
+    q('[data-prodtoggle]')?.addEventListener('click', async () => { V.prodOpen = !V.prodOpen; render(); if (V.prodOpen && !V.products) { V.products = (await api.get('/api/social/products').catch(() => ({ products: [] }))).products; render(); } });
+    q('[data-pq2]')?.addEventListener('input', (e) => { V.pq = e.target.value; const pos = e.target.selectionStart; render(); const n = q1('[data-pq2]'); n?.focus(); n?.setSelectionRange(pos, pos); });
+    $$('[data-prodpick]', (b) => b.addEventListener('click', () => guard('بغيّر المنتج…', async () => { await api.patch(`${B}/${V.id}`, { productId: Number(b.dataset.prodpick) }); V.prodOpen = false; V.pq = ''; say('المنتج اتغيّر.'); })));
+    // uploads + drag & drop
+    const pick = (attr, files) => { const fl = [...files]; if (!fl.length) return; if (attr === 'reel') uploadFiles(fl, 'video', 'reel'); else if (attr === 'story-vid') uploadFiles(fl, 'video', 'story'); else uploadFiles(fl, 'image'); };
+    $$('[data-drop]', (d) => { const a = d.dataset.drop; d.addEventListener('click', (e) => { if (!d.classList.contains('dis') && e.target.tagName !== 'INPUT') d.querySelector('input').click(); }); d.addEventListener('dragover', (e) => { e.preventDefault(); d.classList.add('over'); }); d.addEventListener('dragleave', () => d.classList.remove('over')); d.addEventListener('drop', (e) => { e.preventDefault(); d.classList.remove('over'); if (!d.classList.contains('dis')) pick(a, e.dataTransfer.files); }); });
+    $$('[data-up]', (inp) => inp.addEventListener('change', () => { const fl = [...inp.files]; inp.value = ''; pick(inp.dataset.up, fl); }));
+    $$('[data-zoom]', (b) => b.addEventListener('click', () => { V.zoom = b.dataset.zoom; paintModal(); }));
+    q('[data-zx]')?.addEventListener('click', () => { V.zoom = null; paintModal(); }); q('[data-zclose]')?.addEventListener('click', (e) => { if (e.target.hasAttribute('data-zclose')) { V.zoom = null; paintModal(); } });
+    $$('[data-mdel]', (b) => b.addEventListener('click', () => { const [type, id] = b.dataset.mdel.split(':'); if (!confirm('تمسح الملف ده؟')) return; guard('بمسح الملف…', async () => { await api.delete(`${B}/${V.id}/${type === 'images' ? 'images' : 'videos'}/${id}`); say('اتمسح.'); }); }));
+    $$('[data-mex]', (b) => b.addEventListener('click', () => { const [type, id, x] = b.dataset.mex.split(':'); guard('بحدّث…', async () => { await api.post(`${B}/${V.id}/media-exclude`, { list: type, mediaId: id, excluded: x === '1' }); say(x === '1' ? 'اتستبعد ومش هيتنشر.' : 'اترجّع.'); }); }));
+    $$('[data-mmv]', (b) => b.addEventListener('click', () => { const [type, id, d] = b.dataset.mmv.split(':'); const cc = c(); const same = (type === 'images' ? cc.images : cc.videos).map((m) => m.id); const i = same.indexOf(id); const j = i + Number(d); if (i < 0 || j < 0 || j >= same.length) return; [same[i], same[j]] = [same[j], same[i]]; guard('بغيّر الترتيب…', async () => { await api.put(`${B}/${V.id}/media-order`, { list: type, ids: same }); say('الترتيب اتغيّر.'); }); }));
+    // generate / use generated text
+    $$('[data-genpost]', (b) => b.addEventListener('click', () => { const k = b.dataset.genpost; guard('بكتب محتوى من بيانات المنتج…', async () => { V.gen[k] = await api.post(`${B}/${V.id}/preview-post`, { kind: k, angle: V.angle || '', recent: V.gen[k] ? [V.gen[k].text] : [] }); say('ده مجرد معاينة — مش هيتنشر إلا لو استخدمته واعتمدته.'); }); }));
+    $$('[data-usegen]', (b) => b.addEventListener('click', () => { const k = b.dataset.usegen; V.mt[k].push(V.gen[k].text); V.gen[k] = null; guard('بحفظ النص…', async () => { await api.patch(`${B}/${V.id}`, { ...(k === 'post' ? { posts: { mode: 'MANUAL', manualTexts: V.mt.post.filter((x) => x.trim()) } } : k === 'story' ? { stories: { mode: 'MANUAL', manualTexts: V.mt.story.filter((x) => x.trim()) } } : { reels: { mode: 'MANUAL', manualTexts: V.mt.reel.filter((x) => x.trim()) } }) }); say('اتضاف للنصوص اليدوية.'); }); }));
+    $$('[data-regen]', (b) => b.addEventListener('click', () => { const [k, i] = b.dataset.regen.split(':'); guard('بعيد التوليد…', async () => { const r = await api.post(`${B}/${V.id}/preview-post`, { kind: k, angle: V.angle || '', recent: [V.mt[k][Number(i)] || ''] }); V.mt[k][Number(i)] = r.text; await api.patch(`${B}/${V.id}`, gather()); say('اتولّد نص جديد — راجعه.'); }); }));
+    // schedule table
+    $$('[data-stab]', (b) => b.addEventListener('click', () => { V.stab = b.dataset.stab; repaint(['sched']); }));
+    q('[data-showexc]')?.addEventListener('change', (e) => { V.showExc = e.target.checked; repaint(['sched']); });
+    $$('[data-itime]', (inp) => inp.addEventListener('change', () => guard('بغيّر الميعاد…', async () => { await api.patch(itemApi(inp.dataset.itime), { time: inp.value }); say('الميعاد اتغيّر.'); })));
+    $$('[data-iexc]', (b) => b.addEventListener('click', () => { if (!confirm('تستبعد العنصر ده من الجدول؟ (ممكن ترجّعه)')) return; guard('باستبعد…', async () => { await api.post(`${itemApi(b.dataset.iexc)}/exclude`, {}); say('اتستبعد.'); }); }));
+    $$('[data-ires]', (b) => b.addEventListener('click', () => guard('برجّع…', async () => { await api.post(`${itemApi(b.dataset.ires)}/restore`, {}); say('اترجّع.'); })));
+    $$('[data-iopen]', (b) => b.addEventListener('click', () => { const cc = c(); const list = allItemsList(cc); const i = Math.max(0, list.findIndex((x) => x.id === b.dataset.iopen)); openModal(list, i); }));
+    // footer
+    q('[data-fullprev]')?.addEventListener('click', () => openModal(allItemsList(c()), 0));
+    q('[data-savedraft]')?.addEventListener('click', () => guard('بحفظ المسودة…', async () => { await api.patch(`${B}/${V.id}`, gather()); V.saved = true; say('المسودة اتحفظت.'); }));
+    q('[data-cancel]')?.addEventListener('click', () => { const cc = c(); if (cc.status === 'DRAFT') { if (!confirm('تلغي الحملة وتمسح مسودتها وملفاتها؟')) return; guard('بمسح المسودة…', async () => { await api.delete(`${B}/${V.id}`); V.view = 'list'; V.id = null; V.det = null; say('الحملة اتلغت.'); }); } else if (confirm('تنهي الحملة؟ هتتشال العناصر المجدولة اللي لسه ماتنشرتش.')) guard('بنهي الحملة…', async () => { await api.post(`${B}/${V.id}/end`, {}); say('الحملة اتنهت.'); }); });
+    q('[data-activate]')?.addEventListener('click', () => { if (saving) { say('استنى لحظة — بيحفظ التعديلات…', 'warn'); render(); return; } guard('بفعّل الحملة وبجدول…', async () => { await api.patch(`${B}/${V.id}`, gather()); const r = await api.post(`${B}/${V.id}/activate`, {}); say(`الحملة اتفعّلت: اتجدول ${r.plan.created} عنصر (${r.plan.videos} فيديو · ${r.plan.posts} بوست · ${r.plan.stories} استوري).${r.plan.notes?.length ? ' — ' + r.plan.notes.join(' ') : ''}`, r.plan.created ? 'ok' : 'warn'); }); });
+    q('[data-gou]')?.addEventListener('click', () => { V.utab = 'reel'; render(); document.getElementById('s3')?.scrollIntoView({ behavior: 'smooth' }); });
+    q('[data-republish]')?.addEventListener('click', () => { V.republish = !V.republish; render(); });
+    q('[data-republish-go]')?.addEventListener('click', () => {
       const g = (n) => q1(`[data-r="${n}"]`); if (!g('ok')?.checked) { say('لازم توافق صراحةً على إعادة النشر.', 'warn'); render(); return; }
       const body = { action: 'REPUBLISH', confirm: true, startDate: g('start').value, distribute: 'perDay', videoPlan: { perDay: Number(g('perDay').value), firstTime: g('first').value, gapHours: Number(g('gap').value), manualTimes: [] } };
       guard('بجدول إعادة النشر…', async () => { const r = await api.post(`${B}/${V.id}/decision`, body); V.republish = false; say(`إعادة النشر اتجدولت: ${r.plan?.created ?? 0} عنصر.`); });
+    });
+    // ---- item modal
+    q('[data-mx]')?.addEventListener('click', () => { V.modal = null; paintModal(); });
+    q('[data-mclose]')?.addEventListener('click', (e) => { if (e.target.hasAttribute('data-mclose')) { V.modal = null; paintModal(); } });
+    $$('[data-mnav]', (b) => b.addEventListener('click', () => { V.modal.i = Math.max(0, Math.min(V.modal.list.length - 1, V.modal.i + Number(b.dataset.mnav))); paintModal(); }));
+    const cur = () => V.modal?.list[V.modal.i]; const refreshItem = async (id) => { delete V.pcache[id]; await load().catch(() => {}); await loadPreview(c(), id); paintModal(); repaint(['sched', 'side', 'foot']); };
+    q('[data-msave]')?.addEventListener('click', async () => { const it = cur(); const t = q1('[data-mtext]')?.value; try { await api.patch(itemApi(it.id), { text: t }); say('النص اتحفظ.'); } catch (e) { say(e.message, 'bad'); render(); return; } await refreshItem(it.id); });
+    $$('[data-mpick]', (b) => b.addEventListener('click', async () => { const it = cur(); const [type, id] = b.dataset.mpick.split(':'); try { await api.patch(`${B}/${V.id}/items/${encodeURIComponent(it.id)}/media`, { type, mediaId: id || undefined }); } catch (e) { alert(e.message); return; } await refreshItem(it.id); }));
+    q('[data-mapprove]')?.addEventListener('click', async () => { const it = cur(); const t = q1('[data-mtext]')?.value; try { await api.post(`${B}/${V.id}/items/${encodeURIComponent(it.id)}/approve`, { text: t }); say('اتعتمد وهيتنشر في ميعاده.'); } catch (e) { alert(e.message); return; } await refreshItem(it.id); });
+    q('[data-mnow]')?.addEventListener('click', async () => {
+      const it = cur(); const p = V.pcache[it.id]; const L = V.list || {}; const real = L.mode === 'LIVE' && L.liveAllowed;
+      if (!confirm(real ? `⚠ ده نشر حقيقي: هينزل ${KIND[p.kind]} على صفحة «${p.pageName}» فعليًا دلوقتي، ومينفعش تتراجع عنه من هنا. أكمّل؟` : `النشر الحقيقي مقفول — ده هيعمل محاكاة بس للعنصر ده (مفيش حاجة هتروح فيسبوك). أكمّل؟`)) return;
+      try { const r = await api.post(`${B}/${V.id}/items/${encodeURIComponent(it.id)}/publish-now`, { confirm: true }); say(r.real ? `اتنشر: ${r.item.status}` : 'اتعملت محاكاة للعنصر ده بس.', r.item.status === 'FAILED' ? 'bad' : 'ok'); } catch (e) { alert(e.message); }
+      await refreshItem(it.id);
     });
   }
 
   // ================================================================== lifecycle
   render(); refresh();
-  timer = setInterval(() => { if (!root.isConnected) return; if (V.busy || V.up.some((u) => u.status === 'up' || u.status === 'wait') || document.activeElement?.closest?.('.cp input, .cp textarea, .cp select')) return; load().then(render).catch(() => {}); }, 30000);
+  timer = setInterval(() => { if (!root.isConnected) return; if (V.busy || V.modal || V.zoom || V.up.some((u) => u.status === 'up' || u.status === 'wait') || document.activeElement?.closest?.('.cp input, .cp textarea, .cp select')) return; load().then(render).catch(() => {}); }, 30000);
   return { refresh, destroy() { clearInterval(timer); } };
 }

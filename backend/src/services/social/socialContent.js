@@ -79,14 +79,16 @@ export async function writeCopy(args) {
   const tail = `\n🛒 اطلب من هنا: ${link}`; const body = out.text.slice(0, Math.max(0, MAX_LEN.post - tail.length)).trim();
   return { ...out, text: body + tail, link };
 }
-async function writeCopyBody({ product, kind, pageName = '', seed = '', recent = [], aiAllowed = true, deps = {} }) {
+const ANGLES = { problem: 'ابدأ بالمشكلة اللي بيحلّها المنتج', benefits: 'ركّز على المميزات والاستخدامات', occasion: 'اربطه بمناسبة أو استخدام (حفلات، هدايا…)', trust: 'ركّز على الثقة: الدفع عند الاستلام والشحن لحد البيت', curiosity: 'ابدأ بسؤال أو جملة تثير الفضول' };
+export const ANGLE_KEYS = Object.keys(ANGLES);
+async function writeCopyBody({ product, kind, pageName = '', seed = '', recent = [], aiAllowed = true, deps = {}, angle = '' }) {
   let note = null;
   if (aiAllowed) {
     try {
       const generate = deps.generate || (await import('../aiGateway/index.js')).generateText;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const r = await generate({ feature: 'social_content', system: SYSTEM, jsonMode: true, maxTokens: 400, force: attempt > 0, promptVersion: 'social-1', productId: product.id,
-          messages: [{ role: 'user', content: JSON.stringify({ kind, maxLen: MAX_LEN[kind], page: pageName, product: { name: shortName(product.name), available: isAvail(product), price: product.price ? priceStr(product.price) + ' جنيه' : null, offer: product.offer || null, note: product.note || null, stock: product.stockState === 'LOW' ? 'الكمية قليلة' : null }, recent: recent.slice(0, 6), variation: attempt }) }] });
+          messages: [{ role: 'user', content: JSON.stringify({ kind, maxLen: MAX_LEN[kind], ...(ANGLES[angle] ? { angle: ANGLES[angle] } : {}), page: pageName, product: { name: shortName(product.name), available: isAvail(product), price: product.price ? priceStr(product.price) + ' جنيه' : null, offer: product.offer || null, note: product.note || null, stock: product.stockState === 'LOW' ? 'الكمية قليلة' : null }, recent: recent.slice(0, 6), variation: attempt }) }] });
         let text = ''; try { const j = JSON.parse(String(r.text).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); text = String(j.text || '').trim(); } catch { text = ''; }
         if (!text) { note = 'رد الذكاء الاصطناعي مش بصيغة صحيحة'; continue; }
         text = text.slice(0, MAX_LEN[kind]);

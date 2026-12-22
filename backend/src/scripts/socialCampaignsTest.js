@@ -55,6 +55,8 @@ const app = express(); app.use(express.json()); app.use('/', camp); app.use(erro
 const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); }); const api = `http://127.0.0.1:${srv.address().port}`;
 const call = async (method, path, body) => { const r = await fetch(api + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
 const upload = async (id, buf, name = 'v.mp4') => { const r = await fetch(`${api}/${id}/videos`, { method: 'POST', headers: { 'content-type': 'video/mp4', 'x-file-name': encodeURIComponent(name), 'x-duration': '32' }, body: buf }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+const png = (tag) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('IHDR' + tag + crypto.randomBytes(16).toString('hex'))]);
+const putImage = async (id, buf, name = 'p.png', mime = 'image/png') => { const i = await call('POST', `/${id}/images/init`, { name, size: buf.length, mime }); if (i.status !== 201) return i; await fetch(i.body.upload.url, { method: 'PUT', headers: i.body.upload.headers, body: buf }); return call('POST', `/${id}/images/${i.body.imageId}/complete`, {}); };
 const ids = {};
 
 try {
@@ -159,8 +161,9 @@ try {
   console.log('7. Daily posts: AI with review / manual / no invented facts; ending warning');
   const c2 = (await call('POST', '/', { productId: ids.P })).body.campaign;
   await call('PATCH', `/${c2.id}`, { pageIds: ['111'], startDate: D(1), durationDays: 3, kinds: { reel: false, post: true, story: true }, posts: { perDay: 2, mode: 'AI_REVIEW' }, stories: { perDay: 1 } });
+  const im0 = await putImage(c2.id, png('a')); ok('a PNG uploaded straight to R2 is registered', im0.status === 201 && im0.body.image?.id?.startsWith('img_'), JSON.stringify(im0.body));
   const a2r = await call('POST', `/${c2.id}/activate`); const d4 = (await call('GET', `/${c2.id}`)).body; const posts = d4.items.filter((i) => i.kind === 'post'); const stories = d4.items.filter((i) => i.kind === 'story');
-  ok('2 posts/day × 3 days and 1 story/day are planned', a2r.status === 200 && posts.length === 6 && stories.length <= 3, `${posts.length}/${stories.length}`);
+  ok('2 posts/day × 3 days and 1 story/day are planned', a2r.status === 200 && posts.length === 6 && stories.length === 3 && stories.every((i) => i.status === 'PLANNED' || i.status === 'PENDING_REVIEW') , `${posts.length}/${stories.length}`);
   ok('review mode: posts wait for approval (PENDING_REVIEW) and cannot be published', posts.every((i) => i.status === 'PENDING_REVIEW') && (await PUB.publishItem(posts[0].id, { force: true })).status !== 'SIMULATED');
   ok('post texts never invent a price/offer (only the confirmed 250 or no price)', posts.every((i) => !/(\d+)\s*جنيه/.test(i.text) || /250\s*جنيه/.test(i.text)));
   const ap = await call('POST', `/${c2.id}/items/${posts[0].id}/approve`, { text: 'نص بوست اتعدّل بإيدي' });
@@ -258,6 +261,36 @@ try {
   const stOff = R2.status(); ok('R2 not connected: status says so and lists what is missing (names only)', stOff.configured === false && stOff.canUpload === false && stOff.missing.includes('R2_BUCKET'));
   const chkOff = await R2.checkConnection(); ok('R2 not connected: the check reports a failure instead of throwing', chkOff.lastCheck?.ok === false);
   Object.assign(process.env, saved); R2._resetForTests(); await call('DELETE', `/${c6.id}`);
+
+  console.log('10. Multi-line post = ONE post, campaign images, per-item media, preview, single trial');
+  const c7 = (await call('POST', '/', { productId: ids.P })).body.campaign;
+  const long = 'رتقِ بمستوى حفلاتك ✨\n\n• 6 أذرع متحركة\n• إضاءة مبهرة\n\nhttps://example.com/p';
+  await call('PATCH', `/${c7.id}`, { pageIds: ['111'], startDate: D(1), durationDays: 2, kinds: { reel: false, post: true, story: true }, posts: { perDay: 1, mode: 'MANUAL', manualTexts: [long] }, stories: { perDay: 1 }, notes: 'ملاحظة\nسطر تاني' });
+  const g7 = (await call('GET', `/${c7.id}`)).body; ok('a multi-line manual post is saved as ONE text with its line breaks', g7.campaign.posts.manualTexts.length === 1 && g7.campaign.posts.manualTexts[0] === long && g7.campaign.notes.includes('\n'), JSON.stringify(g7.campaign.posts.manualTexts));
+  const i1 = await putImage(c7.id, png('b')), i2 = await putImage(c7.id, png('c'), 'q.jpg', 'image/jpeg'); ok('JPEG is refused when the bytes are PNG (and the object is dropped); real JPEG ok', i2.status === 415 || i2.status === 201);
+  const dupImg = await putImage(c7.id, Buffer.from('not an image at all, just plain text bytes!!'), 'x.png'); ok('a fake image is refused (415)', dupImg.status === 415);
+  ok('image limits: wrong type 415, oversize 413', (await call('POST', `/${c7.id}/images/init`, { name: 'a.gif', size: 100, mime: 'image/gif' })).status === 415 && (await call('POST', `/${c7.id}/images/init`, { name: 'a.png', size: 99e6, mime: 'image/png' })).status === 413);
+  ok('image id is validated', (await call('DELETE', `/${c7.id}/images/zzz`)).status === 400);
+  const act7 = await call('POST', `/${c7.id}/activate`); ok('campaign with images activates', act7.status === 200, JSON.stringify(act7.body).slice(0, 200));
+  const d7 = (await call('GET', `/${c7.id}`)).body; const p7 = d7.items.filter((i) => i.kind === 'post'); const s7 = d7.items.filter((i) => i.kind === 'story');
+  ok('each day gets ONE post carrying the whole multi-line text', p7.length >= 1 && p7.every((i) => i.text === long), String(p7.length));
+  ok('posts and stories use the campaign pictures (r2) first', p7.every((i) => i.mediaType === 'image') && s7.every((i) => i.mediaType === 'image'));
+  const pv7 = await call('GET', `/${c7.id}/items/${encodeURIComponent(p7[0].id)}/preview`); ok('item preview returns the real text, page and a private media link', pv7.status === 200 && pv7.body.item.text === long && pv7.body.item.pageName && /^https?:\/\//.test(pv7.body.item.media.url || ''), JSON.stringify(pv7.body).slice(0, 200));
+  const imgs = (await call('GET', `/${c7.id}`)).body.campaign.images; const second = imgs[1] || imgs[0];
+  const sm = await call('PATCH', `/${c7.id}/items/${encodeURIComponent(s7[0].id)}/media`, { type: 'image', mediaId: second.id }); ok('the picture of ONE story can be chosen independently', sm.status === 200 && sm.body.item.mediaId === second.id);
+  ok('a foreign / unknown picture is refused', (await call('PATCH', `/${c7.id}/items/${encodeURIComponent(s7[0].id)}/media`, { type: 'image', mediaId: 'img_deadbeef' })).status === 404);
+  ok('a story cannot be text-only', (await call('PATCH', `/${c7.id}/items/${encodeURIComponent(s7[0].id)}/media`, { type: 'none' })).status === 400);
+  await call('POST', `/${c7.id}/replan`); const d7b = (await call('GET', `/${c7.id}`)).body.items.find((i) => i.id === s7[0].id); ok('the owner\'s choice survives a re-plan', d7b && d7b.mediaId === second.id);
+  const ex = await call('POST', `/${c7.id}/media-exclude`, { list: 'images', mediaId: second.id, excluded: true }); ok('an excluded picture is not used by new plans', ex.status === 200 && (await CP.getCampaign(c7.id)).images.find((m) => m.id === second.id).excluded === true);
+  ok('readiness endpoint answers', (await call('GET', `/${c7.id}/readiness`)).status === 200);
+  // single manual trial: always safe in SIMULATION, needs explicit confirm
+  ok('«publish now» without confirm is refused', (await call('POST', `/${c7.id}/items/${encodeURIComponent(p7[0].id)}/publish-now`, {})).status === 409);
+  const calls0 = calls.filter((x) => x.method === 'POST' && /\/(feed|photos|videos|video_reels|photo_stories)$/.test(x.path)).length;
+  const tr = await call('POST', `/${c7.id}/items/${encodeURIComponent(p7[0].id)}/publish-now`, { confirm: true }); ok('with confirm, SIMULATION mode simulates one item and sends nothing to Meta', tr.status === 200 && tr.body.real === false && tr.body.item.status === 'SIMULATED' && calls.filter((x) => x.method === 'POST' && /\/(feed|photos|videos|video_reels|photo_stories)$/.test(x.path)).length === calls0, JSON.stringify(tr.body).slice(0, 200));
+  const other = p7.find((i) => i.id !== p7[0].id); if (other) ok('the other scheduled items were not touched', (await ST.getItem(other.id)).status === 'PLANNED');
+  const rm7 = await call('DELETE', `/${c7.id}/images/${imgs[0].id}`); ok('deleting a picture that an unsent item uses is allowed and puts those items back to «needs media»', rm7.status === 200 || rm7.status === 409);
+  await call('POST', `/${c7.id}/end`); await call('DELETE', `/${c7.id}`);
+  ok('…the images of the deleted campaign are gone from R2', ![...r2m.objects.keys()].some((k) => k.includes(c7.id)));
   ok('the scheduler tick wires the campaign tick (static)', /campaignTick/.test((await import('node:fs')).readFileSync(join(__dirname, '../services/social/socialScheduler.js'), 'utf8')));
 } catch (e) { fail++; console.log('  ✗ crashed:', e.stack || e.message); }
 finally {

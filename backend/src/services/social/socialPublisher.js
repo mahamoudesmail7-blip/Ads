@@ -16,7 +16,7 @@ import { getPageToken, getStatusLite, adsQuotaHot, flagPage } from './socialAuth
 import { sgPost, sgUpload, throttleState, liveAllowed, startRun } from './socialGraph.js';
 import { resolveMedia } from './socialMedia.js';
 import { addDays, cairoDate } from '../amb/dailyPlanTime.js';
-import { canPublishItem } from './socialCampaigns.js';
+import { canPublishItem, notifyPublished } from './socialCampaigns.js';
 
 export const MAX_ATTEMPTS = 3;
 export const REEL_DAILY_CAP = 25; // Meta: 30 API-published Reels per Page per 24 h — we keep a margin
@@ -134,6 +134,7 @@ export async function publishItem(id, { now = new Date(), force = false, deps = 
     const token = await getPageToken(item.pageId);
     const postId = await run(steps, token);
     await mark({ status: 'PUBLISHED', postId: postId || null, publishedAt: new Date().toISOString(), error: null });
+    if (item.campaignId) await notifyPublished(item).catch(() => {});
     return { status: 'PUBLISHED', postId };
   } catch (e) {
     const kind = classify(e); const msg = String(e.message || e).slice(0, 240);

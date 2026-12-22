@@ -119,7 +119,7 @@ router.patch('/items/:id', asyncRoute(async (req, res) => {
   const prod = (await CAT.loadProducts({ cfg, ids: [cur.productId] }))[0];
   const out = await ST.updateItem(id, async (i) => {
     if (b.text !== undefined) {
-      const t = String(b.text).replace(/\u0000/g, '').trim().slice(0, CT.MAX_LEN[i.kind]);
+      const lim = i.campaignId ? ({ post: 3000, reel: 2000, story: CT.MAX_LEN.story }[i.kind]) : CT.MAX_LEN[i.kind]; const t = String(b.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ').trim().slice(0, lim);
       if (!t && i.kind !== 'story') throw bad('النص فاضي.');
       const why = t ? CT.factCheck(t, { price: prod?.price, offer: prod?.offer }) : null; if (why) throw bad(`النص مرفوض: ${why}`);
       i.text = t; i.fingerprint = CT.fingerprint(t); i.edited = true; i.source = 'MANUAL';

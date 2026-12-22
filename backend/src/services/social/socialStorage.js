@@ -13,8 +13,9 @@ import crypto from 'node:crypto';
 import { currentWorkspaceOrOwner, OWNER_WORKSPACE_ID } from '../../tenancy/context.js';
 import { bad } from './socialStore.js';
 
-export const KEY_RE = /^ws\/(\d{1,9})\/campaigns\/([A-Za-z0-9_-]{3,60})\/((?:vid|pst)_[0-9a-f]{8}\.(?:mp4|mov|jpg))$/;
-export const REF_RE = /^r2:(ws\/\d{1,9}\/campaigns\/[A-Za-z0-9_-]{3,60}\/vid_[0-9a-f]{8}\.(?:mp4|mov))$/;
+export const KEY_RE = /^ws\/(\d{1,9})\/campaigns\/([A-Za-z0-9_-]{3,60})\/((?:vid|pst|img)_[0-9a-f]{8}\.(?:mp4|mov|jpg|png))$/;
+export const REF_RE = /^r2:(ws\/\d{1,9}\/campaigns\/[A-Za-z0-9_-]{3,60}\/(?:vid|img)_[0-9a-f]{8}\.(?:mp4|mov|jpg|png))$/;
+export const maxImageBytes = () => 10 * 1024 * 1024;
 export const r2KeyOf = (ref) => { const m = REF_RE.exec(String(ref || '')); return m ? m[1] : null; };
 export const MAX_PRESIGN_SEC = 7 * 24 * 3600;
 export const maxVideoBytes = () => Math.max(5, Math.min(1024, Number(process.env.SOCIAL_MAX_VIDEO_MB) || 300)) * 1024 * 1024;
