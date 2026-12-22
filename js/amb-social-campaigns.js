@@ -127,13 +127,24 @@ export function mountCampaigns(root, ctx = {}) {
   }
 
   // ---------------------------------------------------------------- 1. بيانات الحملة
+  /** Pages as a searchable multi-select dropdown (the checkboxes keep data-pg, so gather()/autosave work unchanged). */
+  function pagesMulti(c, pages, editable) {
+    if (!pages.length) return '<div class="cp-mut">مفيش صفحات مربوطة. اربطها من «الصفحات والربط».</div>';
+    const sel = new Set(c.pageIds || []); const chosen = pages.filter((p) => sel.has(p.id)); const dis = editable ? '' : 'disabled';
+    if (c.status !== 'DRAFT') return `<div class="cpx-ms-box locked">${chosen.map((p) => `<span class="cpx-ms-chip"><span class="cpx-av">f</span>${esc(p.name)}</span>`).join('') || '<span class="cpx-ms-ph">—</span>'}<span class="cpx-ms-caret">🔒</span></div><div hidden>${chosen.map((p) => `<input type="checkbox" data-pg="${esc(p.id)}" checked disabled>`).join('')}</div><small class="cp-mut">الصفحات بتتغيّر في المسودة بس. تغييرها على حملة شغّالة بيكرر المنشورات، فاقفلها وانشئ حملة جديدة لو عايز صفحات تانية.</small>`;
+    const chips = chosen.slice(0, 4).map((p) => `<span class="cpx-ms-chip"><span class="cpx-av">f</span>${esc(p.name)}${editable ? `<em data-msrm="${esc(p.id)}" title="شيل">×</em>` : ''}</span>`).join('') + (chosen.length > 4 ? `<span class="cpx-ms-more">+${chosen.length - 4}</span>` : '');
+    return `<div class="cpx-ms ${V.pgOpen ? 'open' : ''}" data-ms><div class="cpx-ms-box" data-msopen>${chips || '<span class="cpx-ms-ph">اختار صفحة أو أكتر…</span>'}<span class="cpx-ms-caret">▾</span></div>
+      <div class="cpx-ms-panel" ${V.pgOpen ? '' : 'hidden'}><input class="so-in" data-msq placeholder="ابحث عن صفحة بالاسم…" autocomplete="off">
+        <div class="cpx-ms-act"><button type="button" class="so-btn sm" data-msall="1" ${dis}>تحديد الكل</button><button type="button" class="so-btn sm" data-msall="0" ${dis}>مسح الكل</button><span data-mscount>${chosen.length} / ${pages.length}</span></div>
+        <div class="cpx-ms-list">${pages.map((p) => `<label class="cpx-ms-row ${sel.has(p.id) ? 'on' : ''}" data-msname="${esc(p.name.toLowerCase())}"><input type="checkbox" data-pg="${esc(p.id)}" ${sel.has(p.id) ? 'checked' : ''} ${dis}><span class="cpx-av">f</span>${esc(p.name)}</label>`).join('')}<div class="cpx-ms-none" hidden>مفيش صفحة بالاسم ده.</div></div></div></div>`;
+  }
   function secData(c, editable) {
     const pages = pagesAll(); const q = V.pq.trim().toLowerCase(); const list = (V.products || []).filter((p) => p.eligible && (!q || p.name.toLowerCase().includes(q) || String(p.id) === q)).slice(0, 30);
     return `<div class="cpx-card" id="s1"><div class="cpx-h"><b>1</b><span>بيانات الحملة</span></div><div class="cpx-b">
       <label class="cpx-f"><span>اسم الحملة <i>*</i></span><input class="so-in" data-f="name" value="${esc(c.name)}" placeholder="مثال: كشاف حفلات Bee Eye" ${editable ? '' : 'disabled'}></label>
       <div class="cpx-f"><span>المنتج <i>*</i></span><div class="cpx-prod"><img src="${B}/product-image/${c.productId}" alt="" onerror="this.style.visibility='hidden'"><div><b>${esc(c.productName)}</b><small>ID: ${c.productId}</small></div>${c.status === 'DRAFT' ? '<button class="so-btn sm" data-prodtoggle>تغيير</button>' : ''}</div>
         ${V.prodOpen ? `<div class="cpx-plist"><input class="so-in" data-pq2 placeholder="ابحث باسم المنتج أو الـ ID…" value="${esc(V.pq)}">${V.products ? (list.length ? list.map((p) => `<button class="cp-pickrow" data-prodpick="${p.id}"><b>${esc(p.name)}</b><span class="cp-mut">ID ${p.id} · ${p.price ? `${p.price} جنيه` : 'بدون سعر مؤكد'}</span></button>`).join('') : '<div class="cp-mut">مفيش منتجات مطابقة.</div>') : '<div class="cp-mut">بحمّل المنتجات…</div>'}</div>` : ''}</div>
-      <div class="cpx-f"><span>الصفحات <i>*</i> <small>(${(c.pageIds || []).length} مختارة)</small></span><div class="cpx-pages">${pages.length ? pages.map((p) => `<label class="cpx-pg ${(c.pageIds || []).includes(p.id) ? 'on' : ''}"><input type="checkbox" data-pg="${esc(p.id)}" ${(c.pageIds || []).includes(p.id) ? 'checked' : ''} ${editable ? '' : 'disabled'}><span class="cpx-av">f</span>${esc(p.name)}</label>`).join('') : '<div class="cp-mut">مفيش صفحات مربوطة. اربطها من «الصفحات والربط».</div>'}</div></div>
+      <div class="cpx-f"><span>الصفحات <i>*</i> <small>(${(c.pageIds || []).length} مختارة من ${pages.length})</small></span>${pagesMulti(c, pages, editable)}</div>
       <label class="cpx-f"><span>ملاحظات الحملة</span><textarea class="so-in" rows="2" data-f="notes" placeholder="ملاحظات داخلية (مش بتتنشر)">${esc(c.notes || '')}</textarea></label></div></div>`;
   }
   // ---------------------------------------------------------------- 2. أنواع المحتوى
@@ -443,7 +454,9 @@ export function mountCampaigns(root, ctx = {}) {
     $$('[data-step]', (b) => b.addEventListener('click', () => { V.step = b.dataset.step; document.getElementById(V.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); $$('[data-step]', (x) => x.classList.toggle('on', x.dataset.step === V.step)); }));
     // ---- editor: fields (save on change, live preview on input)
     const FULL = new Set(['k_reel', 'k_post', 'k_story', 'pm', 'sm', 'rm']);
-    $$('[data-f],[data-pg],[data-wd]', (el) => el.addEventListener('change', () => { if (c()?.status === 'ENDED') return; autoSave(FULL.has(el.dataset.f) || el.hasAttribute('data-pg') || el.dataset.f === 'distribute'); }));
+    const pgSave = () => { if (c()?.status === 'ACTIVE' && V.pgOpen) { V.pgDirty = true; const n = root.querySelectorAll('[data-pg]:checked').length; const t = q1('[data-mscount]'); if (t) t.textContent = `${n} / ${root.querySelectorAll('[data-pg]').length}`; $$('[data-msname]', (r) => r.classList.toggle('on', !!r.querySelector('[data-pg]:checked'))); } else autoSave(true); };
+    $$('[data-f],[data-wd]', (el) => el.addEventListener('change', () => { if (c()?.status === 'ENDED') return; autoSave(FULL.has(el.dataset.f) || el.dataset.f === 'distribute'); }));
+    $$('[data-pg]', (el) => el.addEventListener('change', () => { if (c()?.status === 'ENDED') return; pgSave(); }));
     $$('[data-f]', (el) => { if (el.tagName === 'INPUT' && ['text', 'time', 'number', 'date'].includes(el.type) || el.tagName === 'TEXTAREA') el.addEventListener('input', () => paintSide()); });
     $$('[data-mt]', (el) => { el.addEventListener('input', () => { const k = el.dataset.mt; V.mt[k][Number(el.dataset.i)] = el.value; const cc = el.parentElement.querySelector('[data-cc]'); if (cc) cc.textContent = `${el.value.length} / ${MAXC[k]}`; paintSide(); }); el.addEventListener('change', () => autoSave(false)); });
     $$('[data-mtadd]', (b) => b.addEventListener('click', () => { const k = b.dataset.mtadd; V.mt[k].push(''); render(); }));
@@ -453,6 +466,14 @@ export function mountCampaigns(root, ctx = {}) {
     $$('[data-ptab]', (b) => b.addEventListener('click', () => { V.ptab = b.dataset.ptab; paintSide(); }));
     $$('[data-pnav]', (b) => b.addEventListener('click', () => { const k = V.ptab; V.pidx[k] = Math.max(0, (V.pidx[k] || 0) + Number(b.dataset.pnav)); paintSide(); }));
     q('[data-angle]')?.addEventListener('change', (e) => { V.angle = e.target.value; });
+    // pages multi-select (search, select all, remove chip, close on outside click)
+    const msPanel = () => q1('.cpx-ms-panel'); const msSet = (open) => { const was = V.pgOpen; V.pgOpen = open; if (was && !open && V.pgDirty) { V.pgDirty = false; autoSave(true); } const p = msPanel(); if (p) p.hidden = !open; q1('[data-ms]')?.classList.toggle('open', open); if (open) setTimeout(() => q1('[data-msq]')?.focus(), 0); };
+    q('[data-msopen]')?.addEventListener('click', (e) => { if (e.target.closest('[data-msrm]')) return; msSet(!V.pgOpen); });
+    q('[data-msq]')?.addEventListener('input', (e) => { const t = e.target.value.trim().toLowerCase(); let n = 0; $$('[data-msname]', (r) => { const hit = !t || r.dataset.msname.includes(t); r.hidden = !hit; if (hit) n++; }); const none = q1('.cpx-ms-none'); if (none) none.hidden = n > 0; });
+    $$('[data-msall]', (b) => b.addEventListener('click', () => { const on = b.dataset.msall === '1'; $$('[data-msname]', (r) => { if (r.hidden) return; const cb = r.querySelector('[data-pg]'); if (cb && !cb.disabled) cb.checked = on; }); pgSave(); }));
+    $$('[data-msrm]', (x) => x.addEventListener('click', (e) => { e.stopPropagation(); const cb = q1(`[data-pg="${x.dataset.msrm}"]`); if (cb) { cb.checked = false; pgSave(); } }));
+    V.msClose = () => msSet(false);
+    if (!V.msBound) { V.msBound = true; document.addEventListener('click', (e) => { if (V.pgOpen && document.contains(e.target) && !e.target.closest('[data-ms]')) V.msClose?.(); }); }
     // product picker
     q('[data-prodtoggle]')?.addEventListener('click', async () => { V.prodOpen = !V.prodOpen; render(); if (V.prodOpen && !V.products) { V.products = (await api.get('/api/social/products').catch(() => ({ products: [] }))).products; render(); } });
     q('[data-pq2]')?.addEventListener('input', (e) => { V.pq = e.target.value; const pos = e.target.selectionStart; render(); const n = q1('[data-pq2]'); n?.focus(); n?.setSelectionRange(pos, pos); });
