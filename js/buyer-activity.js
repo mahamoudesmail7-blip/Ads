@@ -2,6 +2,7 @@
 // Simple on purpose: a day slider, then one card per media buyer — his campaigns of the day by NAME («Cup - Test», «Cup - Scale»), the product, the account and the time; and what each gave
 // the same day / the next day (orders + cost per order). The campaigns come from the ad accounts' «View history» (Ads Manager) + the system's own records. View over GET /api/ai-media-buyer/buyer-activity.
 import { api } from './api-client.js';
+import { mountMonth } from './buyer-month.js';
 import * as UI from './ui-common.js';
 
 const E = UI.escapeHtml;
@@ -165,10 +166,14 @@ function wireProducts(body, r) {
 function renderReport(body, r) {
   const tm = r.totals; const who = r.scope === 'SELF' ? 'شغلك' : 'شغل امبارح'; const title = r.mode === 'yesterday' ? `${who}${r.scope === 'SELF' ? ' امبارح' : ''} <em>${E(long(r.from))}</em> — إيه اللي عمله النهارده` : r.isAll ? `الفترة كلها <em>من ${MONTHS[Number(r.from.slice(5, 7)) - 1]} ${r.from.slice(0, 4)} لحد النهارده</em>` : `الشهر كله <em>${MONTHS[Number((r.month || r.today.slice(0, 7)).slice(5, 7)) - 1]} ${(r.month || r.today).slice(0, 4)}</em>${r.isPast ? ' — شهر خلصان' : ''}`;
   const warn = r.meta && !r.meta.ok ? `<div class="ba-warn">⚠️ مقدرتش أقرا «View history» لـ: ${E(r.meta.failed.join('، '))} — ممكن يكون فيه كامبينات ناقصة.</div>` : '';
+  if (r.mode === 'month') { // the month / whole-period view is the SIMPLE one (buyer-month.js): a slider of buyers or ONE product's page
+    body.innerHTML = `<section class="ba"><div class="ba-head"><div class="ba-title">📊 ${title}</div></div>${modeTabs()}${warn}<div id="bmBox" class="bm"></div><div class="ba-note">${r.computedAt ? `آخر تحديث: ${hhmm(r.computedAt)}${r.refreshing ? ' — بيتحدّث دلوقتي في الخلفية…' : ''}` : ''}</div></section>`;
+    mountMonth(body.querySelector('#bmBox'), r, baView === 'product' ? 'product' : 'buyer'); wireModes(body); return;
+  }
   body.innerHTML = `<section class="ba"><div class="ba-head"><div class="ba-title">📊 ${title}</div></div>${modeTabs()}
     <div class="ba-sum"><span><b>${tm.campaigns}</b> كامبين</span><span><b>${tm.orders == null ? '—' : num(tm.orders)}</b> أوردر</span><span><b>${money(tm.spend)}</b> صرف</span><span>كوست <b>${tm.cpa != null ? money(tm.cpa) : '—'}</b></span></div>${warn}
     ${r.mode === 'month' && baView === 'product' ? productsView(r) : `${r.mode === 'month' ? compareTable(r) : ''}<div class="ba-slider"><button type="button" class="ba-sl" data-slide="next" aria-label="اللي بعده">‹</button><div class="ba-track" tabindex="0">${r.people.map((p) => reportCard(p, r.mode)).join('') || '<div class="ba-none">مفيش بيانات.</div>'}</div><button type="button" class="ba-sl" data-slide="prev" aria-label="اللي قبله">›</button></div>
-    <div class="ba-dots" aria-hidden="true">${r.people.map((_, i) => `<i class="${i === baIdx ? 'on' : ''}"></i>`).join('')}</div>`}<div class="ba-note">${E(r.note)}</div></section>`;
+    <div class="ba-dots" aria-hidden="true">${r.people.map((_, i) => `<i class="${i === baIdx ? 'on' : ''}"></i>`).join('')}</div>`}<div class="ba-note">${E(r.note)}${r.computedAt ? ` · آخر تحديث: ${hhmm(r.computedAt)}${r.refreshing ? ' — بيتحدّث دلوقتي في الخلفية…' : ''}` : ''}</div></section>`;
   wireModes(body); wireProducts(body, r); wire(body, { date: r.today });
 }
 async function renderReportMode(body, gen, force) {
@@ -181,6 +186,7 @@ async function renderReportMode(body, gen, force) {
     if (baTries++ < (baMonth === 'all' ? 400 : 60)) baTimer = setTimeout(() => renderBuyerActivity(false), 3000); return;
   }
   renderReport(body, r);
+  if (r.refreshing && baTries++ < 12) baTimer = setTimeout(() => renderBuyerActivity(false), 20_000); // a kept copy is on screen while a fresh one is being made: ask again in a moment
 }
 
 export async function renderBuyerActivity(force) {

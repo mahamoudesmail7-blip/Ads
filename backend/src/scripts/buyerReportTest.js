@@ -96,6 +96,7 @@ try {
   const whole = await R.getBuyerReport({ mode: 'month', month: 'all', force: true });
   ok('the whole period (all) is ready, runs from the system’s first day until today and is not a closed month', whole.ready === true && whole.isAll === true && whole.from === R.REPORT_FIRST_DAY && whole.to === today && whole.isPast === false);
   ok('a future or malformed month is refused', await R.getBuyerReport({ mode: 'month', month: '2999-01' }).then(() => false, (e) => e.status === 400) && await R.getBuyerReport({ mode: 'month', month: '26-1' }).then(() => false, (e) => e.status === 400));
+  { const d = R.dedupeCampaigns([{ id: 'c1', accountId: 'a', at: '2026-12-02T00:30:00.000Z' }, { id: 'c1', accountId: 'a', at: '2026-12-01T23:50:00.000Z' }, { id: 'c1', accountId: 'b', at: '2026-12-02T01:00:00.000Z' }, { id: 'c2', accountId: 'a', at: '2026-12-02T01:00:00.000Z' }]); ok('a campaign listed on two days is counted ONCE (the earliest), same id in another account stays', d.length === 3 && d.find((c) => c.id === 'c1' && c.accountId === 'a').at === '2026-12-01T23:50:00.000Z'); }
   ok('an unknown mode is refused', await R.getBuyerReport({ mode: 'year' }).then(() => false, (e) => e.status === 400));
 } finally {
   await prisma.metaPerformanceSnapshot.deleteMany({ where: { campaign_id: { startsWith: T } } }).catch(() => {});

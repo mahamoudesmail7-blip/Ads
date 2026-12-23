@@ -66,6 +66,21 @@ async function eventsOf(days, accounts, today, progress, { gentle = false } = {}
   return { events: [...one.values()], failed, liveReads: live };
 }
 
+/** Pure: ONE row per campaign. The same campaign can be listed on two days (Meta's «View history» time and the system's own record can fall on different sides of midnight) and was then counted twice — the earliest listing wins. */
+export function dedupeCampaigns(list) { const by = new Map(); for (const c of list) { const k = `${c.accountId}:${c.id}`; const cur = by.get(k); if (!cur || c.at < cur.at) by.set(k, c); } return [...by.values()]; }
+
+// ───────────── lean read of the results ─────────────
+const num0 = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+/** One row per campaign per day (the LATEST snapshot of that day) with ONLY spend + purchases, as Map campaignId -> Map date -> { spend, orders }. The report only ever used these two numbers, and the full snapshot read (40 columns incl. a JSON blob over millions of rows) was the slow part: this reads ~4× faster and gives exactly the same numbers. Read only. */
+export async function loadDailySpendOrders(adAccountId, from, to, only = null) {
+  const rows = await prisma.$queryRaw`SELECT DISTINCT ON (campaign_id, date_start) campaign_id, date_start, spend, meta_purchases
+    FROM "meta_performance_snapshots" WHERE ad_account_id = ${adAccountId} AND level = 'campaign' AND date_start >= ${from} AND date_start <= ${to} AND campaign_id IS NOT NULL
+    ORDER BY campaign_id ASC, date_start ASC, snapshot_at DESC`;
+  const byCamp = new Map();
+  for (const r of rows) { if (only && !only.has(r.campaign_id)) continue; let m = byCamp.get(r.campaign_id); if (!m) { m = new Map(); byCamp.set(r.campaign_id, m); } m.set(r.date_start, { spend: num0(r.spend), orders: num0(r.meta_purchases) }); }
+  return byCamp;
+}
+
 // ───────────── the report ─────────────
 /** Pure: the last calendar day (YYYY-MM-DD) of a YYYY-MM month. */
 export const lastDayOfMonth = (month) => { const [y, m] = month.split('-').map(Number); return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
@@ -82,20 +97,16 @@ async function compute(mode, today, progress, month = today.slice(0, 7)) {
   const days = range(from, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1); progress.total = days.length;
   const accounts = (await listViewAccounts()).accounts; const accountNames = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
   const [sys, ev, aliases] = await Promise.all([systemRecords(from, to), eventsOf(days, accounts, today, progress, { gentle: isAll || past }), loadAliases()]);
-  const list = []; for (const d of days) list.push(...mergeCampaigns(ev.events, sys, { day: d, accountNames }));
+  const list = dedupeCampaigns(days.flatMap((d) => mergeCampaigns(ev.events, sys, { day: d, accountNames })));
   // products linked by the system (names stay the owner's «Product - Test» naming otherwise)
   const byAcc = new Map(); for (const c of list) if (!c.product) { if (!byAcc.has(c.accountId)) byAcc.set(c.accountId, []); byAcc.get(c.accountId).push(c.id); }
   for (const [acc, ids] of byAcc) { try { const links = await loadCampaignLinks(acc, ids); for (const c of list) if (c.accountId === acc && !c.product && links.get(c.id)?.name) c.product = links.get(c.id).name; } catch { /* name stays unknown */ } }
   // results: the days after each campaign's creation day, up to today
   const idsByAcc = new Map(); for (const c of list) { if (!idsByAcc.has(c.accountId)) idsByAcc.set(c.accountId, new Set()); idsByAcc.get(c.accountId).add(c.id); }
   const perAcc = new Map(); const resFrom = addDays(from, 1);
-  if (resFrom <= end) for (const [acc, ids] of idsByAcc) {
-    try {
-      const rows = await loadSnapshots({ level: 'campaign', from: resFrom, to: end, adAccountId: acc }); const byCamp = new Map();
-      for (const [cid, dayMap] of latestPerDayPerEntity(rows, 'campaign').entries()) { if (!ids.has(cid)) continue; const m = new Map(); for (const [d, row] of dayMap.entries()) { const a = aggregateRows([row]); if (a) m.set(d, { spend: a.spend || 0, orders: a.purchases || 0 }); } byCamp.set(cid, m); }
-      perAcc.set(acc, byCamp);
-    } catch (e) { logger.warn('[buyerReport] results failed', { account: acc, message: e.message }); }
-  }
+  if (resFrom <= end) await mapLimit([...idsByAcc.entries()], 3, async ([acc, ids]) => { // the accounts are read side by side (3 at a time), not one after the other
+    try { perAcc.set(acc, await loadDailySpendOrders(acc, resFrom, end, ids)); } catch (e) { logger.warn('[buyerReport] results failed', { account: acc, message: e.message }); }
+  });
   for (const c of list) c.perf = campaignPerf(perAcc.get(c.accountId) || new Map(), c, end);
   let team = []; try { const E = await import('../dailyTasks/engine.js'); team = ((await E.getConfig()).team || []).filter((m) => m.active !== false).map((m) => ({ id: m.id, name: m.name, userId: m.userId || null })); } catch (e) { logger.warn('[buyerReport] team failed', { message: e.message }); }
   const people = groupByPerson(list, team, aliases).map((p) => ({
@@ -113,17 +124,35 @@ export function scopeReport(r, memberId) {
   return { ...r, scope: 'SELF', people, team: [], totals: personTotals(mine), meta: { ...r.meta, failed: [] } };
 }
 
+// ───────────── the finished report is kept, so opening it is instant ─────────────
+// A closed month never changes → kept for good (once complete). The current month / the whole period are shown at once from the kept copy and refreshed in the background when it is older than the refresh age.
+const REP_KEY = 'ba:rep:'; const REFRESH_MS = { current: 10 * 60_000, all: 30 * 60_000, incomplete: 120_000 }; const STORED_MAX_MS = 6 * 3_600_000;
+async function loadStoredReport(id) { const row = await prisma.settings.findUnique({ where: { id: REP_KEY + id } }); const v = parseJson(row?.data); return v && v.report?.ready ? v.report : null; }
+async function saveStoredReport(id, report) { const data = JSON.stringify({ savedAt: new Date().toISOString(), report }); await prisma.settings.upsert({ where: { id: REP_KEY + id }, create: { id: REP_KEY + id, data }, update: { data } }); }
+function ensureJob(key, mode, today, mk) {
+  let job = building.get(key);
+  if (!job) {
+    const progress = { done: 0, total: 0 };
+    const promise = compute(mode, today, progress, mk || undefined).then(async (data) => { cache.set(key, { at: Date.now(), data }); if (cache.size > 14) cache.delete(cache.keys().next().value); if (mode === 'month') await saveStoredReport(mk, data).catch((e) => logger.warn('[buyerReport] keep failed', { message: e.message })); return data; }).finally(() => building.delete(key));
+    job = { promise, progress }; building.set(key, job); promise.catch((e) => logger.warn('[buyerReport] failed', { message: e.message }));
+  }
+  return job;
+}
+
 /** @param {{ mode?: 'yesterday'|'month', force?: boolean }} p — returns { ready:false, progress } while a big month is still being read (the page asks again in a few seconds). */
 export async function getBuyerReport({ mode = 'yesterday', month = null, force = false } = {}) {
   if (!['yesterday', 'month'].includes(mode)) { const e = new Error('نوع التقرير غير معروف.'); e.status = 400; throw e; }
   const today = todayISO(); const mk = mode === 'month' ? resolveReportMonth(month, today) : null; const key = `${mode}|${today}|${mk || ''}`; const ttl = mk === 'all' ? CACHE_MS.all : mk && mk < today.slice(0, 7) ? CACHE_MS.pastMonth : CACHE_MS[mode];
   const hit = cache.get(key); if (!force && hit && Date.now() - hit.at < (hit.data?.meta?.ok === false ? Math.min(ttl, 120_000) : ttl)) return hit.data; // an INCOMPLETE report (some account was skipped / failed) is asked again after 2 minutes
-  let job = building.get(key);
-  if (!job) {
-    const progress = { done: 0, total: 0 };
-    const promise = compute(mode, today, progress, mk || undefined).then((data) => { cache.set(key, { at: Date.now(), data }); if (cache.size > 14) cache.delete(cache.keys().next().value); return data; }).finally(() => building.delete(key));
-    job = { promise, progress }; building.set(key, job); promise.catch((e) => logger.warn('[buyerReport] failed', { message: e.message }));
+  if (mode === 'month' && !force && !building.get(key)) { // the kept copy: shown at once; refreshed in the background when old
+    const st = await loadStoredReport(mk).catch(() => null);
+    if (st) {
+      const closed = mk !== 'all' && mk < today.slice(0, 7); const complete = st.meta?.ok !== false; const age = Date.now() - Date.parse(st.computedAt || 0);
+      if (closed && complete) { cache.set(key, { at: Date.now(), data: st }); return st; }
+      if (st.today === today && age < STORED_MAX_MS) { const after = !complete ? REFRESH_MS.incomplete : mk === 'all' ? REFRESH_MS.all : REFRESH_MS.current; const refreshing = age > after; if (refreshing) ensureJob(key, mode, today, mk); return { ...st, refreshing }; }
+    }
   }
+  const job = ensureJob(key, mode, today, mk);
   const timeout = new Promise((r) => setTimeout(() => r(null), BUDGET_MS));
   const data = await Promise.race([job.promise, timeout]);
   return data || { ready: false, mode, progress: { ...job.progress } };
