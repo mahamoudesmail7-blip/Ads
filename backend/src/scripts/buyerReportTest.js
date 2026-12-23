@@ -87,6 +87,15 @@ try {
     ok('past days are stored once (never read from Meta again); today is never stored', !!stored && JSON.parse(stored.data).events.length >= 1 && !todayRow);
   } else console.log('  (the 1st–3rd of the month: the older-campaign month assertions are skipped)');
   ok('everything asked of Meta was a READ (GET)', world.writes === 0 && world.calls > 0);
+  // a finished month (the owner's «past months» chips): same report, judged inside that month
+  const pm = (() => { const [y, m] = today.slice(0, 7).split('-').map(Number); const d = new Date(Date.UTC(y, m - 2, 1)); return d.toISOString().slice(0, 7); })();
+  ok('lastDayOfMonth is exact (Feb 2028 = 29, Dec = 31)', R.lastDayOfMonth('2028-02') === '2028-02-29' && R.lastDayOfMonth('2026-12') === '2026-12-31');
+  const prev = await R.getBuyerReport({ mode: 'month', month: pm, force: true });
+  ok('a past month is ready, covers its 1st … last day, and says it is finished', prev.ready === true && prev.isPast === true && prev.month === pm && prev.from === pm + '-01' && prev.to === R.lastDayOfMonth(pm));
+  ok('the current month asked by name is the normal current-month report', (await R.getBuyerReport({ mode: 'month', month: today.slice(0, 7), force: true })).isPast === false);
+  const whole = await R.getBuyerReport({ mode: 'month', month: 'all', force: true });
+  ok('the whole period (all) is ready, runs from the system’s first day until today and is not a closed month', whole.ready === true && whole.isAll === true && whole.from === R.REPORT_FIRST_DAY && whole.to === today && whole.isPast === false);
+  ok('a future or malformed month is refused', await R.getBuyerReport({ mode: 'month', month: '2999-01' }).then(() => false, (e) => e.status === 400) && await R.getBuyerReport({ mode: 'month', month: '26-1' }).then(() => false, (e) => e.status === 400));
   ok('an unknown mode is refused', await R.getBuyerReport({ mode: 'year' }).then(() => false, (e) => e.status === 400));
 } finally {
   await prisma.metaPerformanceSnapshot.deleteMany({ where: { campaign_id: { startsWith: T } } }).catch(() => {});

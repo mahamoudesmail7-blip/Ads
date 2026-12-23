@@ -146,17 +146,25 @@ const EVENTS_CACHE = new TenantMap(); // 'first|end' -> { at, v }
 //   asks only for today (2 pages at most, not 1.5 days × 6 pages), is cached ~55 s, keeps OFF Meta completely while a bulk scale is running, and leaves an account alone for 10 minutes after Meta throttled it.
 const THROTTLE_RE = /request limit reached|rate limit|too many (api )?calls|\(#(?:4|17|32|613|80000|80003|80004)\)/i;
 export const markFeedThrottled = (accountId, ms) => noteAccountThrottled(accountId, ms); // shared with the clone engine: a throttle it hit also pauses the alerts' reads of that account
-export async function metaEvents(first, end, accounts, { maxAgeMs = CACHE_TODAY_MS, light = false } = {}) {
-  const key = `${first}|${end}${light ? '|light' : ''}`; const hit = EVENTS_CACHE.get(key); if (hit && Date.now() - hit.at < maxAgeMs) return hit.v;
+export const GENTLE_PCT = 85; // older days (past months / the whole period): an account above this share of its quota is NOT read — the live work (scales, syncs) keeps Meta's quota
+export async function metaEvents(first, end, accounts, { maxAgeMs = CACHE_TODAY_MS, light = false, gentle = false } = {}) {
+  const key = `${first}|${end}${light ? '|light' : ''}${gentle ? '|gentle' : ''}`; const hit = EVENTS_CACHE.get(key); if (hit && Date.now() - hit.at < maxAgeMs) return hit.v;
   if (light) {
     if (anyBulkRunning()) return hit?.v || { events: [], ok: true, failed: [], skipped: 'SCALE_RUNNING' }; // a scale is using the quota: the alerts wait
     accounts = accounts.filter((a) => !isAccountThrottled(a.id) && !isAccountBusy(a.id, RESERVE_PCT));
     if (!accounts.length) return hit?.v || { events: [], ok: true, failed: [], skipped: 'THROTTLED' };
   }
+  const skippedNames = [];
+  if (gentle) { // a skipped account makes the day «not ok» → it is NOT stored and is read again the next time (when the quota has calmed down)
+    if (anyBulkRunning()) return { events: [], ok: false, failed: [], reason: 'اسكيل شغّال دلوقتي — هنكمل بعد ما يخلص عشان نسيب الكوتا ليه' };
+    for (const a of accounts) if (isAccountThrottled(a.id) || isAccountBusy(a.id, GENTLE_PCT)) skippedNames.push(a.name || a.id);
+    accounts = accounts.filter((a) => !isAccountThrottled(a.id) && !isAccountBusy(a.id, GENTLE_PCT));
+    if (!accounts.length) return { events: [], ok: false, failed: skippedNames, reason: 'كوتا Meta عالية دلوقتي — هنكمل لما تهدى' };
+  }
   let token = null; try { token = await getDecryptedToken(); } catch { return { events: [], ok: false, reason: 'مفيش اتصال Meta دلوقتي' }; }
   const since = light ? new Date(Date.parse(`${first}T00:00:00+03:00`) - 2 * 3_600_000).toISOString() : new Date(`${addDays(first, -1)}T12:00:00Z`).toISOString(); // light = today only (Cairo midnight, 2 h earlier to be safe)
   const until = light ? new Date(Date.now() + 3_600_000).toISOString() : new Date(`${addDays(end, 1)}T12:00:00Z`).toISOString(); // the wide window is cut per Cairo day afterwards
-  const events = []; const failed = [];
+  const events = []; const failed = [...skippedNames];
   const withLimit = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   await Promise.all(accounts.map(async (a) => { // every account at the same time, each with its own time limit — one slow account never holds the page
     try { events.push(...creationEvents(await withLimit(getAccountActivities(token, a.id, { since, until, maxPages: light ? 2 : 6 }), ACCOUNT_TIMEOUT_MS), a.id)); }

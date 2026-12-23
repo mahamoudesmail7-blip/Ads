@@ -22,7 +22,7 @@ router.get('/', asyncRoute(async (req, res) => {
   res.json(scopeActivity(await getBuyerActivity({ date: req.query.date || null, force: req.query.force === '1' }), req.viewer.memberId));
 }));
 router.get('/report', asyncRoute(async (req, res) => {
-  res.json(scopeReport(await getBuyerReport({ mode: String(req.query.mode || 'yesterday'), force: req.query.force === '1' }), req.viewer.memberId));
+  res.json(scopeReport(await getBuyerReport({ mode: String(req.query.mode || 'yesterday'), month: req.query.month ? String(req.query.month) : null, force: req.query.force === '1' }), req.viewer.memberId));
 }));
 // The owner's live alert feed (new campaigns + what media buyers did on their own tasks). Owner account only — a media buyer is never told about the others.
 router.get('/feed', asyncRoute(async (req, res) => {

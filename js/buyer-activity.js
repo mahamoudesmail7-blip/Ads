@@ -8,8 +8,21 @@ const E = UI.escapeHtml;
 let baDay = null; let baGen = 0; let baIdx = 0; let baTimer = null; let baTries = 0;
 const MODES = [['day', 'اللي اتعمل'], ['yesterday', 'نتايج شغل امبارح'], ['month', 'الشهر']];
 let baMode = 'day'; try { const m = localStorage.getItem('ba.mode'); if (MODES.some(([k]) => k === m)) baMode = m; } catch { /* default */ }
-const modeTabs = () => `<div class="ba-modes" role="tablist">${MODES.map(([k, l]) => `<button type="button" role="tab" class="${baMode === k ? 'on' : ''}" data-mode="${k}">${l}</button>`).join('')}</div>`;
-function wireModes(body) { body.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { baMode = b.dataset.mode; baIdx = 0; baTries = 0; try { localStorage.setItem('ba.mode', baMode); } catch { /* ignore */ } renderBuyerActivity(false); }; }); }
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const FIRST_MONTH = '2026-08'; // the system's first month: nothing earlier can exist
+let baMonth = null; // null = the current month; 'YYYY-MM' = a finished month
+const curMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+/** Newest first: the current month, then every earlier one back to the system's first month. */
+function monthList() { const out = []; let [y, m] = curMonth().split('-').map(Number); for (;;) { const k = `${y}-${String(m).padStart(2, '0')}`; if (k < FIRST_MONTH) break; out.push(k); m -= 1; if (m === 0) { m = 12; y -= 1; } } return out; }
+const monthLabel = (k) => `${MONTHS[Number(k.slice(5, 7)) - 1]}${k.slice(0, 4) === curMonth().slice(0, 4) ? '' : ' ' + k.slice(0, 4)}`;
+let baView = 'buyer'; try { if (localStorage.getItem('ba.view') === 'product') baView = 'product'; } catch { /* default */ }
+const viewToggle = () => `<div class="ba-views" role="tablist" aria-label="طريقة العرض"><button type="button" role="tab" class="${baView === 'buyer' ? 'on' : ''}" data-view="buyer">🧑‍💼 حسب الميديا باير</button><button type="button" role="tab" class="${baView === 'product' ? 'on' : ''}" data-view="product">📦 حسب المنتج</button></div>`;
+const monthChips = () => baMode !== 'month' ? '' : `<div class="ba-months" role="tablist" aria-label="الشهور"><button type="button" role="tab" class="ba-all ${baMonth === 'all' ? 'on' : ''}" data-month="all">♾️ الفترة كلها</button>${monthList().map((k, i) => `<button type="button" role="tab" class="${(baMonth || curMonth()) === k ? 'on' : ''}" data-month="${k}">${monthLabel(k)}${i === 0 ? ' <small>(الحالي)</small>' : ''}</button>`).join('')}</div>${viewToggle()}`;
+const modeTabs = () => `<div class="ba-modes" role="tablist">${MODES.map(([k, l]) => `<button type="button" role="tab" class="${baMode === k ? 'on' : ''}" data-mode="${k}">${l}</button>`).join('')}</div>${monthChips()}`;
+function wireModes(body) {
+  body.querySelectorAll('[data-month]').forEach((b) => { b.onclick = () => { baMonth = b.dataset.month === curMonth() ? null : b.dataset.month; baIdx = 0; baTries = 0; renderBuyerActivity(false); }; });
+  body.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { baView = b.dataset.view; try { localStorage.setItem('ba.view', baView); } catch { /* ignore */ } renderBuyerActivity(false); }; });
+  body.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { baMode = b.dataset.mode; baIdx = 0; baTries = 0; try { localStorage.setItem('ba.mode', baMode); } catch { /* ignore */ } renderBuyerActivity(false); }; }); }
 const num = (n) => UI.fmtNum(Math.round(n));
 const DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
 const wd = (d) => DAYS[new Date(`${d}T12:00:00Z`).getUTCDay()];
@@ -102,7 +115,6 @@ function wire(body, d) {
   if (baIdx > 0) setTimeout(() => go(baIdx), 0);
 }
 
-const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const money = (n) => (n == null ? '—' : `${num(n)} ج`);
 function prodRow(p, mode) {
   const kinds = [p.tests ? `${p.tests} تيست` : '', p.scales ? `${p.scales} اسكيل` : '', p.other ? `${p.other} كامبين` : ''].filter(Boolean).join(' · ');
@@ -116,23 +128,57 @@ function reportCard(p, mode) {
     ${p.idle ? '' : `<div class="ba-tot"><span><b>${t.orders == null ? '—' : num(t.orders)}</b> أوردر</span><span><b>${money(t.spend)}</b> صرف</span><span>كوست <b class="cp">${t.cpa != null ? money(t.cpa) : '—'}</b></span></div>`}
     <div class="ba-list">${p.idle ? '<div class="ba-none">مفيش كامبين اتعمل باسمه.</div>' : p.products.map((r) => prodRow(r, mode)).join('')}</div></section>`;
 }
+/** One line per media buyer (most orders first) — the quick comparison above the detailed cards: campaigns, orders, spend, cost per order. Same numbers as the cards, just side by side. */
+function compareTable(r) {
+  const rows = r.people.filter((p) => !p.idle).sort((a, b) => ((b.totals.orders ?? -1) - (a.totals.orders ?? -1)) || ((b.totals.spend ?? 0) - (a.totals.spend ?? 0)));
+  if (rows.length < 2) return '';
+  return `<div class="ba-cmp" role="table" aria-label="مقارنة الميديا بايرز"><div class="ba-cmp-h" role="row"><span>الميديا باير</span><span>كامبين</span><span>أوردر</span><span>صرف</span><span>كوست</span></div>${rows.map((p) => `<div class="ba-cmp-r" role="row"><b>${E(p.name)}</b><span>${p.totals.campaigns}</span><span>${p.totals.orders == null ? '—' : num(p.totals.orders)}</span><span>${money(p.totals.spend)}</span><span class="cp">${p.totals.cpa != null ? money(p.totals.cpa) : '—'}</span></div>`).join('')}</div>`;
+}
+/** Pure: the report turned around — one row per PRODUCT with its total and every media buyer who ran it (most orders first). Same numbers as the buyers' cards, just grouped the other way. */
+export function productRows(r) {
+  const by = new Map();
+  for (const p of r.people) for (const x of p.products) {
+    const row = by.get(x.key) || { key: x.key, name: x.name, campaigns: 0, orders: 0, spend: 0, withData: 0, buyers: [] };
+    row.campaigns += x.campaigns; if (x.spendKnown) { row.orders += x.orders || 0; row.spend += x.spend || 0; row.withData += 1; }
+    row.buyers.push({ name: p.name, linked: p.linked, campaigns: x.campaigns, tests: x.tests, scales: x.scales, orders: x.spendKnown ? (x.orders || 0) : null, spend: x.spendKnown ? x.spend : null, cpa: x.cpa });
+    by.set(x.key, row);
+  }
+  return [...by.values()].map((p) => ({ ...p, orders: p.withData ? p.orders : null, spend: p.withData ? Math.round(p.spend * 100) / 100 : null, cpa: p.withData && p.orders > 0 ? Math.round((p.spend / p.orders) * 100) / 100 : null, buyers: p.buyers.sort((a, b) => ((b.orders ?? -1) - (a.orders ?? -1)) || ((b.spend ?? 0) - (a.spend ?? 0))) }))
+    .sort((a, b) => ((b.orders ?? -1) - (a.orders ?? -1)) || ((b.spend ?? 0) - (a.spend ?? 0)) || a.name.localeCompare(b.name, 'ar'));
+}
+const PROD_PAGE = 40;
+let baSearch = ''; let baShown = PROD_PAGE;
+function productCard(p) {
+  return `<section class="ba-pcard"><header><b dir="auto">${E(p.name)}</b><div class="ba-ptot"><span><b>${p.orders == null ? '—' : num(p.orders)}</b> أوردر</span><span><b>${money(p.spend)}</b> صرف</span><span>كوست <b class="cp">${p.cpa != null ? money(p.cpa) : '—'}</b></span></div></header>
+    <div class="ba-pbuyers">${p.buyers.map((b, i) => `<div class="ba-pb${i === 0 && p.buyers.length > 1 ? ' top' : ''}"><span class="who">${E(b.name)}${b.linked ? '' : ' <small>(غير مربوط)</small>'}${i === 0 && p.buyers.length > 1 ? ' <small class="lead">الأكتر</small>' : ''}</span><span>${b.campaigns} كامبين <small>(${b.tests} تيست · ${b.scales} اسكيل)</small></span><span><b>${b.orders == null ? '—' : num(b.orders)}</b> أوردر</span><span>${money(b.spend)}</span><span class="cp">${b.cpa != null ? money(b.cpa) : '—'}</span></div>`).join('')}</div></section>`;
+}
+function productsView(r) {
+  const rows = productRows(r); const q = baSearch.trim().toLowerCase(); const hit = q ? rows.filter((p) => p.name.toLowerCase().includes(q) || p.buyers.some((b) => b.name.toLowerCase().includes(q))) : rows;
+  const shown = hit.slice(0, baShown);
+  return `<div class="ba-psearch"><input type="search" id="baSearch" value="${E(baSearch)}" placeholder="دوّر على منتج أو ميديا باير…" aria-label="بحث في المنتجات" /><span>${hit.length} منتج${q ? ` من ${rows.length}` : ''}</span></div>
+    <div class="ba-plist">${shown.map(productCard).join('') || '<div class="ba-none">مفيش منتج بالاسم ده.</div>'}</div>${hit.length > shown.length ? `<button type="button" class="ba-more" data-more>عرض ${Math.min(PROD_PAGE, hit.length - shown.length)} منتج كمان (باقي ${hit.length - shown.length})</button>` : ''}`;
+}
+function wireProducts(body, r) {
+  const inp = body.querySelector('#baSearch'); if (inp) inp.oninput = () => { baSearch = inp.value; baShown = PROD_PAGE; const pos = inp.selectionStart; renderReport(body, r); const n = body.querySelector('#baSearch'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { /* ignore */ } } };
+  const more = body.querySelector('[data-more]'); if (more) more.onclick = () => { baShown += PROD_PAGE; renderReport(body, r); };
+}
 function renderReport(body, r) {
-  const tm = r.totals; const who = r.scope === 'SELF' ? 'شغلك' : 'شغل امبارح'; const title = r.mode === 'yesterday' ? `${who}${r.scope === 'SELF' ? ' امبارح' : ''} <em>${E(long(r.from))}</em> — إيه اللي عمله النهارده` : `الشهر كله <em>${MONTHS[Number(r.today.slice(5, 7)) - 1]} ${r.today.slice(0, 4)}</em>`;
+  const tm = r.totals; const who = r.scope === 'SELF' ? 'شغلك' : 'شغل امبارح'; const title = r.mode === 'yesterday' ? `${who}${r.scope === 'SELF' ? ' امبارح' : ''} <em>${E(long(r.from))}</em> — إيه اللي عمله النهارده` : r.isAll ? `الفترة كلها <em>من ${MONTHS[Number(r.from.slice(5, 7)) - 1]} ${r.from.slice(0, 4)} لحد النهارده</em>` : `الشهر كله <em>${MONTHS[Number((r.month || r.today.slice(0, 7)).slice(5, 7)) - 1]} ${(r.month || r.today).slice(0, 4)}</em>${r.isPast ? ' — شهر خلصان' : ''}`;
   const warn = r.meta && !r.meta.ok ? `<div class="ba-warn">⚠️ مقدرتش أقرا «View history» لـ: ${E(r.meta.failed.join('، '))} — ممكن يكون فيه كامبينات ناقصة.</div>` : '';
   body.innerHTML = `<section class="ba"><div class="ba-head"><div class="ba-title">📊 ${title}</div></div>${modeTabs()}
     <div class="ba-sum"><span><b>${tm.campaigns}</b> كامبين</span><span><b>${tm.orders == null ? '—' : num(tm.orders)}</b> أوردر</span><span><b>${money(tm.spend)}</b> صرف</span><span>كوست <b>${tm.cpa != null ? money(tm.cpa) : '—'}</b></span></div>${warn}
-    <div class="ba-slider"><button type="button" class="ba-sl" data-slide="next" aria-label="اللي بعده">‹</button><div class="ba-track" tabindex="0">${r.people.map((p) => reportCard(p, r.mode)).join('') || '<div class="ba-none">مفيش بيانات.</div>'}</div><button type="button" class="ba-sl" data-slide="prev" aria-label="اللي قبله">›</button></div>
-    <div class="ba-dots" aria-hidden="true">${r.people.map((_, i) => `<i class="${i === baIdx ? 'on' : ''}"></i>`).join('')}</div><div class="ba-note">${E(r.note)}</div></section>`;
-  wireModes(body); wire(body, { date: r.today });
+    ${r.mode === 'month' && baView === 'product' ? productsView(r) : `${r.mode === 'month' ? compareTable(r) : ''}<div class="ba-slider"><button type="button" class="ba-sl" data-slide="next" aria-label="اللي بعده">‹</button><div class="ba-track" tabindex="0">${r.people.map((p) => reportCard(p, r.mode)).join('') || '<div class="ba-none">مفيش بيانات.</div>'}</div><button type="button" class="ba-sl" data-slide="prev" aria-label="اللي قبله">›</button></div>
+    <div class="ba-dots" aria-hidden="true">${r.people.map((_, i) => `<i class="${i === baIdx ? 'on' : ''}"></i>`).join('')}</div>`}<div class="ba-note">${E(r.note)}</div></section>`;
+  wireModes(body); wireProducts(body, r); wire(body, { date: r.today });
 }
 async function renderReportMode(body, gen, force) {
   let r;
-  try { r = await api.get('/api/ai-media-buyer/buyer-activity/report', { mode: baMode, ...(force ? { force: '1' } : {}) }); }
+  try { r = await api.get('/api/ai-media-buyer/buyer-activity/report', { mode: baMode, ...(baMode === 'month' && baMonth ? { month: baMonth } : {}), ...(force ? { force: '1' } : {}) }); }
   catch (e) { if (gen === baGen) { if (e.status === 403) { document.getElementById('buyerActCard')?.setAttribute('hidden', ''); return; } body.innerHTML = `<span class="atd-err">⚠️ تعذّر تحميل النتايج: ${E(e.message || '')}</span>`; } return; }
   if (gen !== baGen || !r) return;
   if (!r.ready) { // a big month is still being read in the background: show the progress and ask again
-    body.innerHTML = `<section class="ba">${modeTabs()}<div class="ba-loading">⏳ بجمّع كامبينات الشهر من Meta… (${r.progress?.done || 0} من ${r.progress?.total || '—'} يوم)</div></section>`; wireModes(body);
-    if (baTries++ < 60) baTimer = setTimeout(() => renderBuyerActivity(false), 3000); return;
+    body.innerHTML = `<section class="ba">${modeTabs()}<div class="ba-loading">⏳ بجمّع كامبينات ${baMonth === 'all' ? 'الفترة كلها' : baMonth ? monthLabel(baMonth) : 'الشهر'} من Meta (أول مرة بياخد وقت، وبعدها بيتخزّن)… (${r.progress?.done || 0} من ${r.progress?.total || '—'} يوم)</div></section>`; wireModes(body);
+    if (baTries++ < (baMonth === 'all' ? 400 : 60)) baTimer = setTimeout(() => renderBuyerActivity(false), 3000); return;
   }
   renderReport(body, r);
 }
