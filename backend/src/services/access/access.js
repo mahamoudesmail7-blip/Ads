@@ -81,7 +81,7 @@ const api = (path, tabs, read = true) => ({ re: new RegExp(`^/api/${path}(/|$)`)
 export const API_RULES = [
   // the home page's own cards
   amb('accounts-today', ['dashboard.accounts']),
-  amb('orders-by-day', ['dashboard.orders']),
+  amb('(orders-by-day|product-compare)', ['dashboard.orders']),
   amb('buyer-activity', ['dashboard.buyers']),
   amb('(product-profit|top-products-today)', ['dashboard.profit']),
   // AI Media Buyer sections

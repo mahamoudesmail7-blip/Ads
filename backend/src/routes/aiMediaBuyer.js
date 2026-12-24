@@ -81,6 +81,15 @@ router.get('/orders-by-day', asyncRoute(async (req, res) => {
   if (req.query.month && !validMonth(req.query.month)) return res.status(400).json({ error: 'REQUEST_ERROR', message: 'الشهر لازم يكون بصيغة YYYY-MM.' });
   res.json(await getMonthDailyOrders({ month: req.query.month || null, force: req.query.force === '1' }));
 }));
+// "قارن المنتج بين الحسابات": search a product / campaign name, then its numbers per ad account side by side + a "which account is better" verdict. Read only (snapshots, no Meta call).
+router.get('/product-compare/search', asyncRoute(async (req, res) => {
+  const { searchCompare } = await import('../services/amb/productCompare.js');
+  res.json(await searchCompare(String(req.query.q || '').slice(0, 80)));
+}));
+router.get('/product-compare', asyncRoute(async (req, res) => {
+  const { getProductCompare } = await import('../services/amb/productCompare.js');
+  res.json(await getProductCompare({ productId: req.query.productId, family: req.query.family ? String(req.query.family).slice(0, 120) : null, text: req.query.text ? String(req.query.text).slice(0, 80) : null, period: req.query.period || 'last7', month: req.query.month || null }));
+}));
 // "كسبان ولا خسران؟": one product over a chosen period across every account (spend / orders / cost per order / estimated profit).
 router.get('/product-profit/products', asyncRoute(async (req, res) => {
   const { listProfitProducts, listProfitFamilies } = await import('../services/amb/productProfit.js');

@@ -11,6 +11,7 @@
 import { Products, DailyOrders, Settings, TaskAssignments, TeamMembers } from './db.js';
 import * as A from './analytics.js';
 import { renderBuyerActivity } from './buyer-activity.js';
+import { mountProductCompare } from './product-compare.js';
 import * as UI from './ui-common.js';
 import { buildProductBundle } from './product-bundle.js';
 import { classifyDailyStatus } from './daily-monitor.js';
@@ -1230,10 +1231,12 @@ async function renderMonthDays(force) {
       </div>
       <div class="md-chart" dir="ltr" tabindex="0">${bars}</div>
       <div class="atd-note">📦 اضغط على أي يوم يظهرلك الأوردرات اللي جت فيه من منتجات إيه. ${UI.escapeHtml(r.note || '')}</div>
+      <div id="pcBox"></div>
     </section>`;
 
   const root = body.querySelector('.md');
   atdAnimate(root);
+  mountProductCompare(root.querySelector('#pcBox'), { month, monthLabel: mdMonthLabel });
   root.querySelectorAll('[data-md]').forEach((b) => { b.onclick = () => { mdMonth = mdShift(month, b.dataset.md === 'prev' ? -1 : 1); renderMonthDays(false); }; });
   root.querySelectorAll('[data-md-summary]').forEach((b) => { b.onclick = () => openMonthSummary(); b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMonthSummary(); } }; });
   root.querySelectorAll('.md-col:not([disabled])').forEach((c) => { c.onclick = () => openDayOrders(c.dataset.day); });
