@@ -16,6 +16,7 @@ export const TAB_GROUPS = [
       t('dashboard.accounts', 'الحسابات الإعلانية (الصرف والكوست والرصيد)', { noView: true }),
       t('dashboard.total', '📊 الإجمالي لكل الحسابات (الصرف والأوردرات والكوست)', { noView: true }),
       t('dashboard.orders', 'أوردرات كل يوم', { noView: true }),
+      t('dashboard.compare', '🔎 قارن منتج بين الحسابات', { noView: true }),
       t('dashboard.buyers', 'اللي اتعمل — حسب الميديا باير', { noView: true }),
       t('dashboard.profit', 'كسبان ولا خسران؟ (الأرباح)', { noView: true }),
     ] }),
@@ -81,7 +82,8 @@ const api = (path, tabs, read = true) => ({ re: new RegExp(`^/api/${path}(/|$)`)
 export const API_RULES = [
   // the home page's own cards
   amb('accounts-today', ['dashboard.accounts']),
-  amb('(orders-by-day|product-compare)', ['dashboard.orders']),
+  amb('orders-by-day', ['dashboard.orders']),
+  amb('product-compare', ['dashboard.compare']),
   amb('buyer-activity', ['dashboard.buyers']),
   amb('(product-profit|top-products-today)', ['dashboard.profit']),
   // AI Media Buyer sections

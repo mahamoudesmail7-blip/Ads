@@ -34,7 +34,8 @@ async function hideRestrictedCards() {
   const hide = (el) => { if (el) el.style.display = 'none'; };
   if (off('dashboard.accounts')) { hide(document.getElementById('accountsTodayTitle')?.parentElement); hide(document.getElementById('accountsTodayBody')); }
   if (off('dashboard.orders')) hide(document.getElementById('monthDaysBody'));
-  if (off('dashboard.accounts') && off('dashboard.orders')) hide(document.getElementById('accountsTodayCard'));
+  if (off('dashboard.compare')) hide(document.getElementById('productCompareBody'));
+  if (off('dashboard.accounts') && off('dashboard.orders') && off('dashboard.compare')) hide(document.getElementById('accountsTodayCard'));
   if (off('dashboard.buyers')) hide(document.getElementById('buyerActCard'));
   if (off('dashboard.profit')) hide(document.getElementById('profitCard'));
 }
@@ -122,6 +123,7 @@ async function init() {
   };
 
   document.getElementById('btnAccountsTodayRefresh').onclick = () => { renderAccountsToday(true); renderMonthDays(true); renderTopProducts(); renderBuyerActivity(true); };
+  mountProductCompare(document.getElementById('productCompareBody'), { getMonth: () => mdMonth || String(state.asOfDate || A.todayStr()).slice(0, 7), monthLabel: mdMonthLabel });
   initProfitCard(); // the product profit card loads its own product list once; it is not part of refresh()
 
   await refresh();
@@ -1231,12 +1233,10 @@ async function renderMonthDays(force) {
       </div>
       <div class="md-chart" dir="ltr" tabindex="0">${bars}</div>
       <div class="atd-note">📦 اضغط على أي يوم يظهرلك الأوردرات اللي جت فيه من منتجات إيه. ${UI.escapeHtml(r.note || '')}</div>
-      <div id="pcBox"></div>
     </section>`;
 
   const root = body.querySelector('.md');
   atdAnimate(root);
-  mountProductCompare(root.querySelector('#pcBox'), { month, monthLabel: mdMonthLabel });
   root.querySelectorAll('[data-md]').forEach((b) => { b.onclick = () => { mdMonth = mdShift(month, b.dataset.md === 'prev' ? -1 : 1); renderMonthDays(false); }; });
   root.querySelectorAll('[data-md-summary]').forEach((b) => { b.onclick = () => openMonthSummary(); b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMonthSummary(); } }; });
   root.querySelectorAll('.md-col:not([disabled])').forEach((c) => { c.onclick = () => openDayOrders(c.dataset.day); });

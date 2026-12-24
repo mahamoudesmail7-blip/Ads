@@ -19,6 +19,10 @@ ok(checkRequest(u({ customers: 'view' }), 'GET', '/api/customers') === null, 'vi
 ok(checkRequest(u({ customers: 'view' }), 'POST', '/api/customers')?.code === 'VIEW_ONLY', 'view: write refused');
 ok(checkRequest(u({ 'dashboard.profit': 'hidden' }), 'GET', '/api/ai-media-buyer/product-profit/products')?.code === 'TAB_HIDDEN', 'profit block hidden');
 ok(checkRequest(u({ 'dashboard.profit': 'hidden' }), 'GET', '/api/ai-media-buyer/accounts-today') === null, 'other home blocks still open');
+ok(checkRequest(u({ 'dashboard.compare': 'hidden' }), 'GET', '/api/ai-media-buyer/product-compare')?.code === 'TAB_HIDDEN', 'compare block hidden on its own');
+ok(checkRequest(u({ 'dashboard.compare': 'hidden' }), 'GET', '/api/ai-media-buyer/product-compare/search?q=lu')?.code === 'TAB_HIDDEN', 'compare search hidden too');
+ok(checkRequest(u({ 'dashboard.compare': 'hidden' }), 'GET', '/api/ai-media-buyer/orders-by-day') === null, 'hiding compare leaves the orders block open');
+ok(checkRequest(u({ 'dashboard.orders': 'hidden' }), 'GET', '/api/ai-media-buyer/product-compare') === null, 'hiding orders leaves compare open (separate switch)');
 ok(checkRequest(u({ dashboard: 'hidden' }), 'GET', '/api/ai-media-buyer/accounts-today')?.code === 'TAB_HIDDEN', 'hiding the tab hides its blocks');
 ok(checkRequest(u({ aimediabuyer: 'view' }), 'POST', '/api/ai-media-buyer/launch/jobs/x/publish')?.code === 'VIEW_ONLY', 'view on AMB blocks publishing');
 ok(checkRequest(u({ aimediabuyer: 'view' }), 'POST', '/api/auto-scale/run-now')?.code === 'VIEW_ONLY', 'view on AMB blocks auto scale');

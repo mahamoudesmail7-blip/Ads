@@ -24,8 +24,8 @@ const ROWS = [
 
 const PERIODS = [['last7', 'آخر 7 أيام'], ['last30', 'آخر 30 يوم'], ['month', null], ['all', 'كل الفترة']];
 
-/** Mounts the search + comparison into `el`. monthLabel(m) -> "ديسمبر 2026"; month = the month the home chart is showing. */
-export function mountProductCompare(el, { month, monthLabel }) {
+/** Mounts the search + comparison into `el`. monthLabel(m) -> "ديسمبر 2026"; getMonth() = the month the home chart is showing (read each time, it changes). */
+export function mountProductCompare(el, { getMonth, monthLabel }) {
   if (!el) return;
   const st = { sel: null, period: 'last7', gen: 0, doc: null, showVerdict: false };
   el.innerHTML = `
@@ -38,7 +38,7 @@ export function mountProductCompare(el, { month, monthLabel }) {
       <div class="pc-out" id="pcOut"></div>
     </section>`;
   const q = el.querySelector('#pcQ'), sug = el.querySelector('#pcSug'), out = el.querySelector('#pcOut');
-  const periods = () => PERIODS.map(([k, label]) => `<button type="button" class="pc-chip${st.period === k ? ' is-on' : ''}" data-p="${k}">${esc(label || monthLabel(month))}</button>`).join('');
+  const periods = () => PERIODS.map(([k, label]) => `<button type="button" class="pc-chip${st.period === k ? ' is-on' : ''}" data-p="${k}">${esc(label || monthLabel(getMonth()))}</button>`).join('');
 
   // ---- search ----
   let timer = null, sgen = 0;
@@ -71,7 +71,7 @@ export function mountProductCompare(el, { month, monthLabel }) {
     const my = ++st.gen;
     out.innerHTML = `<div class="pc-chips">${periods()}</div><div class="atd-loading"><div class="atd-skel" style="height:190px"></div></div>`;
     wireChips();
-    const params = { period: st.period, month };
+    const params = { period: st.period, month: getMonth() };
     if (st.sel.type === 'family') params.family = st.sel.id; else if (st.sel.type === 'text') params.text = st.sel.id; else params.productId = st.sel.id;
     let r;
     try { r = await api.get('/api/ai-media-buyer/product-compare', params); }
