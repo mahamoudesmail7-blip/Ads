@@ -122,3 +122,4 @@
 .bm-row.static{cursor:default}.bm-row.static:hover{background:none}.bm-row b small{display:block;font-weight:400;margin-top:2px}
 .bm .bm-rows,.bm .bm-card,.bm .bm-stat{border-radius:18px}.bm-card{background:linear-gradient(160deg,#fff,#faf7ff)}
 @media (max-width:560px){.bm-pop{position:fixed;inset:auto 0 0 0;top:auto;width:auto;max-width:none;max-height:86vh;border-radius:22px 22px 0 0;z-index:200}.bm-pill{padding:8px 12px;font-size:13px}}
+.bm-row[data-static]{cursor:default}.bm-row[data-static]:hover{background:none}

@@ -2,7 +2,7 @@
 // Simple on purpose: a day slider, then one card per media buyer — his campaigns of the day by NAME («Cup - Test», «Cup - Scale»), the product, the account and the time; and what each gave
 // the same day / the next day (orders + cost per order). The campaigns come from the ad accounts' «View history» (Ads Manager) + the system's own records. View over GET /api/ai-media-buyer/buyer-activity.
 import { api } from './api-client.js';
-import { mountMonth, resetMonthState } from './buyer-month.js';
+import { mountMonth, resetMonthState, ONLY_BUYERS } from './buyer-month.js';
 import * as UI from './ui-common.js';
 
 const E = UI.escapeHtml;
@@ -17,7 +17,7 @@ const curMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cair
 function monthList() { const out = []; let [y, m] = curMonth().split('-').map(Number); for (;;) { const k = `${y}-${String(m).padStart(2, '0')}`; if (k < FIRST_MONTH) break; out.push(k); m -= 1; if (m === 0) { m = 12; y -= 1; } } return out; }
 const monthLabel = (k) => `${MONTHS[Number(k.slice(5, 7)) - 1]}${k.slice(0, 4) === curMonth().slice(0, 4) ? '' : ' ' + k.slice(0, 4)}`;
 let baView = 'buyer'; try { const v = localStorage.getItem('ba.view'); if (v === 'product' || v === 'day') baView = v; } catch { /* default */ }
-const viewToggle = () => `<div class="ba-views" role="tablist" aria-label="طريقة العرض"><button type="button" role="tab" class="${baView === 'buyer' ? 'on' : ''}" data-view="buyer">🧑‍💼 حسب الميديا باير</button><button type="button" role="tab" class="${baView === 'product' ? 'on' : ''}" data-view="product">📦 حسب المنتج</button><button type="button" role="tab" class="${baView === 'day' ? 'on' : ''}" data-view="day">📅 حسب اليوم</button></div>`;
+const viewToggle = () => ONLY_BUYERS ? '' : `<div class="ba-views" role="tablist" aria-label="طريقة العرض"><button type="button" role="tab" class="${baView === 'buyer' ? 'on' : ''}" data-view="buyer">🧑‍💼 حسب الميديا باير</button><button type="button" role="tab" class="${baView === 'product' ? 'on' : ''}" data-view="product">📦 حسب المنتج</button><button type="button" role="tab" class="${baView === 'day' ? 'on' : ''}" data-view="day">📅 حسب اليوم</button></div>`;
 const monthChips = () => baMode !== 'month' ? '' : `<div class="ba-months" role="tablist" aria-label="الشهور"><button type="button" role="tab" class="ba-all ${baMonth === 'all' ? 'on' : ''}" data-month="all">♾️ الفترة كلها</button>${monthList().map((k, i) => `<button type="button" role="tab" class="${(baMonth || curMonth()) === k ? 'on' : ''}" data-month="${k}">${monthLabel(k)}${i === 0 ? ' <small>(الحالي)</small>' : ''}</button>`).join('')}</div>${viewToggle()}`;
 const modeTabs = () => `<div class="ba-modes" role="tablist">${MODES.map(([k, l]) => `<button type="button" role="tab" class="${baMode === k ? 'on' : ''}" data-mode="${k}">${l}</button>`).join('')}</div>${monthChips()}`;
 function wireModes(body) {

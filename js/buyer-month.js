@@ -12,6 +12,8 @@ const cpaOf = (spend, orders) => (orders > 0 ? spend / orders : null);
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const WD = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
 export const FIRST_DAY = '2026-08-01';
+/** The owner asked (2026-12-24) for ONLY the media-buyer slider: no product / day views, no period picker, buyer filter, sort or export. Set to false to bring the full toolbar back (the code for it is still here). */
+export const ONLY_BUYERS = true;
 
 // ───────────── dates (pure) ─────────────
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -76,6 +78,7 @@ const rowHtml = (name, o, attr) => `<button type="button" class="bm-row" ${attr}
 
 /** Mounts the simple view into `box`. `view` = 'buyer' | 'product' | 'day'. `host.onNeedReport(key)` asks the page to load another month / the whole period. */
 export function mountMonth(box, r, view, host = {}) {
+  if (ONLY_BUYERS) view = 'buyer';
   const today = r.today; const loadedKey = r.isAll ? 'all' : r.month;
   const loadedFrom = r.isAll ? FIRST_DAY : `${r.month}-01`; const loadedTo = r.isAll || !r.isPast ? today : lastOfMonth(r.month);
   const all = flatten(r);
@@ -86,7 +89,8 @@ export function mountMonth(box, r, view, host = {}) {
   let idx = buildIndex(rows, st.sort);
   let selBuyer = null, selProduct = null, selDay = null, q = '', more = 10, allRows = false;
   const label = st.presetLabel || (range ? (range.from === range.to ? dlabel(range.from) : `${dm(range.from)} ← ${dm(range.to)}`) : r.isAll ? 'كل الفترات' : monthName(r.month));
-  const draw = () => { idx = buildIndex(rows, st.sort); box.innerHTML = controls() + (view === 'product' ? productHtml() : view === 'day' ? dayHtml() : buyerHtml()) + info(); wire(); };
+  const summary = () => `<div class="bm-sum"><span><b>${fmt(idx.total.campaigns)}</b> كامبين</span><span><b>${fmt(idx.total.orders)}</b> أوردر</span><span><b>${egp(idx.total.spend)}</b> صرف</span><span>كوست <b>${egp(idx.total.cpa)}</b></span></div>`;
+  const draw = () => { idx = buildIndex(rows, st.sort); box.innerHTML = (ONLY_BUYERS ? summary() : controls()) + (view === 'product' ? productHtml() : view === 'day' ? dayHtml() : buyerHtml()) + info(); wire(); };
 
   // ── controls
   const calendar = () => {
@@ -115,7 +119,7 @@ export function mountMonth(box, r, view, host = {}) {
     if (!idx.buyers.length) return none;
     const b = idx.buyers.find((x) => x.key === selBuyer) || idx.buyers[0]; selBuyer = b.key; const list = allRows ? b.products : b.products.slice(0, 8);
     return `${rail(idx.buyers.map((x) => cardHtml(x.name, x, { on: x.key === b.key, attr: `data-buyer="${E(x.key)}"`, linked: x.linked })).join(''))}
-      <section class="bm-detail"><h4>منتجات <em>${E(b.name)}</em> <small>${b.products.length} منتج · ${b.tests} تيست · ${b.scales} اسكيل</small></h4><div class="bm-rows">${list.map((p) => rowHtml(p.name, p, `data-open-product="${E(p.key)}"`)).join('')}</div>
+      <section class="bm-detail"><h4>منتجات <em>${E(b.name)}</em> <small>${b.products.length} منتج · ${b.tests} تيست · ${b.scales} اسكيل</small></h4><div class="bm-rows">${list.map((p) => rowHtml(p.name, p, ONLY_BUYERS ? 'data-static' : `data-open-product="${E(p.key)}"`)).join('')}</div>
       ${b.products.length > 8 ? `<button type="button" class="bm-more" data-toggle-all>${allRows ? 'عرض أقل' : `عرض كل المنتجات (${b.products.length})`}</button>` : ''}</section>`;
   }
   function productHtml() {
@@ -163,6 +167,7 @@ export function mountMonth(box, r, view, host = {}) {
     box.querySelector('[data-more]')?.addEventListener('click', () => { more += 10; draw(); });
     box.querySelector('[data-toggle-all]')?.addEventListener('click', () => { allRows = !allRows; draw(); });
     const s = box.querySelector('#bmSearch'); if (s) s.oninput = () => { q = s.value; more = 10; const pos = s.selectionStart; draw(); const n = box.querySelector('#bmSearch'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { /* ignore */ } } };
+    if (ONLY_BUYERS) { box.querySelectorAll('.bm-railwrap').forEach((w) => { const rl = w.querySelector('.bm-rail'); w.querySelectorAll('[data-rail]').forEach((b) => { b.onclick = () => { const rtl = getComputedStyle(rl).direction === 'rtl'; const dir = (b.dataset.rail === 'next' ? 1 : -1) * (rtl ? -1 : 1); rl.scrollBy({ left: dir * Math.max(220, rl.clientWidth * 0.8), behavior: 'smooth' }); }; }); }); return; }
     box.querySelector('#bmBuyer').onchange = (e) => { st.buyer = e.target.value; mountMonth(box, r, view, host); };
     box.querySelector('#bmSort').onchange = (e) => { st.sort = e.target.value; draw(); };
     box.querySelector('[data-export]').onclick = exportCsv;
