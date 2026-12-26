@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script src="js/embed-boot.js"></script>
+<title>تسليم وربحية الحملات — AI Media Buyer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="css/tokens.css" />
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/theme-bridge.css" />
+<link rel="stylesheet" href="css/embed.css" />
+<link rel="stylesheet" href="css/embed-fx.css" />
+<link rel="stylesheet" href="css/embed-premium.css" />
+<link rel="stylesheet" href="css/campaign-delivery.css" />
+</head>
+<body class="cd-page">
+<div class="app-shell">
+  <div id="sidebar" class="sidebar"></div>
+  <div class="main">
+    <div class="cd" id="cd">
+      <div class="cd-head">
+        <div>
+          <h1>تسليم وربحية الحملات</h1>
+          <p>كل حملة في الحساب: أرقام Meta + الأوردرات الحقيقية اللي عليها كود الحملة + نتيجتها عند شركة الشحن + الربح.</p>
+        </div>
+        <button type="button" class="cd-btn primary" id="importBtn">⬆ استيراد بيانات الشحن والاستلام</button>
+      </div>
+
+      <div class="cd-bar">
+        <div class="cd-chips" id="accounts" role="tablist" aria-label="الحساب الإعلاني"></div>
+        <div class="cd-tools">
+          <div class="cd-range" id="range">
+            <button type="button" data-p="today">النهارده</button><button type="button" data-p="yesterday">إمبارح</button><button type="button" data-p="last7">7 أيام</button><button type="button" data-p="last14">14 يوم</button><button type="button" data-p="last30" class="on">30 يوم</button><button type="button" data-p="custom">مخصص</button>
+          </div>
+          <span class="cd-custom" id="custom" hidden><input type="date" id="fromDate" /> ← <input type="date" id="toDate" /> <button type="button" class="cd-btn small" id="customGo">تطبيق</button></span>
+          <input type="search" id="search" class="cd-search" placeholder="ابحث باسم الحملة أو الكود…" />
+          <select id="filter" class="cd-select" aria-label="تصفية">
+            <option value="all">كل الحملات</option><option value="active">الشغالة بس</option><option value="orders">اللي عليها أوردرات</option><option value="nodata">من غير بيانات شحن</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="notice" class="cd-notice" hidden></div>
+      <div id="kpis" class="cd-kpis"></div>
+      <div class="cd-tablewrap"><div id="table"></div></div>
+      <p class="cd-foot" id="foot"></p>
+    </div>
+  </div>
+</div>
+
+<aside class="cd-drawer" id="drawer" hidden aria-label="تفاصيل الحملة"><div class="cd-drawer-in" id="drawerBody"></div></aside>
+<div class="cd-modal" id="modal" hidden><div class="cd-modal-box" role="dialog" aria-modal="true"><header><h3>استيراد بيانات الشحن والاستلام</h3><button type="button" id="modalClose" aria-label="إغلاق">×</button></header><div id="modalBody"></div></div></div>
+<script type="module" src="js/campaign-delivery.js"></script>
+</body>
+</html>

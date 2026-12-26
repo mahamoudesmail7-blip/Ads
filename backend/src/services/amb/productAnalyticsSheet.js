@@ -32,7 +32,7 @@ export function guessMapping(headers) {
   return map;
 }
 
-function parseCsv(text) {
+export function parseCsv(text) {
   const clean = text.replace(/^﻿/, '');
   const firstLine = clean.slice(0, clean.indexOf('\n') + 1 || clean.length);
   const sep = [',', ';', '\t'].sort((a, b) => firstLine.split(b).length - firstLine.split(a).length)[0];
@@ -49,7 +49,7 @@ function parseCsv(text) {
   rows.at(-1).push(cell);
   return rows;
 }
-const cellText = (v) => {
+export const cellText = (v) => {
   if (v === null || v === undefined) return '';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === 'object') return cellText(v.result ?? v.text ?? (v.richText || []).map((x) => x.text).join(''));

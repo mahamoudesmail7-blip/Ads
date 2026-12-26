@@ -27,7 +27,7 @@ export const TAB_GROUPS = [
     t('storeconnections', 'ربط المتاجر', { roles: ADMINS }), t('customers', 'قاعدة العملاء', { roles: MANAGERS }),
   ] },
   { label: 'المنتجات والمخزون', tabs: [
-    t('products', 'المنتجات'), t('productanalytics', 'تحليل المنتجات (بتتقفل لو الأرباح أو الإجمالي مخفيين)', { roles: MANAGERS }), t('inventory', 'إدارة المخزون'), t('compare', 'مقارنة المنتجات'), t('ranking', 'ترتيب الربحية'), t('productresearch', 'بحث المنتجات', { roles: MANAGERS }),
+    t('products', 'المنتجات'), t('productanalytics', 'تحليل المنتجات (بتتقفل لو الأرباح أو الإجمالي مخفيين)', { roles: MANAGERS }), t('campaigndelivery', 'تسليم وربحية الحملات (بتتقفل لو الأرباح أو الإجمالي مخفيين)', { roles: MANAGERS }), t('inventory', 'إدارة المخزون'), t('compare', 'مقارنة المنتجات'), t('ranking', 'ترتيب الربحية'), t('productresearch', 'بحث المنتجات', { roles: MANAGERS }),
   ] },
   { label: 'الإعلانات والذكاء الاصطناعي', tabs: [
     t('aimediabuyer', 'AI Media Buyer', { roles: MANAGERS, parts: [
@@ -58,7 +58,7 @@ export function sanitizeAccess(input) {
 }
 
 // a page that repeats numbers the owner can hide elsewhere is closed with them: it must never be a way around that choice
-const CLOSED_WITH = { productanalytics: ['dashboard.profit', 'dashboard.orders', 'dashboard.total'] };
+const CLOSED_WITH = { productanalytics: ['dashboard.profit', 'dashboard.orders', 'dashboard.total'], campaigndelivery: ['dashboard.profit', 'dashboard.orders', 'dashboard.total'] };
 
 /** 'full' | 'view' | 'hidden' for one tab of one account. A part is never more open than its tab. */
 export function levelFor(user, key) {
@@ -118,6 +118,7 @@ export const API_RULES = [
   api('(product-research|winner-products)', ['productresearch']),
   api('creative-factory', ['creativefactory']),
   api('product-analytics', ['productanalytics']),
+  api('campaign-delivery', ['campaigndelivery']),
   api('ai-intelligence', ['aiintel', 'manager', 'work']),
   api('daily-tasks', ['tasks']),
   api('ai-usage', ['aiusage']),

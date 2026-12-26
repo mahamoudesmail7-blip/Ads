@@ -59,6 +59,8 @@ import assistantTasksRoutes from './routes/assistantTasks.js';
 import creativeFactoryRoutes from './routes/creativeFactory.js';
 import ambMediaRoutes from './routes/ambMedia.js';
 import productAnalyticsRoutes from './routes/productAnalytics.js';
+import campaignDeliveryRoutes from './routes/campaignDelivery.js';
+import { dbStore as cdStore } from './services/amb/campaignDeliveryStore.js';
 import { dbStore } from './services/amb/productAnalyticsStore.js';
 import { prisma } from './prisma.js';
 import ambPagesRoutes from './routes/ambPages.js';
@@ -163,6 +165,7 @@ app.use('/api/social-media', socialMediaPublicRoutes); // PUBLIC signed media li
 app.use('/api/social', socialRoutes); // AI Social Media — Page publishing connection (own OAuth + encrypted storage, separate from the ads connection), ADMIN only
 app.use('/api/amb-media', ambMediaRoutes); // AMB smart media tools for the launch wizard (provider keys now; finder/AI later)
 app.use('/api/product-analytics', productAnalyticsRoutes(dbStore(prisma))); // «تحليل المنتجات»: read-only analytics; product costs / courier sheets / merged names live in «pa:» settings rows
+app.use('/api/campaign-delivery', campaignDeliveryRoutes(cdStore(prisma), dbStore(prisma))); // «تسليم وربحية الحملات»: account -> campaigns with real orders / courier results; imports live in «cd:» settings rows
 app.use('/api/creative-factory', creativeFactoryRoutes); // AI Creative Factory — AI product-image creation (see routes/creativeFactory.js)
 app.use('/api/workspace', workspaceRoutes); // the setup wizard / connections / team invite / AI usage of the caller's own workspace
 if (multiTenantEnabled()) app.use('/api/platform', platformRoutes); // platform-owner admin panel (customers, plans, AI) — platform owner only

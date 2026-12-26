@@ -497,4 +497,10 @@ export async function importSheet({ fileBase64, name, mapping, dryRun = true }, 
   return { ...base, missing, report: await importShipments(toRecords(sheet.rows, map), { store, dryRun }), saved: !dryRun };
 }
 export async function clearShipments({ store }) { await store.clearShipments(); tables.markStale(); return { cleared: true }; }
+/** product-name key → the costs the owner / the system has for it (or null). Used by «تسليم وربحية الحملات». */
+export async function costLookup(store) {
+  const ix = await indexFor(store);
+  const saved = await store.getCosts();
+  return (key) => { const p = ix.byKey.get(ix.canon(key)); return p ? costsFor(p, saved) : null; };
+}
 export { familyOf };
