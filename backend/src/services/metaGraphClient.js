@@ -4,6 +4,7 @@
 // function here makes a real network call; nothing in this file ever
 // fabricates a response.
 import { logger } from '../logger.js';
+import { prisma } from '../prisma.js';
 import { cachedMetaFetch, fingerprintToken, invalidateForToken } from './metaAssetCache.js';
 import { noteUsageHeader, callerLabel, recordCall, maybeLogConsumers, parseUsage } from './metaUsage.js';
 
@@ -1187,7 +1188,24 @@ export async function getPagePostContent(token, objectStoryId) {
  * they aren't re-fetched per destination account.
  */
 export async function getAccountIdentities(token, adAccountId, { force = false } = {}) {
-  return cachedMetaFetch(`identities:${fingerprintToken(token)}:${adAccountId}`, () => _getAccountIdentitiesUncached(token, adAccountId), { ttlMs: ASSET_TTL_MS, force, cacheIf: (v) => !v.instagramRateLimited }); // a throttled Instagram edge is never cached as «no Instagram»
+  return cachedMetaFetch(`identities:${fingerprintToken(token)}:${adAccountId}`, () => _getAccountIdentitiesWithSaved(token, adAccountId), { ttlMs: ASSET_TTL_MS, force, cacheIf: (v) => !v.instagramRateLimited }); // a throttled Instagram edge is never cached as «no Instagram»
+}
+// The last COMPLETE Instagram list of an ad account is also kept in the database (an account's linked Instagram changes rarely). The in-memory cache alone is lost on every restart/deploy, so a Meta throttle right after one
+// showed «can't read Instagram». Now a throttled read falls back to that saved list (marked instagramFromSaved) instead of an empty one; a fresh complete read refreshes it. Best-effort: any DB problem is ignored.
+const igSavedKey = (token, adAccountId) => `meta_ig_lastgood:${fingerprintToken(token)}:${adAccountId}`;
+async function _getAccountIdentitiesWithSaved(token, adAccountId) {
+  const r = await _getAccountIdentitiesUncached(token, adAccountId);
+  const cache_key = igSavedKey(token, adAccountId);
+  try {
+    if (!r.instagramRateLimited && r.instagram.length > 0) {
+      await prisma.aiCacheEntry.upsert({ where: { cache_key }, create: { cache_key, feature: 'meta_ig_lastgood', data_json: JSON.stringify(r.instagram) }, update: { data_json: JSON.stringify(r.instagram) } });
+    } else if (r.instagramRateLimited && r.instagram.length === 0) {
+      const row = await prisma.aiCacheEntry.findUnique({ where: { cache_key } });
+      const saved = row ? JSON.parse(row.data_json) : null;
+      if (Array.isArray(saved) && saved.length > 0) return { ...r, instagram: saved, instagramReadable: true, instagramRateLimited: false, instagramFromSaved: true, __stale: true };
+    }
+  } catch { /* the saved copy is an extra; never breaks the read */ }
+  return r;
 }
 async function _getAccountIdentitiesUncached(token, adAccountId) {
   const [userIdent, promotePages, bizPages, igAP, igBP, bizIgP] = await Promise.all([
