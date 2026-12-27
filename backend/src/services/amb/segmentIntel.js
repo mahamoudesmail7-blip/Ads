@@ -24,7 +24,7 @@
 // each clearly labeled by its own real source, and only ever descriptively
 // co-mentions them when BOTH independently clear the evidence bar.
 import { resolveWindow } from './metricsEngine.js';
-import { fetchAudienceBreakdown } from './metaAudienceBreakdown.js';
+import { fetchAudienceBreakdown, fetchAudienceBreakdownForCampaigns } from './metaAudienceBreakdown.js';
 import { codCountsByGovernorate } from './codOrders.js';
 import { resolveProductCampaigns } from './productPerformance.js';
 
@@ -187,7 +187,7 @@ export async function segmentIntelForProduct({ productId, storeId, adAccountId, 
 
   const [metaBreakdown, governorates] = await Promise.all([
     resolvedAdAccountId && campaignIds.length
-      ? fetchAudienceBreakdown({ adAccountId: resolvedAdAccountId, campaignIds, window })
+      ? (adAccountId ? fetchAudienceBreakdown({ adAccountId: resolvedAdAccountId, campaignIds, window }) : fetchAudienceBreakdownForCampaigns({ campaigns, window })) // asked for ONE account → that account; product-wide → every account the product's campaigns live in
       : Promise.resolve({ available: false, reason: campaignIds.length ? 'لا يوجد حساب إعلاني معروف.' : 'لا توجد حملات Meta مرتبطة بهذا المنتج.' }),
     codCountsByGovernorate({ productId, storeId, from: window.from, to: window.to }),
   ]);
@@ -236,6 +236,7 @@ export async function segmentIntelForProduct({ productId, storeId, adAccountId, 
     window,
     metaAvailable: metaBreakdown.available,
     metaUnavailableReason: metaBreakdown.available ? null : metaBreakdown.reason,
+    metaSampleWarning: metaBreakdown.available ? (metaBreakdown.sampleWarning || null) : null, // e.g. "numbers from 4 of 7 ad accounts" — shown, never hidden
     // topObserved is a pure OBSERVATION callout (highest raw purchases/
     // orders right now) — it is NEVER a winner claim; winnerStatus inside it
     // is explicitly NOT_PROVEN_YET unless that same row also independently

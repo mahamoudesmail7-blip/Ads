@@ -218,6 +218,7 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
   let memory = null; let memoryNote = null; try { memory = await withTimeout((deps.memory || ((pid) => getProductMemory(pid, { persist: true })))(id), deps.timeouts?.memory ?? TIMEOUTS.memory, 'product memory'); } catch (e) { memoryNote = 'ذاكرة المنتج مقدرتش تتحمّل دلوقتي (' + (/took longer/.test(e.message) ? 'اتأخرت' : 'عطل مؤقت') + ') — الاقتراح ده بدونها. اضغط «إعادة التحليل» تاني بعد شوية.'; logger.warn('[smartTargeting] memory unavailable', { message: e.message }); }
   const hasHistory = !!memory?.hasHistory; const rec = hasHistory ? recommendFromMemory(memory) : null; const hist = hasHistory ? historyEvidence(memory) : null;
   if (hasHistory && real?.raw) memory.demographics = demographicsOf(real.raw);
+  const partialNote = real?.raw?.metaSampleWarning && /حساب إعلاني من/.test(real.raw.metaSampleWarning) ? real.raw.metaSampleWarning : null; // Meta answered for only some of the product's ad accounts — said out loud, never hidden
   const alternatives = {}; // proposals the owner can switch to with one click (e.g. the age of his own sales when it disagrees with the usual age of the product)
   const sources = { gender: null, age: null, interests: null }; const reasons = { gender: '', age: '', interests: '', locations: '', placements: '' }; const notes = [];
   let ai = null; let aiError = null;
@@ -294,6 +295,7 @@ export async function suggestSmartTargeting({ productId, deps = {} }) {
   const placements = { mode: 'AUTOMATIC', reason: 'المواضع التلقائية (Advantage+) بتسيب Meta تجيب أرخص نتيجة — الأفضل كبداية. تقدر تحصرها في الفيد بس لو عايز.' };
   const advantage = { mode: 'RESTRICT', text: 'الجمهور بيتبعت لـ Meta كتقييد فعلي (Advantage audience مقفول): Meta هتلتزم بالسن والنوع والاهتمامات اللي اخترتها ومش هتوسّعها. لو فتحت Advantage+ بيبقوا مجرد اقتراح وMeta ممكن توسّع برا حدودك.' };
   if (memoryNote) notes.push(memoryNote);
+  if (partialNote) notes.push(partialNote);
   if (!hasHistory && !memoryNote) notes.push('المنتج ده جديد على السيستم (مفيش حملات سابقة مسجّلة ليه)، فالاقتراح مبني على فهم المنتج مش على نتايج حملات.');
   else if (sources.gender !== 'HISTORY' && sources.gender !== 'REAL_DATA' && sources.age !== 'HISTORY' && sources.age !== 'REAL_DATA') notes.push('اتعمله حملات قبل كده بس لسه مفيش شريحة سن/نوع مثبتة بعينة كافية، فالنوع والسن اقتراح مبدئي.');
 

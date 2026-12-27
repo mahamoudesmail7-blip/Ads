@@ -178,6 +178,38 @@ export async function fetchAudienceBreakdown({ adAccountId, campaignIds, window 
   };
 }
 
+// A product's campaigns often live in SEVERAL ad accounts (the launch wizard / clones spread them). Meta's breakdown call is per ad account and silently ignores campaign ids that belong to another account, so asking one
+// account (the first campaign's) made the age / gender picture rest on that account's few campaigns only (e.g. 4 purchases out of 271). This asks each account for ITS campaigns and sums the answers. One account → the
+// plain call, unchanged. An account that fails (e.g. Meta's per-account call limit) is listed in 'partial' and never faked; if none answers the result says so.
+const sumRows = (lists, keyOf) => {
+  const map = new Map();
+  for (const rows of lists) for (const r of rows || []) {
+    const k = keyOf(r); if (!map.has(k)) map.set(k, { ...r, spend: 0, impressions: 0, clicks: 0, purchases: 0, purchaseValue: 0 });
+    const a = map.get(k); a.spend += r.spend || 0; a.impressions += r.impressions || 0; a.clicks += r.clicks || 0; a.purchases += r.purchases || 0; a.purchaseValue += r.purchaseValue || 0;
+  }
+  return [...map.values()].map((a) => ({ ...a, spend: round2(a.spend), purchaseValue: round2(a.purchaseValue), ctr: a.impressions ? round2((a.clicks / a.impressions) * 100) : null, cpc: a.clicks ? round2(a.spend / a.clicks) : null, cpa: a.purchases ? round2(a.spend / a.purchases) : null, reach: null }))
+    .sort((x, y) => y.purchases - x.purchases || y.spend - x.spend);
+};
+export async function fetchAudienceBreakdownForCampaigns({ campaigns, window, fetchOne = fetchAudienceBreakdown }) {
+  const byAcc = new Map();
+  for (const c of campaigns || []) { if (!c?.campaignId || !c?.adAccountId) continue; if (!byAcc.has(c.adAccountId)) byAcc.set(c.adAccountId, new Set()); byAcc.get(c.adAccountId).add(String(c.campaignId)); }
+  if (!byAcc.size) return fetchOne({ adAccountId: null, campaignIds: [], window });
+  if (byAcc.size === 1) { const [[adAccountId, ids]] = [...byAcc]; return fetchOne({ adAccountId, campaignIds: [...ids], window }); }
+  const answers = []; const partial = [];
+  for (const [adAccountId, ids] of byAcc) { // one account at a time — gentle on Meta's per-account call limit
+    let r; try { r = await fetchOne({ adAccountId, campaignIds: [...ids], window }); } catch (e) { r = { available: false, reason: e.message }; }
+    if (r?.available) answers.push({ adAccountId, r, campaigns: ids.size }); else partial.push({ adAccountId, campaigns: ids.size, reason: r?.reason || 'غير متاح' });
+  }
+  if (!answers.length) return { available: false, reason: partial[0]?.reason || 'Meta مرجّعتش تقسيمات الجمهور لأي حساب إعلاني.', partial, accountsAsked: byAcc.size, accountsAnswered: 0, campaignIds: [...byAcc.values()].flatMap((x) => [...x]), windowLabel: window.label };
+  const L = (k) => answers.map((a) => a.r[k]);
+  const age = sumRows(L('age'), (r) => r.value); const gender = sumRows(L('gender'), (r) => r.value); const country = sumRows(L('country'), (r) => r.value); const region = sumRows(L('region'), (r) => r.value); const platform = sumRows(L('platform'), (r) => r.value);
+  const placement = sumRows(L('placement'), (r) => `${r.publisher_platform ?? r.dims?.publisher_platform ?? r.value ?? ''}|${r.platform_position ?? r.dims?.platform_position ?? ''}`);
+  const totalPurchases = [...age, ...gender].reduce((t, r) => t + (r.purchases || 0), 0) || Math.max(country.reduce((t, r) => t + (r.purchases || 0), 0), platform.reduce((t, r) => t + (r.purchases || 0), 0));
+  const sampleWarning = totalPurchases > 0 && totalPurchases < 10 ? `عيّنة صغيرة جدًا (${totalPurchases} مشترى فقط في هذه الفترة) — أي فرق بين الشرائح هنا قد يكون صدفة، مش نمط حقيقي.` : (totalPurchases === 0 ? 'لا توجد مشتريات مسجّلة على Meta في هذه الفترة لهذا التقسيم — الأرقام (صرف/كليكات) حقيقية لكن بدون إشارة تحويل يُبنى عليها قرار.' : null);
+  const partialWarning = partial.length ? `الأرقام دي من ${answers.length} حساب إعلاني من ${byAcc.size} (Meta ما ردّتش على ${partial.length}: ${partial.map((p) => p.adAccountId).join('، ')}) — فهي أقل من الحقيقة.` : null;
+  return { available: true, reason: null, generatedAt: new Date().toISOString(), windowLabel: window.label, adAccountId: null, adAccountIds: answers.map((a) => a.adAccountId), accountsAsked: byAcc.size, accountsAnswered: answers.length, partial, campaignIds: [...byAcc.values()].flatMap((x) => [...x]), combos: {}, age, gender, country, region, platform, placement, sampleWarning: [partialWarning, sampleWarning].filter(Boolean).join(' ') || null };
+}
+
 /** PMC's own entry point: resolves campaign ids the PMC way (CONFIRMED AmbProductCampaignMap rows for this profile's product), then defers to the shared fetchAudienceBreakdown() core above. */
 async function buildResult({ profile, win }) {
   const window = resolveWindow(win);
