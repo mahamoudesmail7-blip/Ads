@@ -17,6 +17,7 @@ const RATE = { error: { message: '(#17) User request limit reached', type: 'OAut
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'); const path = u.pathname.replace(/^\/v[\d.]+/, ''); S.calls.push(path); const send = (code, j) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
   if (path === '/me/accounts') return send(200, { data: S.pb === 'NOPAGE' ? [] : [{ id: '111111111', name: 'Trendy Store.', access_token: 'PAGE_TOKEN_MOCK' }] });
+  if (req.method === 'POST' && /\/page_backed_instagram_accounts$/.test(path)) { S.posts = (S.posts || 0) + 1; if (S.post === 'RATE') return send(400, RATE); if (S.post === 'FAIL') return send(400, { error: { message: '(#200) Requires pages_manage_ads permission', code: 200 } }); return send(200, { id: '17841999000000009' }); }
   if (/\/page_backed_instagram_accounts$/.test(path)) { if (u.searchParams.get('access_token') !== 'PAGE_TOKEN_MOCK') return send(400, { error: { message: 'wrong token', code: 190 } }); return S.pb === 'RATE' ? send(400, RATE) : send(200, { data: S.pb === 'HAS' ? [{ id: '17841478345529875' }] : [] }); }
   if (/\/promote_pages$/.test(path)) return send(200, { data: [] });
   if (/\/instagram_accounts$/.test(path)) return send(200, { data: [] });
@@ -116,11 +117,33 @@ try {
   console.log('\n11. A FAILED Instagram read is «unknown» — never remembered as «no Instagram»');
   { const fs = await import('node:fs'); const src = fs.readFileSync(join(__dirname, '../../../js/ai-media-buyer.js'), 'utf8').split('\r\n').join('\n'); const m = src.match(/async function launchResolvePageInstagram\(pageId\) \{[\s\S]*?\n\}\n/);
     ok('the resolver exists in the wizard source', !!m);
-    const mk = (answer) => { const assets = { instagram: [] }; const launchCurrentAssets = () => assets; const api = { get: async () => { if (answer === 'THROW') throw new Error('Failed to fetch'); return answer; } }; return { assets, call: (id) => new Function('launchCurrentAssets', 'api', m[0] + '; return launchResolvePageInstagram;')(launchCurrentAssets, api)(id) }; };
+    const mk = (answer, inst = false) => { const assets = { instagram: [] }; const launchCurrentAssets = () => assets; const launchState = { platforms: { instagram: inst } }; const api = { get: async () => { if (answer === 'THROW') throw new Error('Failed to fetch'); return answer; } }; return { assets, call: (id) => new Function('launchCurrentAssets', 'api', 'launchState', m[0] + '; return launchResolvePageInstagram;')(launchCurrentAssets, api, launchState)(id) }; };
     const t = mk('THROW'); const r1 = await t.call('P1'); ok('the request itself failed → null, flagged unknown, and NOT cached as «none»', r1 === null && t.assets.igRateLimited === true && !('P1' in (t.assets.pageInstagramCache || {})));
     const t2 = mk({ instagram: null, pageBacked: { id: '1784', username: null }, rateLimited: false }); const r2 = await t2.call('P1'); ok('a real answer (no linked account, Page-backed exists) is kept as before', r2 === null && t2.assets.pageBackedCache.P1.id === '1784' && t2.assets.igRateLimited === false); }
   console.log('\n12. The server retries a failed Instagram read once and then says UNKNOWN (not «none»)');
   { S.pb = 'RATE'; const c = await G.getPageBackedInstagramEx('tokF', '111111111'); ok('a throttled/failed read stays unknown (rateLimited=true), not an empty answer', c.pageBacked === null && c.rateLimited === true); S.pb = 'HAS'; }
+
+  console.log('\n13. A Page with NO Instagram at all gets its own (Page-backed) identity created — through the central write guard');
+  { const mod = await imp('../services/amb/writeGate.js'); S.pb = 'NONE'; S.post = 'OK'; S.posts = 0;
+    const prevLock = process.env.OPERATOR_ALLOW_META_WRITES; delete process.env.OPERATOR_ALLOW_META_WRITES;
+    const blocked = await G.createPageBackedInstagram('tokC', '111111111');
+    ok('with the deployment write-lock closed the creation is REFUSED by the central guard (no Meta call, no throw)', blocked.pageBacked === null && !!blocked.error && S.posts === 0, JSON.stringify(blocked));
+    process.env.OPERATOR_ALLOW_META_WRITES = 'true';
+    const okc = await G.createPageBackedInstagram('tokC', '111111111');
+    ok('with writes open it creates the identity with the PAGE token and returns its id', okc.pageBacked?.id === '17841999000000009' && S.posts === 1 && okc.error === null, JSON.stringify(okc));
+    S.post = 'RATE'; const rl = await G.createPageBackedInstagram('tokC', '111111111'); ok('a throttled creation is «unknown» (rateLimited), never a hard failure', rl.pageBacked === null && rl.rateLimited === true);
+    S.post = 'FAIL'; const ff = await G.createPageBackedInstagram('tokC', '111111111'); ok('a Meta permission failure returns error text and never throws', ff.pageBacked === null && ff.rateLimited === false && /pages_manage_ads|200/.test(ff.error || ''), JSON.stringify(ff));
+    S.pb = 'NOPAGE'; S.post = 'OK'; const np = await G.createPageBackedInstagram('tokC', '111111111'); ok('a Page the user does not manage → NO_PAGE_ACCESS, nothing posted', np.pageBacked === null && np.error === 'NO_PAGE_ACCESS');
+    if (prevLock === undefined) delete process.env.OPERATOR_ALLOW_META_WRITES; else process.env.OPERATOR_ALLOW_META_WRITES = prevLock; S.pb = 'HAS'; }
+  console.log('\n14. The wizard asks the server to create it (ensure=1) only when Instagram is selected, and falls back to Facebook-only instead of blocking');
+  { const fs = await import('node:fs'); const src = fs.readFileSync(join(__dirname, '../../../js/ai-media-buyer.js'), 'utf8').split('\r\n').join('\n'); const m = src.match(/async function launchResolvePageInstagram\(pageId\) \{[\s\S]*?\n\}\n/);
+    const mk2 = (answer, inst) => { const calls = []; const assets = { instagram: [] }; const launchCurrentAssets = () => assets; const launchState = { platforms: { instagram: inst } }; const api = { get: async (u, p) => { calls.push(p); return answer; } }; return { assets, calls, call: (id) => new Function('launchCurrentAssets', 'api', 'launchState', m[0] + '; return launchResolvePageInstagram;')(launchCurrentAssets, api, launchState)(id) }; };
+    const none = { instagram: null, pageBacked: null, rateLimited: false, created: false, createError: 'NO_PAGE_ACCESS' };
+    const a = mk2(none, true); await a.call('P1'); ok('Instagram selected → ensure=1 is sent', a.calls[0].ensure === 1);
+    ok('no identity could be created → remembered as «unavailable» with the reason (so the wizard continues on Facebook only)', a.assets.pageIgUnavailable.P1 === 'NO_PAGE_ACCESS');
+    const b = mk2(none, false); await b.call('P1'); ok('Instagram NOT selected → no ensure (nothing is created for a Facebook-only launch)', b.calls[0].ensure === undefined && !b.assets.pageIgUnavailable);
+    const c2 = mk2({ instagram: null, pageBacked: { id: '17841999000000009', username: null }, rateLimited: false, created: true }, true); await c2.call('P1'); ok('a created identity is picked up as the Page-backed one', c2.assets.pageBackedCache.P1.id === '17841999000000009' && !c2.assets.pageIgUnavailable);
+    const d2 = mk2({ instagram: null, pageBacked: null, rateLimited: true }, true); await d2.call('P1'); ok('a throttled answer is NOT treated as unavailable (it keeps the retry flow)', d2.assets.igRateLimited === true && !d2.assets.pageIgUnavailable); }
 
 } finally { server.close(); }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

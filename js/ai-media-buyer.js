@@ -6420,11 +6420,16 @@ async function launchResolvePageInstagram(pageId) {
   const assets = launchCurrentAssets();
   if (!assets) return null;
   assets.pageInstagramCache = assets.pageInstagramCache || {};
-  if (pageId in assets.pageInstagramCache) return assets.pageInstagramCache[pageId];
+  assets.pageEnsureAsked = assets.pageEnsureAsked || {};
+  // a cached «no linked Instagram» answer from a read made while Instagram was NOT selected hasn't tried to create the Page-backed identity yet → ask again (once) now that Instagram is wanted
+  if (pageId in assets.pageInstagramCache && (assets.pageInstagramCache[pageId] || !launchState.platforms.instagram || assets.pageEnsureAsked[pageId])) return assets.pageInstagramCache[pageId];
   try {
-    const r = await api.get('/api/meta/page-instagram', { pageId });
+    if (launchState.platforms.instagram) assets.pageEnsureAsked[pageId] = true;
+    // ensure=1: when the Page has neither a linked Instagram account nor a Page-backed identity, the server creates the Page-backed one (what Ads Manager does) so the launch is not blocked
+    const r = await api.get('/api/meta/page-instagram', { pageId, ...(launchState.platforms.instagram ? { ensure: 1 } : {}) });
     const ig = r?.instagram || null;
     assets.pageBackedCache = assets.pageBackedCache || {}; if (!ig && r?.pageBacked?.id) assets.pageBackedCache[pageId] = r.pageBacked;
+    if (!r?.rateLimited && !ig && !r?.pageBacked?.id && launchState.platforms.instagram) { assets.pageIgUnavailable = assets.pageIgUnavailable || {}; assets.pageIgUnavailable[pageId] = r?.createError || 'NONE'; }
     if (r?.rateLimited && !ig) { assets.igRateLimited = true; return null; } // Meta throttled the read: «unknown», never cached as «no Instagram»
     assets.igRateLimited = false;
     assets.pageInstagramCache[pageId] = ig;
@@ -6489,6 +6494,9 @@ async function renderLaunchPlatforms(body) {
   if (launchState.pageId) {
     const ig = await launchResolvePageInstagram(launchState.pageId);
     launchAutoPickInstagram(ig);
+    // The Page has no Instagram at all and the Page-backed identity could not be created either (Meta read fine, so this is NOT a throttle): never block the launch — continue on Facebook only, say so, and keep a one-click way back.
+    { const A = launchCurrentAssets(); const un = A?.pageIgUnavailable?.[launchState.pageId];
+      if (launchState.platforms.instagram && !launchState.instagramId && un && !(A.instagram || []).length && !A.instagramRateLimited && !A.igRateLimited) { launchState.platforms.instagram = false; launchState._igAutoOff = { pageId: launchState.pageId, reason: un }; } }
   }
   const assets = launchCurrentAssets() || { pages: [], instagram: [], pixels: [], pagesVerified: false, instagramReadable: false };
   const custom = launchState.targeting.mode === 'CUSTOM'; const smart = launchState.targeting.mode === 'SMART'; const aud = isAudienceMode(launchState.targeting.mode); const geoOn = custom || smart || aud; const regions = launchState.targeting.geoRegions || [];
@@ -6499,7 +6507,9 @@ async function renderLaunchPlatforms(body) {
     : launchState.platforms.instagram ? (assets.instagram.length
       ? `<div class="lp-list">${assets.instagram.map((g) => row('ambLaunchIg', g.id, launchState.instagramId === g.id, '@' + g.username, g.id, 'ig')).join('')}</div>`
       : `<div class="lp-note warn" id="ambLaunchIgEmpty">${(assets.instagramRateLimited || assets.igRateLimited) ? '⚠️ Meta محدّدة عدد الطلبات دلوقتي (Rate limit) فمقدرناش نقرأ حسابات إنستجرام — ده <b>مش معناه</b> إنها مش موجودة. هنعيد المحاولة تلقائي كل دقيقة تقريبًا (أو ادوس «إعادة المحاولة»)، أو كمّل على فيسبوك فقط.' : `⚠️ ${assets.instagramReadable ? 'لا يوجد حساب إنستجرام متصل بالصفحة المختارة أو بهذا الحساب الإعلاني.' : 'تعذّر قراءة حسابات إنستجرام — راجع صلاحيات اتصال Meta.'} لازم حساب إنستجرام حقيقي عشان تكمل — أو كمّل على فيسبوك فقط.`}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="amb-btn" id="ambLaunchIgRetry">🔄 إعادة المحاولة</button><button type="button" class="amb-btn orange" id="ambLaunchIgFbOnly">كمّل على فيسبوك فقط</button></div></div>`)
-    : '<div class="lp-empty">إنستجرام غير مفعّل ضمن المنصات المختارة.</div>';
+    : (launchState._igAutoOff && launchState._igAutoOff.pageId === launchState.pageId
+      ? `<div class="lp-note" id="ambLaunchIgAutoOff">ℹ️ الصفحة دي مالهاش حساب إنستجرام مربوط، ومقدرناش نعمللها هوية إنستجرام تلقائي — فالإطلاق هيكمل على <b>فيسبوك فقط</b> (مفيش حاجة واقفة). لو ربطت إنستجرام بالصفحة من Meta، دوس «جرّب إنستجرام تاني».<div style="margin-top:8px"><button type="button" class="amb-btn" id="ambLaunchIgTryAgain">🔄 جرّب إنستجرام تاني</button></div></div>`
+      : '<div class="lp-empty">إنستجرام غير مفعّل ضمن المنصات المختارة.</div>');
 
   const quick = LP_QUICK_CITIES.map((c) => { const hit = regions.find((r) => lpNorm(r.name).includes(lpNorm(c.ar))); return `<button type="button" class="lp-city ${hit ? 'on' : ''}" data-quick="${E(c.ar)}" ${custom || aud ? '' : 'disabled'}><span class="lp-cico">${lucide('mapPin', 16)}</span><span>${E(c.ar)}</span><span class="lp-tick">${lucide('check', 14)}</span></button>`; }).join('');
   const chips = regions.map((r, i) => `<button type="button" class="lp-chip" data-geo-remove="${i}" title="إزالة">${E(r.name)} ${lucide('x', 12)}</button>`).join('');
@@ -6594,6 +6604,7 @@ async function renderLaunchPlatforms(body) {
   { const rb = $('ambLaunchIgRetry'), fb = $('ambLaunchIgFbOnly');
     if (rb) rb.onclick = () => { const a = launchCurrentAssets(); if (a) a.pageInstagramCache = {}; delete launchState.assetsByAccount[launchState.adAccountId]; launchState._forceAssets = true; renderLaunchStep(); };
     if (fb) fb.onclick = () => { launchState.platforms.instagram = false; launchState.instagramId = null; launchState.instagramUsername = null; renderLaunchStep(); };
+    { const ta = $('ambLaunchIgTryAgain'); if (ta) ta.onclick = () => { const a = launchCurrentAssets(); if (a) { a.pageInstagramCache = {}; a.pageIgUnavailable = {}; } launchState._igAutoOff = null; launchState.platforms.instagram = true; renderLaunchStep(); }; }
     // Meta throttled the Instagram read: re-try by itself (every ~75 s, at most 4 times) instead of waiting for a manual click; stops once the read succeeds or the user leaves the step
     clearTimeout(window._ambIgAutoRetry);
     if (rb) { if ((launchState._igAuto || 0) < 4) window._ambIgAutoRetry = setTimeout(() => { const b = $('ambLaunchIgRetry'); if (b && document.body.contains(b)) { launchState._igAuto = (launchState._igAuto || 0) + 1; b.click(); } }, 75000); } else launchState._igAuto = 0; }

@@ -1126,6 +1126,23 @@ export async function getPageBackedInstagramEx(token, pageId) {
 }
 
 /**
+ * WRITE (idempotent) — give a Page its own Instagram identity (the «Page-backed Instagram account» Ads Manager creates behind «use the Facebook Page as the Instagram identity»).
+ * Used by the launch wizard ONLY when the Page has no linked Instagram account AND no Page-backed identity yet, so a launch is never blocked by a missing @account. It goes through
+ * graphPost, i.e. the central write guard (Emergency Stop + deployment write-lock) applies. Meta returns the existing identity if one appeared meanwhile.
+ * Never throws: { pageBacked: {id, username}|null, rateLimited, error }.
+ */
+export async function createPageBackedInstagram(token, pageId) {
+  const acc = await probeStable('/me/accounts', { fields: 'id,access_token', limit: 200 }, token);
+  if (!acc.ok) return { pageBacked: null, rateLimited: !!acc.rateLimited, error: null };
+  const pageToken = (acc.data?.data || []).find((p) => String(p.id) === String(pageId))?.access_token;
+  if (!pageToken) return { pageBacked: null, rateLimited: false, error: 'NO_PAGE_ACCESS' };
+  try {
+    const d = await graphPost(`/${pageId}/page_backed_instagram_accounts`, {}, pageToken);
+    return { pageBacked: d?.id ? { id: String(d.id), username: d.name || null } : null, rateLimited: false, error: d?.id ? null : 'NO_ID_RETURNED' };
+  } catch (e) { return { pageBacked: null, rateLimited: !!e.isMetaRateLimit, error: String(e.message || e).slice(0, 200) }; }
+}
+
+/**
  * Recover the copy fields of a SHARE / boosted Page-post creative — one that
  * has an `object_story_id` but NO `object_story_spec`. For these the
  * destination URL, headline, description and CTA live on the underlying Page

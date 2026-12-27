@@ -171,7 +171,13 @@ router.get(
     const r = await metaGraph.getPageInstagramEx(token, pageId); // rateLimited = Meta throttled the read: «unknown», not «no Instagram»
     let pageBacked = null, rateLimited = r.rateLimited;
     if (!r.instagram && !r.rateLimited) { const pb = await metaGraph.getPageBackedInstagramEx(token, pageId); pageBacked = pb.pageBacked; rateLimited = pb.rateLimited; } // no linked account → the Page's own Instagram identity (what Ads Manager shows as «the Page's Instagram»)
-    res.json({ instagram: r.instagram, pageBacked, rateLimited });
+    // Neither a linked Instagram account nor a Page-backed identity → create the Page-backed one (what Ads Manager does), only when the wizard asks (ensure=1) and only for roles that can launch.
+    // The write passes the central write guard (Emergency Stop + deployment lock); a refusal/failure is reported in createError and the wizard falls back to Facebook-only instead of blocking.
+    let created = false, createError = null;
+    if (!r.instagram && !pageBacked && !rateLimited && String(req.query.ensure || '') === '1' && ['ADMIN', 'MANAGER'].includes(req.user?.role)) {
+      const c = await metaGraph.createPageBackedInstagram(token, pageId); pageBacked = c.pageBacked; rateLimited = c.rateLimited; createError = c.error; created = !!c.pageBacked;
+    }
+    res.json({ instagram: r.instagram, pageBacked, rateLimited, created, createError });
   })
 );
 
