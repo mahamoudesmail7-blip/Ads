@@ -31,6 +31,7 @@ await new Promise((rs) => server.listen(0, '127.0.0.1', rs));
 process.env.META_GRAPH_MOCK = '1'; process.env.META_GRAPH_MOCK_URL = `http://127.0.0.1:${server.address().port}`;
 const G = await imp('../services/metaGraphClient.js'); const C = await imp('../services/metaAssetCache.js');
 const igCalls = () => S.calls.filter((p) => /connected_instagram_accounts$/.test(p)).length;
+{ const { prisma: P0 } = await imp('../prisma.js'); await P0.aiCacheEntry.deleteMany({ where: { feature: 'meta_ig_lastgood', OR: [{ cache_key: { endsWith: ':act_1' } }, { cache_key: { endsWith: ':act_2' } }, { cache_key: { endsWith: ':act_hist' } }, { cache_key: { endsWith: ':act_nohist' } }] } }); } // a previous run's saved last-good lists (mock accounts) must not leak into this one
 
 try {
   console.log('\n1. A throttled Instagram edge is «unknown», never «no Instagram» — and is not cached as final');
@@ -144,6 +145,25 @@ try {
     const b = mk2(none, false); await b.call('P1'); ok('Instagram NOT selected → no ensure (nothing is created for a Facebook-only launch)', b.calls[0].ensure === undefined && !b.assets.pageIgUnavailable);
     const c2 = mk2({ instagram: null, pageBacked: { id: '17841999000000009', username: null }, rateLimited: false, created: true }, true); await c2.call('P1'); ok('a created identity is picked up as the Page-backed one', c2.assets.pageBackedCache.P1.id === '17841999000000009' && !c2.assets.pageIgUnavailable);
     const d2 = mk2({ instagram: null, pageBacked: null, rateLimited: true }, true); await d2.call('P1'); ok('a throttled answer is NOT treated as unavailable (it keeps the retry flow)', d2.assets.igRateLimited === true && !d2.assets.pageIgUnavailable); }
+
+  console.log('\n15. Meta lists NO Instagram for an ad account that already launched fine with one → offer that known-good account (never a blocking «none»)');
+  { const { prisma: P } = await imp('../prisma.js'); const jid = 'test-hist-' + Date.now(); let jn = 0; const mkJob = (acct, status, ig, user) => P.ambLaunchJob.create({ data: { job_id: jid + '-' + (++jn), ad_account_id: acct, budget_mode: 'CBO', config_json: '{}', status, instagram_id: ig, instagram_username: user } });
+    try {
+      S.igEdge = 'EMPTY'; S.pageIg = 'NONE';
+      let a = await G.getAccountIdentities('tokH', 'act_nohist', { force: true });
+      ok('no earlier successful launch → still «readable, none» (nothing invented)', a.instagram.length === 0 && a.instagramReadable === true && !a.instagramFromHistory);
+      await mkJob('act_hist', 'FAILED', '999', 'failed_one'); await mkJob('act_hist', 'COMPLETE', '17841471897017383', 'trendystore2720'); await mkJob('act_hist', 'PARTIAL', '17841471897017383', 'trendystore2720'); await mkJob('act_hist', 'COMPLETE', '17841444994547602', 'Trendy Storee');
+      a = await G.getAccountIdentities('tokH', 'act_hist', { force: true });
+      ok('earlier COMPLETE/PARTIAL launches on this ad account → their Instagram identities are offered (de-duplicated, FAILED ones ignored), flagged instagramFromHistory', a.instagramFromHistory === true && a.instagramReadable === true && a.instagram.length === 2 && a.instagram.some((g) => g.username === 'trendystore2720') && !a.instagram.some((g) => g.id === '999'), JSON.stringify(a.instagram));
+      S.igEdge = 'HAS'; a = await G.getAccountIdentities('tokH', 'act_hist', { force: true });
+      ok('when Meta DOES list the account, Meta wins (no history used)', !a.instagramFromHistory && a.instagram.some((g) => g.username === 'trendy.store2020'));
+      S.igEdge = 'RATE'; a = await G.getAccountIdentities('tokH2', 'act_hist', { force: true });
+      ok('a throttled read is NOT replaced by history (it stays «unknown»)', !a.instagramFromHistory && a.instagramRateLimited === true, JSON.stringify({ h: a.instagramFromHistory, r: a.instagramRateLimited }));
+    } finally { await P.ambLaunchJob.deleteMany({ where: { job_id: { startsWith: jid } } }); S.igEdge = 'EMPTY'; } }
+  { const fs = await import('node:fs'); const src = fs.readFileSync(join(__dirname, '../../../js/ai-media-buyer.js'), 'utf8').split('\r\n').join('\n'); const m = src.match(/async function launchResolvePageInstagram\(pageId\) \{[\s\S]*?\n\}\n/);
+    const calls = []; const assets = { instagram: [{ id: '17841471897017383', username: 'trendystore2720' }] }; const launchState = { platforms: { instagram: true } }; const api = { get: async (u, p) => { calls.push(p); return { instagram: null, pageBacked: null, rateLimited: false }; } };
+    await new Function('launchCurrentAssets', 'api', 'launchState', m[0] + '; return launchResolvePageInstagram;')(() => assets, api, launchState)('P1');
+    ok('the ad account already lists a real Instagram → NO Page-backed identity is created next to it (ensure not sent)', calls.length === 1 && calls[0].ensure === undefined && !assets.pageIgUnavailable); }
 
 } finally { server.close(); }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

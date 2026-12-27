@@ -1220,6 +1220,12 @@ async function _getAccountIdentitiesWithSaved(token, adAccountId) {
       const row = await prisma.aiCacheEntry.findUnique({ where: { cache_key } });
       const saved = row ? JSON.parse(row.data_json) : null;
       if (Array.isArray(saved) && saved.length > 0) return { ...r, instagram: saved, instagramReadable: true, instagramRateLimited: false, instagramFromSaved: true, __stale: true };
+    } else if (!r.instagramRateLimited && r.instagram.length === 0) {
+      // Meta answered but listed NO Instagram for this ad account. If this very ad account already launched successfully with an Instagram identity, offer THOSE (the owner's own known-good account) instead of
+      // a blocking «no Instagram». Meta still validates the identity when the creative is created, so a really-disconnected account fails visibly there, never silently. Marked instagramFromHistory.
+      const jobs = await prisma.ambLaunchJob.findMany({ where: { ad_account_id: adAccountId, status: { in: ['COMPLETE', 'PARTIAL'] }, instagram_id: { not: null } }, orderBy: { created_at: 'desc' }, take: 30, select: { instagram_id: true, instagram_username: true } });
+      const seen = new Map(); for (const j of jobs) if (j.instagram_id && !seen.has(j.instagram_id)) seen.set(j.instagram_id, { id: String(j.instagram_id), username: j.instagram_username || String(j.instagram_id) });
+      if (seen.size > 0) return { ...r, instagram: [...seen.values()], instagramReadable: true, instagramRateLimited: false, instagramFromHistory: true };
     }
   } catch { /* the saved copy is an extra; never breaks the read */ }
   return r;

@@ -688,6 +688,7 @@ export async function getLaunchAccountAssets(adAccountId, { force = false } = {}
     pagesVerified: identities.pagesVerified,
     instagramReadable: identities.instagramReadable,
     instagramRateLimited: !!identities.instagramRateLimited,
+    instagramFromHistory: !!identities.instagramFromHistory, // Meta listed none for this ad account → these are the identities its earlier successful launches used
   };
 }
 

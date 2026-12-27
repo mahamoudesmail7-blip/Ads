@@ -6424,12 +6424,13 @@ async function launchResolvePageInstagram(pageId) {
   // a cached «no linked Instagram» answer from a read made while Instagram was NOT selected hasn't tried to create the Page-backed identity yet → ask again (once) now that Instagram is wanted
   if (pageId in assets.pageInstagramCache && (assets.pageInstagramCache[pageId] || !launchState.platforms.instagram || assets.pageEnsureAsked[pageId])) return assets.pageInstagramCache[pageId];
   try {
-    if (launchState.platforms.instagram) assets.pageEnsureAsked[pageId] = true;
+    if (launchState.platforms.instagram && !(assets.instagram || []).length) assets.pageEnsureAsked[pageId] = true;
     // ensure=1: when the Page has neither a linked Instagram account nor a Page-backed identity, the server creates the Page-backed one (what Ads Manager does) so the launch is not blocked
-    const r = await api.get('/api/meta/page-instagram', { pageId, ...(launchState.platforms.instagram ? { ensure: 1 } : {}) });
+    const wantEnsure = launchState.platforms.instagram && !(assets.instagram || []).length; // only when the ad account lists NO real Instagram (never create a stand-in next to a real one)
+    const r = await api.get('/api/meta/page-instagram', { pageId, ...(wantEnsure ? { ensure: 1 } : {}) });
     const ig = r?.instagram || null;
     assets.pageBackedCache = assets.pageBackedCache || {}; if (!ig && r?.pageBacked?.id) assets.pageBackedCache[pageId] = r.pageBacked;
-    if (!r?.rateLimited && !ig && !r?.pageBacked?.id && launchState.platforms.instagram) { assets.pageIgUnavailable = assets.pageIgUnavailable || {}; assets.pageIgUnavailable[pageId] = r?.createError || 'NONE'; }
+    if (!r?.rateLimited && !ig && !r?.pageBacked?.id && wantEnsure) { assets.pageIgUnavailable = assets.pageIgUnavailable || {}; assets.pageIgUnavailable[pageId] = r?.createError || 'NONE'; }
     if (r?.rateLimited && !ig) { assets.igRateLimited = true; return null; } // Meta throttled the read: «unknown», never cached as «no Instagram»
     assets.igRateLimited = false;
     assets.pageInstagramCache[pageId] = ig;
@@ -6505,7 +6506,7 @@ async function renderLaunchPlatforms(body) {
   const igBlock = launchState.platforms.instagram && launchState.instagramKind === 'PAGE_BACKED' && launchState.instagramId && !assets.instagram.length
     ? `<div class="lp-list"><label class="lp-row sel"><span class="lp-av ig">${lucide('instagram', 18)}</span><span class="lp-rtext"><b>إنستجرام الصفحة نفسها — ${E(launchState.instagramUsername || launchState.pageName || '')}</b><small>${E(launchState.instagramId)} · Page-backed</small></span><input type="radio" checked disabled /></label></div><div class="lp-note">الصفحة دي مالهاش حساب إنستجرام احترافي مربوط، فهنستخدم <b>إنستجرام الصفحة نفسها</b> (اللي Meta بتعرضه في Ads Manager). الإعلان هيظهر على إنستجرام باسم الصفحة. لو عايز حساب @ حقيقي اربطه من إعدادات الصفحة وادوس «إعادة المحاولة».</div>`
     : launchState.platforms.instagram ? (assets.instagram.length
-      ? `<div class="lp-list">${assets.instagram.map((g) => row('ambLaunchIg', g.id, launchState.instagramId === g.id, '@' + g.username, g.id, 'ig')).join('')}</div>`
+      ? `<div class="lp-list">${assets.instagram.map((g) => row('ambLaunchIg', g.id, launchState.instagramId === g.id, '@' + g.username, g.id, 'ig')).join('')}</div>${assets.instagramFromHistory ? '<div class="lp-note">ℹ️ Meta مرجّعتش حسابات إنستجرام للحساب الإعلاني ده دلوقتي، فعرضنا الحساب اللي اتستخدم في إطلاقات سابقة ناجحة عليه. لو مبقاش متربط فعلًا، Meta هترفضه وقت إنشاء الإعلان وهتشوف السبب.</div>' : ''}`
       : `<div class="lp-note warn" id="ambLaunchIgEmpty">${(assets.instagramRateLimited || assets.igRateLimited) ? '⚠️ Meta محدّدة عدد الطلبات دلوقتي (Rate limit) فمقدرناش نقرأ حسابات إنستجرام — ده <b>مش معناه</b> إنها مش موجودة. هنعيد المحاولة تلقائي كل دقيقة تقريبًا (أو ادوس «إعادة المحاولة»)، أو كمّل على فيسبوك فقط.' : `⚠️ ${assets.instagramReadable ? 'لا يوجد حساب إنستجرام متصل بالصفحة المختارة أو بهذا الحساب الإعلاني.' : 'تعذّر قراءة حسابات إنستجرام — راجع صلاحيات اتصال Meta.'} لازم حساب إنستجرام حقيقي عشان تكمل — أو كمّل على فيسبوك فقط.`}<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="amb-btn" id="ambLaunchIgRetry">🔄 إعادة المحاولة</button><button type="button" class="amb-btn orange" id="ambLaunchIgFbOnly">كمّل على فيسبوك فقط</button></div></div>`)
     : (launchState._igAutoOff && launchState._igAutoOff.pageId === launchState.pageId
       ? `<div class="lp-note" id="ambLaunchIgAutoOff">ℹ️ الصفحة دي مالهاش حساب إنستجرام مربوط، ومقدرناش نعمللها هوية إنستجرام تلقائي — فالإطلاق هيكمل على <b>فيسبوك فقط</b> (مفيش حاجة واقفة). لو ربطت إنستجرام بالصفحة من Meta، دوس «جرّب إنستجرام تاني».<div style="margin-top:8px"><button type="button" class="amb-btn" id="ambLaunchIgTryAgain">🔄 جرّب إنستجرام تاني</button></div></div>`
