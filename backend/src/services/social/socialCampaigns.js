@@ -88,7 +88,7 @@ const defaults = (productId, productName, userId) => ({
   id: newId(), name: productName ? `حملة ${productName}`.slice(0, 80) : 'حملة جديدة', productId, productName: productName || '', status: 'DRAFT',
   pageIds: [], kinds: { reel: true, post: false, story: false }, startDate: cairoDate(), durationDays: 10, distribute: 'perDay',
   videoPlan: { perDay: 3, firstTime: '10:00', gapHours: 4, weekdays: null, manualTimes: [] },
-  posts: { perDay: 1, times: [], firstTime: '12:00', gapHours: 3, mode: 'AI_REVIEW', manualTexts: [], continueAfterVideos: true }, stories: { perDay: 0, times: [], firstTime: '13:00', gapHours: 3, mode: 'AI', manualTexts: [] }, reels: { mode: 'AI', manualTexts: [] },
+  posts: { perDay: 1, times: [], firstTime: '12:00', gapHours: 3, mode: 'AI_REVIEW', manualTexts: [], continueAfterVideos: true, withVideo: false }, stories: { perDay: 0, times: [], firstTime: '13:00', gapHours: 3, mode: 'AI', manualTexts: [] }, reels: { mode: 'AI', manualTexts: [] },
   images: [], notes: '', buyLink: '', appendLink: false, notifySuccess: false,
   onVideosEnd: 'ASK', videos: [], round: 1, dates: [], notice: { warned: false, doneNotified: false }, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), createdBy: userId ?? null,
 });
@@ -123,6 +123,7 @@ export function applyPatch(c, p = {}) {
     if (q.firstTime !== undefined) { if (!HHMM.test(q.firstTime)) throw bad('ميعاد أول بوست غير صالح (HH:MM).'); o.firstTime = q.firstTime; }
     if (q.gapHours !== undefined) { const g = Number(q.gapHours); if (!(g >= 0.5 && g <= 12)) throw bad('الفاصل بين البوستات من نص ساعة لـ 12 ساعة.'); o.gapHours = g; }
     if (q.continueAfterVideos !== undefined) o.continueAfterVideos = q.continueAfterVideos === true;
+    if (q.withVideo !== undefined) o.withVideo = q.withVideo === true; // the Post goes out WITH one of the campaign's videos (a video post) instead of picture / text only
     c.posts = o;
   }
   if (p.reels) { const o = { ...(c.reels || { mode: 'AI', manualTexts: [] }) }; const q = p.reels; if (q.mode !== undefined) { if (!MODES.includes(q.mode)) throw bad('طريقة كتابة وصف الـ Reel غير صالحة.'); o.mode = q.mode; } if (q.manualTexts !== undefined) o.manualTexts = (Array.isArray(q.manualTexts) ? q.manualTexts : []).map((t) => strMulti(t, TEXT_MAX.reel)).filter(Boolean).slice(0, 100); c.reels = o; }
@@ -152,12 +153,24 @@ export async function updateCampaign(id, patch, { now = new Date() } = {}) {
       await mutateOne(id, (x) => { x.productId = prod.id; x.productName = prod.name; if (/^حملة /.test(x.name)) x.name = `حملة ${prod.name}`.slice(0, 80); });
     }
   }
-  const c = await mutateOne(id, (x) => { if (x.status === 'ENDED') throw bad('الحملة منتهية — مينفعش تتعدّل.', 409); const wasActive = x.status === 'ACTIVE'; const sigBefore = planSig(x); const pagesBefore = [...(x.pageIds || [])]; applyPatch(x, patch); distribute(x); return { ...x, _wasActive: wasActive, _sigBefore: sigBefore, _sigAfter: planSig(x), _pagesBefore: pagesBefore }; });
+  const c = await mutateOne(id, (x) => { if (x.status === 'ENDED') throw bad('الحملة منتهية — مينفعش تتعدّل.', 409); const wasActive = x.status === 'ACTIVE'; const sigBefore = planSig(x); const vidBefore = x.posts?.withVideo === true; const pagesBefore = [...(x.pageIds || [])]; applyPatch(x, patch); distribute(x); return { ...x, _vidChanged: vidBefore !== (x.posts?.withVideo === true), _wasActive: wasActive, _sigBefore: sigBefore, _sigAfter: planSig(x), _pagesBefore: pagesBefore }; });
   if (c._wasActive) {
     if (c._sigBefore !== c._sigAfter) await planCampaign(id, { now }); // schedule / content settings changed → rebuild the unsent plan
+    if (c._vidChanged) await syncPostMedia(id); // hand-written posts survive a re-plan: give them (or take away) the video too
     else { const added = (c.pageIds || []).filter((p) => !c._pagesBefore.includes(p)); const removed = c._pagesBefore.filter((p) => !(c.pageIds || []).includes(p)); if (added.length || removed.length) await syncPages(id, { added, removed, now }); } // pages only → touch only those Pages
   }
   return getCampaign(id);
+}
+/** «Post with video» was switched: the unsent hand-written posts (kept by a re-plan) get a video of the campaign (or lose it → picture of the campaign / text only). Text is never touched. */
+async function syncPostMedia(id) {
+  const c = await getCampaign(id); if (!c || c.status !== 'ACTIVE') return 0;
+  const { updateItem } = await import('./socialStore.js'); const vids = activeVideos(c); const imgs = activeImages(c); let n = 0;
+  for (const i of (await campaignItems(c)).filter((x) => x.kind === 'post' && REMOVABLE.has(x.status))) {
+    const isVid = i.media?.type === 'video'; const k = n; n += 1;
+    if (c.posts.withVideo && vids.length) { const v = vids[k % vids.length]; if (!isVid || i.media.url !== mediaRefOf(c, v)) await updateItem(i.id, (it) => { it.media = { type: 'video', url: mediaRefOf(c, v), source: 'campaign', title: v.title, mediaId: v.id }; return null; }); }
+    else if (!c.posts.withVideo && isVid) { const im = imgs.length ? imgs[k % imgs.length] : null; await updateItem(i.id, (it) => { it.media = im ? { type: 'image', url: `r2:${im.key}`, source: 'campaign', title: im.title, mediaId: im.id } : { type: 'none', url: null, source: null }; return null; }); }
+  }
+  return n;
 }
 export async function removeCampaign(id) {
   const c = await getCampaign(id); if (!c) throw bad('الحملة مش موجودة.', 404);
@@ -477,7 +490,7 @@ async function planInner(id, { now = new Date(), deps = {}, addOnly = null } = {
     return null;
   };
   const projects = await loadProjects(); const productMedia = await mediaFor(prod, { projects });
-  const campImgs = activeImages(c0).map((m) => ({ url: `r2:${m.key}`, source: 'campaign', title: m.title, mediaId: m.id })); const sVids = storyVideos(c0).map((v) => ({ url: mediaRefOf(c0, v), source: 'campaign', title: v.title, mediaId: v.id })); const media = campImgs.length || sVids.length ? { images: campImgs, videos: sVids } : productMedia; const recent = []; let aiBudget = Math.max(0, cfg.maxAiPerRun ?? 0); // (pictures the owner uploaded to the campaign win over the product's own)
+  const campImgs = activeImages(c0).map((m) => ({ url: `r2:${m.key}`, source: 'campaign', title: m.title, mediaId: m.id })); const sVids = storyVideos(c0).map((v) => ({ url: mediaRefOf(c0, v), source: 'campaign', title: v.title, mediaId: v.id })); const postVids = activeVideos(c0).map((v) => ({ url: mediaRefOf(c0, v), title: v.title, mediaId: v.id })); const media = campImgs.length || sVids.length ? { images: campImgs, videos: sVids } : productMedia; const recent = []; let aiBudget = Math.max(0, cfg.maxAiPerRun ?? 0); // (pictures the owner uploaded to the campaign win over the product's own)
   const allDates = new Set(c0.dates || []);
 
   // ---- Reels / video posts from the uploaded videos
@@ -514,7 +527,7 @@ async function planInner(id, { now = new Date(), deps = {}, addOnly = null } = {
         const keptHere = (await dayOf(d)).filter((i) => i.campaignId === c0.id && i.pageId === pg.id && i.kind === kind && !['SKIPPED', 'EXCLUDED'].includes(i.status)); // already there (sent, failed, hand-written…) → never planned twice
         for (const t of uncoveredTimes(times, keptHere)) {
           if (room <= 0) break;
-          let m = chooseMedia({ kind, media, seed: `${c0.id}|${pg.id}|${d}|${t}` }); if (campImgs.length && m?.type === 'image') { const im = campImgs[(n + pi) % campImgs.length]; m = { type: 'image', url: im.url, source: 'campaign', title: im.title, mediaId: im.mediaId }; } else if (m?.type === 'video' && m.source === 'campaign') { const sv = sVids.find((x) => x.url === m.url); if (sv) m = { ...m, title: sv.title, mediaId: sv.mediaId }; }
+          let m = chooseMedia({ kind, media, seed: `${c0.id}|${pg.id}|${d}|${t}` }); if (kind === 'post' && c0.posts.withVideo && postVids.length) { const pv = postVids[(n + pi) % postVids.length]; m = { type: 'video', url: pv.url, source: 'campaign', title: pv.title, mediaId: pv.mediaId }; } else if (campImgs.length && m?.type === 'image') { const im = campImgs[(n + pi) % campImgs.length]; m = { type: 'image', url: im.url, source: 'campaign', title: im.title, mediaId: im.mediaId }; } else if (m?.type === 'video' && m.source === 'campaign') { const sv = sVids.find((x) => x.url === m.url); if (sv) m = { ...m, title: sv.title, mediaId: sv.mediaId }; }
           const it = await place(d, pg, kind, toMin(t) + pi * 3, null); if (!it) continue; room -= 1; n += 1;
           if (!m) { addOut(d, { ...it, status: 'NEEDS_MEDIA', text: '', media: null, source: null, note: 'المنتج مالوش صورة — ضيف صورة.' }); continue; }
           let text = ''; let source = 'TEMPLATE'; let note = null; let status = 'PLANNED'; let edited = false;

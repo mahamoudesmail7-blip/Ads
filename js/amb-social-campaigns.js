@@ -240,6 +240,7 @@ export function mountCampaigns(root, ctx = {}) {
       ${lock('إشعار عند الفشل', 'دايمًا مفعّل — أي فشل بيظهر كتنبيه')}${lock('إعادة المحاولة الآمنة', 'محاولات محدودة بفاصل متزايد، ومفيش نشر مرتين لنفس العنصر حتى بعد Restart')}${lock('منع التكرار', 'نفس الفيديو مرة واحدة لكل صفحة في الجولة، ونفس النص ما بيتكررش')}${lock('حماية المخزون وحدود ميتا', 'بيوقف نشر منتج خلص، وبيهدّى لما ميتا تطلب كده، وبيسيب أولوية للإعلانات')}
       <div class="cpx-sep"></div><b>عند انتهاء الفيديوهات</b><div class="cp-mut">تنبيه قبل آخر نشر بـ 3 أيام، وبعدها نشر الفيديوهات بيقف وبيستنى قرارك — مفيش تكرار تلقائي.</div>
       ${[['ASK', 'إرسال تنبيه وسؤالي عن الخطوة التالية', 'أضيف فيديوهات جديدة أو أعيد جدولة القديمة أو أنهي الحملة.'], ['WAIT', 'انتظار فيديوهات جديدة ثم الاستكمال', 'النشر يقف، ويكمّل لما أرفع فيديوهات.'], ['STOP', 'إيقاف نشر الفيديوهات نهائيًا', 'الحملة تنتهي بعد آخر فيديو.']].map(([v, l, s]) => `<label class="cpx-opt ${c.onVideosEnd === v ? 'on' : ''}"><input type="radio" name="oe" data-f="onEnd" value="${v}" ${c.onVideosEnd === v ? 'checked' : ''}><span><b>${l}</b><small>${s}</small></span></label>`).join('')}
+      <label class="cp-chk"><input type="checkbox" data-f="pvid" ${c.posts.withVideo ? 'checked' : ''}> البوست ينزل بفيديو (من فيديوهات الحملة) بدل ما ينزل كلام أو صورة بس</label>
       <label class="cp-chk"><input type="checkbox" data-f="cont" ${c.posts.continueAfterVideos ? 'checked' : ''}> كمّل البوستات والاستوري بعد ما الفيديوهات تخلص</label></div></div>`;
   }
 
@@ -375,6 +376,7 @@ export function mountCampaigns(root, ctx = {}) {
     const pm = q1('[data-f="pm"]:checked')?.value; if (pm) posts.mode = pm; const sm = q1('[data-f="sm"]:checked')?.value; if (sm) stories.mode = sm; const rm = q1('[data-f="rm"]:checked')?.value; if (rm) reels.mode = rm;
     if (V.mt) { posts.manualTexts = (V.mt.post || []).filter((x) => x.trim()); stories.manualTexts = (V.mt.story || []).filter((x) => x.trim()); reels.manualTexts = (V.mt.reel || []).filter((x) => x.trim()); }
     if (has('cont')) posts.continueAfterVideos = !!v('cont').checked;
+    if (has('pvid')) posts.withVideo = !!v('pvid').checked;
     if (Object.keys(posts).length) body.posts = posts; if (Object.keys(stories).length) body.stories = stories; if (Object.keys(reels).length) body.reels = reels;
     if (has('buyLink')) { body.buyLink = v('buyLink').value; body.appendLink = !!v('appendLink')?.checked; } if (has('notifySuccess')) body.notifySuccess = !!v('notifySuccess').checked;
     const oe = q1('[data-f="onEnd"]:checked')?.value; if (oe) body.onVideosEnd = oe;

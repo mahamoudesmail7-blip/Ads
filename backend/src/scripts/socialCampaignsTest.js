@@ -361,6 +361,24 @@ try {
     ok('the retry (renew → PUT → complete) succeeds; 8 videos, nothing pending', fin4.status === 201 && (await vids()).length === 8 && (await pend()) === 0);
     await call('POST', `/${c.id}/end`); await call('DELETE', `/${c.id}`);
   }
+  console.log('13. A Post can go out WITH a video (posts.withVideo)');
+  { const c = (await call('POST', '/', { productId: ids.P })).body.campaign;
+    await upload(c.id, mp4('s13-a'), 'a.mp4'); await upload(c.id, mp4('s13-b'), 'b.mp4');
+    await call('PATCH', `/${c.id}`, { pageIds: ['111'], startDate: D(2), durationDays: 2, kinds: { reel: false, post: true, story: false }, posts: { perDay: 2, mode: 'MANUAL', firstTime: '12:00', gapHours: 3, manualTexts: ['بوست بفيديو'] } });
+    ok('withVideo is OFF by default', (await call('GET', `/${c.id}`)).body.campaign.posts.withVideo === false);
+    await call('POST', `/${c.id}/activate`); const off = (await call('GET', `/${c.id}`)).body.items.filter((i) => i.kind === 'post');
+    ok('OFF → the posts carry NO video (picture or text only)', off.length === 4 && off.every((i) => i.mediaType !== 'video'), JSON.stringify(off.map((i) => i.mediaType)));
+    const on = await call('PATCH', `/${c.id}`, { posts: { withVideo: true } }); ok('withVideo can be switched on', on.status === 200 && on.body.campaign.posts.withVideo === true);
+    await call('POST', `/${c.id}/replan`); const w = (await call('GET', `/${c.id}`)).body.items.filter((i) => i.kind === 'post' && i.status !== 'EXCLUDED');
+    ok('ON → every post is a VIDEO post (4 posts), text kept', w.length === 4 && w.every((i) => i.mediaType === 'video'), JSON.stringify(w.map((i) => [i.mediaType, i.status])));
+    ok('…and they use both videos in turn', new Set(w.map((i) => i.mediaId)).size === 2);
+    await call('PATCH', `/${c.id}`, { posts: { withVideo: false } }); const back = (await call('GET', `/${c.id}`)).body.items.filter((i) => i.kind === 'post' && i.status !== 'EXCLUDED');
+    ok('switching it OFF again takes the video back (4 posts, no video)', back.length === 4 && back.every((i) => i.mediaType !== 'video'), JSON.stringify(back.map((i) => i.mediaType)));
+    const { buildRequests } = await imp('../services/social/socialPublisher.js');
+    const rq = buildRequests({ kind: 'post', pageId: '111', text: 'x', media: { type: 'video', url: 'https://example.com/v.mp4' } });
+    ok('a video post is sent to /videos with the text as its description', rq.length === 1 && rq[0].path === '/111/videos' && rq[0].body.description === 'x');
+    await call('POST', `/${c.id}/end`); await call('DELETE', `/${c.id}`);
+  }
 } catch (e) { fail++; console.log('  ✗ crashed:', e.stack || e.message); }
 finally {
   await cleanRows().catch(() => {}); await dropBlobs().catch(() => {});
