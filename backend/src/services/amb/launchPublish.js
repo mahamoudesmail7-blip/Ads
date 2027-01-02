@@ -1090,7 +1090,7 @@ export async function reconcileNativeScheduledLaunchCampaigns() {
 
   const confirmed = new Set(
     (await prisma.ambLaunchAudit.findMany({
-      where: { campaign_id: { in: campaigns.map((c) => c.id) }, event: 'SCHEDULE_CONFIRMED_DELIVERING' },
+      where: { campaign_id: { in: campaigns.map((c) => c.id) }, event: { in: ['SCHEDULE_CONFIRMED_DELIVERING', 'SCHEDULE_OWNER_PAUSED'] } }, // (a campaign a person closed is never watched — or re-opened — again)
       select: { campaign_id: true },
     })).map((a) => a.campaign_id)
   );
@@ -1121,15 +1121,9 @@ export async function reconcileNativeScheduledLaunchCampaigns() {
       continue;
     }
 
-    // Safety net: something Meta shows as configured-PAUSED that we never
-    // paused (e.g. a policy auto-pause, or a manual mistake) — flip it back
-    // ACTIVE so the native schedule still fires. Only this campaign's own ids.
+    // Something Meta shows as configured-PAUSED on a campaign whose native activation had COMPLETED was closed by a person: it is RESPECTED — never flipped back ACTIVE (this net used to re-open it every minute until delivery was confirmed).
     const strays = [state.campaign, ...state.adsets, ...state.ads].filter((e) => e && (e.configuredStatus || '').toUpperCase() === 'PAUSED');
-    for (const e of strays) {
-      try { await setEntityStatus(token, e.id, 'ACTIVE'); fixed++; }
-      catch (err) { logger.warn('AMB launch native reconcile re-activate failed', { id: e.id, message: err.message }); }
-    }
-    if (strays.length) await audit('SCHEDULE_NATIVE_REPAIR', `أعدنا تفعيل ${strays.length} عنصر وجدناه متوقفًا قبل الموعد المجدول.`);
+    if (strays.length) { await audit('SCHEDULE_OWNER_PAUSED', `${strays.length} عنصر اتقفل يدويًا على Meta — سبناه مقفول ومش هنفتحه تاني، وبطلنا نراقب الحملة دي.`); continue; }
 
     const started = job.start_at && new Date(job.start_at).getTime() <= Date.now();
     if (started && (state.deliveryStatus === 'DELIVERING' || state.reviewStatus === 'APPROVED')) {

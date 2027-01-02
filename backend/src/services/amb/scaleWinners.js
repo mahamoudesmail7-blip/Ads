@@ -391,6 +391,11 @@ export async function executeScale({
   for (const c of tree.unmappedCampaigns || []) campEntries.push({ camp: c, productName: null });
   const entry = campEntries.find((e) => String(e.camp.id) === String(sourceCampaignId));
   if (!entry) throw bad('حملة المصدر مش موجودة في بيانات الحساب الحالية.', 404);
+  { // «منتجات متوقفة عن الاسكيل (خلصت)»: refused HERE, so no path (auto scale, bulk scale, a single scale, the chat bot) can scale a stopped product, in any account
+    const { isExcludedCampaign, getAutoScaleStatus } = await import('./autoScale.js');
+    const stopped = (await getAutoScaleStatus().catch(() => null))?.config?.excludedNames || [];
+    if (isExcludedCampaign(entry.camp.name, stopped)) throw bad('المنتج ده في قايمة «منتجات متوقفة عن الاسكيل (خلصت)» — مش هيتعمله اسكيل. شيله من القايمة الأول لو عايز تسكيّله.', 409);
+  }
 
   if (isReportOnlyAccount(settings, adAccountId)) { // a light account has no ads in the snapshot: read this campaign's ads live, and refuse (never guess) when Meta will not answer
     const token = await getDecryptedToken();

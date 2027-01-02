@@ -1871,6 +1871,20 @@ export async function completeIdMapFromObjects(job, idMap) {
   return idMap;
 }
 
+/**
+ * Pure. What to do with entities Meta shows as configured-PAUSED on a natively scheduled copy.
+ * A copy that finished its native activation (SCHEDULED_NATIVE) had EVERYTHING set ACTIVE by us, so a PAUSED object means a PERSON closed it: that is respected — never re-activated.
+ * Only a PARTIAL activation failure (our own incomplete activation: ACTIVATION_FAILED) is repaired.
+ *   NONE → nothing paused · REPAIR → re-activate the listed ones · OWNER_CLOSED → the campaign itself is closed: stop watching the copy · RESPECT → only some ad sets / ads were closed: leave them closed
+ */
+export function pausedEntityVerdict(jobStatus, state) {
+  const paused = [state?.campaign, ...(state?.adsets || []), ...(state?.ads || [])].filter((e) => e && String(e.configuredStatus || '').toUpperCase() === 'PAUSED');
+  if (!paused.length) return { action: 'NONE', paused };
+  if (jobStatus === 'ACTIVATION_FAILED') return { action: 'REPAIR', paused };
+  return { action: String(state?.campaign?.configuredStatus || '').toUpperCase() === 'PAUSED' ? 'OWNER_CLOSED' : 'RESPECT', paused };
+}
+export const OWNER_CLOSED_MSG = 'اتقفلت يدويًا على Meta — النظام مش هيفتحها تاني.';
+
 export async function reconcileNativeScheduledJobs() {
   const settings = await getAmbSettings();
   if (settings.ambExecutionMode === 'ADVISORY') return { checked: 0, skipped: 'ADVISORY' };
@@ -1936,11 +1950,18 @@ export async function reconcileNativeScheduledJobs() {
       continue;
     }
 
-    // Safety net: something Meta shows as configured-PAUSED (not by us) — flip it
-    // back ACTIVE so the native schedule still fires. Only touches this job's
-    // destination ids.
-    const strays = [state.campaign, ...(state.adsets || []), ...(state.ads || [])]
-      .filter((e) => e && (e.configuredStatus || '').toUpperCase() === 'PAUSED');
+    // Safety net ONLY for our own partial activation failure. Something a person closed (campaign / ad set / ad paused on a copy whose activation had completed) is RESPECTED: never flipped back ACTIVE.
+    const verdict = pausedEntityVerdict(job.status, state);
+    if (verdict.action === 'OWNER_CLOSED') {
+      await prisma.ambCloneJob.update({ where: { id: job.id }, data: { status: 'CANCELLED', error: OWNER_CLOSED_MSG } });
+      await audit(job.batch_id, job.id, 'OWNER_CLOSED_KEPT', { detail: 'الحملة المجدولة اتقفلت يدويًا على Meta قبل موعدها — سبناها مقفولة ومش هنعيد تفعيلها، وبطلنا نراقبها.' });
+      await recomputeBatchStatus(job.batch_id);
+      continue;
+    }
+    if (verdict.action === 'RESPECT' && !(await prisma.ambCloneAudit.findFirst({ where: { job_id: job.id, event: 'OWNER_PAUSE_RESPECTED' }, select: { id: true } }))) {
+      await audit(job.batch_id, job.id, 'OWNER_PAUSE_RESPECTED', { detail: `${verdict.paused.length} عنصر (مجموعة/إعلان) اتقفل يدويًا على Meta — سبناه مقفول ومش هنفتحه تاني.` });
+    }
+    const strays = verdict.action === 'REPAIR' ? verdict.paused : [];
     let repairFailed = 0;
     for (const e of strays) {
       try { await setEntityStatus(token, e.id, 'ACTIVE'); fixed++; }
