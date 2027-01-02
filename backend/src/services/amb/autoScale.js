@@ -28,7 +28,7 @@ const TZ = 'Africa/Cairo';
 export const DEFAULTS = Object.freeze({
   enabled: false, runAtCairo: '12:00', runUntilCairo: '23:00', startAtCairo: '00:00', budgetEgp: 300, accountBudgets: {}, window: 'today', gapSeconds: 60, maxPerAccount: MAX_ITEMS, accountIds: null, excludedNames: [], enabledBy: null, enabledAt: null,
   // The owner's volume controls — every default keeps the behaviour from before they existed (one run a day, CPA ≤ 80, 15 per account, a scaled campaign never again, a failed one never retried).
-  winnerCpaEgp: WINNER_CPA_EGP, accountCpa: {}, accountMax: {}, maxTotalPerDay: 0, retryFailed: false, rescaleAfterDays: 0, extraRunTimes: [],
+  winnerCpaEgp: WINNER_CPA_EGP, accountCpa: {}, accountMax: {}, minOrders: 1, accountMinOrders: {}, maxTotalPerDay: 0, retryFailed: false, rescaleAfterDays: 0, extraRunTimes: [],
 });
 /** The most one account may be scaled in a day (the bulk itself still runs MAX_ITEMS campaigns at a time — a bigger count is simply several bulks, one after another). */
 export const MAX_PER_ACCOUNT = 100;
@@ -106,13 +106,14 @@ export function validateConfigPatch(patch = {}) {
   if ('gapSeconds' in patch) { const v = Math.round(Number(patch.gapSeconds)); if (!(v >= MIN_GAP_S && v <= MAX_GAP_S)) throw bad(`الفاصل بين الكامبينات لازم بين ${MIN_GAP_S} و ${MAX_GAP_S} ثانية.`); out.gapSeconds = v; }
   if ('maxPerAccount' in patch) { const v = Math.round(Number(patch.maxPerAccount)); if (!(v >= 1 && v <= MAX_PER_ACCOUNT)) throw bad(`أقصى عدد كامبينات للحساب في اليوم بين 1 و ${MAX_PER_ACCOUNT}.`); out.maxPerAccount = v; }
   if ('winnerCpaEgp' in patch) { const v = Number(patch.winnerCpaEgp); if (!(v >= 10 && v <= 1000)) throw bad('حد تكلفة الأوردر لازم يكون بين 10 و 1000 جنيه.'); out.winnerCpaEgp = Math.round(v * 10) / 10; }
+  if ('minOrders' in patch) { const v = Math.round(Number(patch.minOrders)); if (!(v >= 1 && v <= 100)) throw bad('أقل عدد أوردرات للكامبين الفايز بين 1 و 100.'); out.minOrders = v; }
   if ('maxTotalPerDay' in patch) { const v = Math.round(Number(patch.maxTotalPerDay)); if (!(v >= 0 && v <= MAX_TOTAL_PER_DAY)) throw bad(`أقصى عدد إجمالي في اليوم بين 0 (من غير حد) و ${MAX_TOTAL_PER_DAY}.`); out.maxTotalPerDay = v; }
   if ('retryFailed' in patch) out.retryFailed = patch.retryFailed === true || patch.retryFailed === 'true';
   if ('rescaleAfterDays' in patch) { const v = Math.round(Number(patch.rescaleAfterDays)); if (!(v >= 0 && v <= 60)) throw bad('عدد الأيام قبل ما الفايز يتسكّل تاني بين 0 (أبدًا) و 60.'); out.rescaleAfterDays = v; }
-  for (const [key, label, lo, hi] of [['accountCpa', 'حد تكلفة الحساب', 10, 1000], ['accountMax', 'أقصى عدد للحساب', 1, MAX_PER_ACCOUNT]]) {
+  for (const [key, label, lo, hi] of [['accountCpa', 'حد تكلفة الحساب', 10, 1000], ['accountMax', 'أقصى عدد للحساب', 1, MAX_PER_ACCOUNT], ['accountMinOrders', 'أقل عدد أوردرات للحساب', 1, 100]]) {
     if (!(key in patch)) continue;
     const o = patch[key] && typeof patch[key] === 'object' ? patch[key] : {}; const clean = {};
-    for (const [k, val] of Object.entries(o)) { if (val === '' || val == null) continue; if (!/^act_\d+$/.test(k)) throw bad('حساب غير صالح في ' + label + '.'); const n = Number(val); if (!(n >= lo && n <= hi)) throw bad(label + ' لازم يكون بين ' + lo + ' و ' + hi + '.'); clean[k] = key === 'accountMax' ? Math.round(n) : Math.round(n * 10) / 10; }
+    for (const [k, val] of Object.entries(o)) { if (val === '' || val == null) continue; if (!/^act_\d+$/.test(k)) throw bad('حساب غير صالح في ' + label + '.'); const n = Number(val); if (!(n >= lo && n <= hi)) throw bad(label + ' لازم يكون بين ' + lo + ' و ' + hi + '.'); clean[k] = key === 'accountCpa' ? Math.round(n * 10) / 10 : Math.round(n); }
     out[key] = clean;
   }
   if ('extraRunTimes' in patch) {
@@ -206,6 +207,8 @@ export async function defaultAccounts(cfg, { all = false } = {}) {
 export const budgetFor = (cfg, accountId) => Number(cfg.accountBudgets?.[accountId]) > 0 ? Number(cfg.accountBudgets[accountId]) : cfg.budgetEgp;
 /** The owner's numbers for ONE account (its own, else the general one). */
 export const capFor = (cfg, accountId) => (Number(cfg.accountMax?.[accountId]) > 0 ? Math.round(Number(cfg.accountMax[accountId])) : cfg.maxPerAccount);
+/** The fewest orders a campaign must have to be a winner: the account's own number, else the general one (never below 1). */
+export const minOrdersFor = (cfg, accountId) => { const a = Math.round(Number(cfg.accountMinOrders?.[accountId])); const g = Math.round(Number(cfg.minOrders)); return a >= 1 ? a : g >= 1 ? g : 1; };
 export const cpaFor = (cfg, accountId) => (Number(cfg.accountCpa?.[accountId]) > 0 ? Number(cfg.accountCpa[accountId]) : (Number(cfg.winnerCpaEgp) > 0 ? Number(cfg.winnerCpaEgp) : WINNER_CPA_EGP));
 /** Pure: a FAILED card the auto scale may try again — only when nothing was written to Meta (or Meta only throttled it), so a new scale cannot duplicate — and fewer than MAX_FAILED_TRIES times in a row. A half-made campaign (retry «كمّل الناقص») is never retried here. */
 export const isRetryable = (c) => !!c && c.decisionStatus === 'FAILED' && ['WAIT', 'RESCALE'].includes(c.lastHint?.retry) && (c.failedTries || 1) < MAX_FAILED_TRIES;
@@ -221,7 +224,7 @@ export function buildItems(cards, cfg, accountId = null, { limit = capFor(cfg, a
 }
 
 async function listWinnersFor(account, cfg, deps) {
-  const run = async () => (deps.listWinners || (async (a) => (await import('./scaleWinners.js')).listScaleWinners(a)))({ windowName: cfg.window, adAccountId: account.isPrimary ? null : account.id, winnerCpaEgp: cpaFor(cfg, account.id), rescaleAfterDays: cfg.rescaleAfterDays || 0 });
+  const run = async () => (deps.listWinners || (async (a) => (await import('./scaleWinners.js')).listScaleWinners(a)))({ windowName: cfg.window, adAccountId: account.isPrimary ? null : account.id, winnerCpaEgp: cpaFor(cfg, account.id), minOrders: minOrdersFor(cfg, account.id), rescaleAfterDays: cfg.rescaleAfterDays || 0 });
   return account.isPrimary ? run() : (deps.runInScope ? deps.runInScope(account.id, run) : accountScope.run({ adAccountId: account.id }, run));
 }
 
@@ -229,7 +232,7 @@ async function listWinnersFor(account, cfg, deps) {
 export async function listAccountsForConfig() {
   const { config } = await loadAll();
   const { accounts, reportOnlySkipped } = await defaultAccounts({ ...config, accountIds: null }, { all: true });
-  return { defaultBudgetEgp: config.budgetEgp, defaultMaxPerDay: config.maxPerAccount, defaultWinnerCpaEgp: cpaFor(config, null), reportOnly: reportOnlySkipped, accounts: accounts.map((a) => ({ id: a.id, name: a.name, isPrimary: a.isPrimary, reportOnly: !!a.reportOnly, included: Array.isArray(config.accountIds) ? config.accountIds.includes(a.id) : !a.reportOnly, budgetEgp: Number(config.accountBudgets?.[a.id]) > 0 ? Number(config.accountBudgets[a.id]) : null, effectiveBudgetEgp: budgetFor(config, a.id), maxPerDay: Number(config.accountMax?.[a.id]) > 0 ? Number(config.accountMax[a.id]) : null, effectiveMaxPerDay: capFor(config, a.id), winnerCpaEgp: Number(config.accountCpa?.[a.id]) > 0 ? Number(config.accountCpa[a.id]) : null, effectiveWinnerCpaEgp: cpaFor(config, a.id) })) };
+  return { defaultBudgetEgp: config.budgetEgp, defaultMaxPerDay: config.maxPerAccount, defaultWinnerCpaEgp: cpaFor(config, null), reportOnly: reportOnlySkipped, accounts: accounts.map((a) => ({ id: a.id, name: a.name, isPrimary: a.isPrimary, reportOnly: !!a.reportOnly, included: Array.isArray(config.accountIds) ? config.accountIds.includes(a.id) : !a.reportOnly, budgetEgp: Number(config.accountBudgets?.[a.id]) > 0 ? Number(config.accountBudgets[a.id]) : null, effectiveBudgetEgp: budgetFor(config, a.id), maxPerDay: Number(config.accountMax?.[a.id]) > 0 ? Number(config.accountMax[a.id]) : null, effectiveMaxPerDay: capFor(config, a.id), winnerCpaEgp: Number(config.accountCpa?.[a.id]) > 0 ? Number(config.accountCpa[a.id]) : null, effectiveWinnerCpaEgp: cpaFor(config, a.id), minOrders: Number(config.accountMinOrders?.[a.id]) >= 1 ? Number(config.accountMinOrders[a.id]) : null, effectiveMinOrders: minOrdersFor(config, a.id) })) };
 }
 
 /** Read-only: what a run would do right now (which campaigns on which account, the budget, the start time). Calls Meta only to READ. */

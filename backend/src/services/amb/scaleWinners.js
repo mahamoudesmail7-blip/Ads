@@ -70,9 +70,10 @@ export function isResolvedDecision(prior, rescaleAfterDays = 0, now = Date.now()
 }
 
 // `winnerCpaEgp` / `rescaleAfterDays` default to the page's own rule (80 EGP, a scaled campaign never offered again); the auto scale passes the owner's saved numbers.
-export async function listScaleWinners({ windowName = 'today', includeResolved = false, adAccountId: viewAccountId = null, winnerCpaEgp = WINNER_CPA_EGP, rescaleAfterDays = 0 } = {}) {
+export async function listScaleWinners({ windowName = 'today', includeResolved = false, adAccountId: viewAccountId = null, winnerCpaEgp = WINNER_CPA_EGP, minOrders = 1, rescaleAfterDays = 0 } = {}) {
   const conn = await getConnection();
   const cpaLimit = Number(winnerCpaEgp) > 0 ? Number(winnerCpaEgp) : WINNER_CPA_EGP;
+  const minOrd = Math.max(1, Math.round(Number(minOrders)) || 1); // the fewest orders a campaign needs (the owner's setting; 1 = the page's own rule)
   if (!conn || conn.status !== 'CONNECTED' || !conn.selected_ad_account_id) {
     return { connected: false, cards: [], count: 0, winnerCpaEgp: cpaLimit };
   }
@@ -102,7 +103,7 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
 
   // Light (report-only) accounts carry no ads: read the ads of the winning, still-open campaigns live (bounded, cached, a failure only marks that card).
   if (isReportOnlyAccount(settings, adAccountId)) {
-    const open = campEntries.map((e) => e.camp).filter((c) => { const mm = c.metrics || {}; const o = n(mm.purchases) || 0; const cp = n(mm.cpa); const pr = latestByCamp.get(c.id); return o >= 1 && cp != null && cp <= cpaLimit && !isResolvedDecision(pr, rescaleAfterDays); }).slice(0, 60);
+    const open = campEntries.map((e) => e.camp).filter((c) => { const mm = c.metrics || {}; const o = n(mm.purchases) || 0; const cp = n(mm.cpa); const pr = latestByCamp.get(c.id); return o >= minOrd && cp != null && cp <= cpaLimit && !isResolvedDecision(pr, rescaleAfterDays); }).slice(0, 60);
     if (open.length) { const token = await getDecryptedToken().catch(() => null); if (token) await hydrateCampaigns({ token, camps: open, window, adAccountId }); }
   }
 
@@ -117,7 +118,7 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
     const m = camp.metrics || {};
     const orders = n(m.purchases) || 0;
     const cpa = n(m.cpa);
-    if (orders < 1 || cpa == null || cpa > cpaLimit) continue; // <-- the ONLY rule for this section (80 EGP unless the auto scale was given the owner's own number)
+    if (orders < minOrd || cpa == null || cpa > cpaLimit) continue; // <-- the ONLY rule for this section (>= 1 order and 80 EGP unless the auto scale was given the owner's own numbers)
 
     const prior = latestByCamp.get(camp.id);
     const reScale = !!prior && prior.status === 'EXECUTED' && !isResolvedDecision(prior, rescaleAfterDays); // a winner scaled long enough ago, offered again because the owner allowed it
@@ -199,6 +200,7 @@ export async function listScaleWinners({ windowName = 'today', includeResolved =
     connected: true,
     window: { from: window.from, to: window.to, label: window.label },
     winnerCpaEgp: cpaLimit,
+    minOrders: minOrd,
     count: cards.filter((c) => c.decisionStatus === 'PENDING').length,
     resolvedCount,
     cards,
